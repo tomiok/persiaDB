@@ -283,8 +283,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `PERSIA_CLOSED`, where 131 did and 36 read `INTERNAL`, `UNKNOWN` or `CANCELLED` from their own transport). At the
   bound every call still open is answered `UNAVAILABLE` with `PERSIA_CLOSED` and its request id, in every run: a
   search or a get that is running is cancelled, and a call that queued a write is awaited instead: a `Put` stream
-  is answered with the count of what it put, and a unary write that ends after the bound reads `PERSIA_CLOSED`
-  although it was applied, as before (ROADMAP 13.0.50). The close is still never cut, and after a stop that reached its bound the server serves its
+  is answered with the count of what it put, and a unary write that ends after the bound is answered with its
+  result: the close waits for the writes in flight before it takes the database, so a unary write that reads
+  `PERSIA_CLOSED` was not applied (ROADMAP 13.0.50). The close is still never cut, and after a stop that reached its bound the server serves its
   connections for one second more, in which those answers are written. A stop now lasts at least 50 ms, and
   clients that keep calling hold it to the bound.
 - A second SIGINT or SIGTERM (Ctrl-C on Windows) ends the waits of `persia-server`'s stop (ROADMAP 13.0.10; SPEC
@@ -307,6 +308,48 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   and the connection is closed 1 second after its accept. A probe waited in the listen queue of a server at its
   limit, and a liveness probe with a short timeout failed on a healthy server. The process now needs file
   descriptors for `--max-connections` plus 8 connections.
+- `persia-server` serves TLS (ROADMAP 13.0.11; SPEC §12.3, §14, ADR-0080): with `--tls-cert <PATH>` and
+  `--tls-key <PATH>`, the server's certificate chain and its private key as PEM files, the port serves TLS only,
+  versions 1.2 and 1.3, by rustls on the ring provider. The flags come together or not at all, and the files are
+  read once, before the server binds: a file that cannot be read or is not what its flag asks for ends the start
+  with exit status 1 and a line that names the flag and the path, never what the file holds. The server offers `h2`
+  and `http/1.1`, so `/livez` and `/readyz` are answered over TLS on the same port, also to a probe that speaks
+  HTTP/1.1 only. The handshake counts against `--max-connections` and is inside the 10 seconds a peer has to send
+  its first byte of a request; a handshake that fails is logged at `debug` only, and the TLS library's own log
+  records are written at no level (at `warn` they hold what a peer sent before it authenticated anything). Each
+  file of a flag is at most 1 MiB. Replacing a certificate needs a
+  restart (ROADMAP 13.0.51).
+- `persia-server` authenticates its calls with API keys (ROADMAP 13.0.11; SPEC §12.3, §14, ADR-0080):
+  `--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, one `sha256:<64 lowercase hex digits>` a line
+  (`printf %s "$KEY" | sha256sum`), with `#` comments and empty lines, at least one entry and at most 1 024. A key is
+  32 to 512 visible ASCII characters drawn at random (`openssl rand -hex 32`). With the file every call carries
+  `authorization: Bearer <key>`; a call without it, with a header of another form or with a key the file does not
+  hold is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` and its request id, at its headers: before any
+  message of it is read and without a place among `--max-concurrent-requests`. Every call needs a key, `Stats`
+  included; `/livez` and `/readyz` need none. Every key may call everything. The file is read once, before the
+  server binds; one the server refuses ends the start with exit status 1 and a line that names the flag, the path
+  and the line's number, never what the line holds. A key is written to no log, status or span, and the server
+  counts no failed attempts (ROADMAP 13.0.52). Replacing the keys needs a restart (ROADMAP 13.0.51).
+- `persia-server` takes client certificates, mTLS (ROADMAP 13.0.11; SPEC §12.3 "Client certificates", §14,
+  ADR-0080 item 6): `--tls-client-ca <PATH>`, with the two TLS flags, names a PEM file of one or more CA
+  certificates. The handshake then asks the peer for a certificate and does not require one, so a probe without one
+  still reads `/livez` and `/readyz`; a call on a connection whose peer presented none is refused `UNAUTHENTICATED`
+  with `PERSIA_UNAUTHENTICATED`, at its headers. A certificate that does not chain to one of those CAs, or is not
+  valid at that time, fails the handshake. With a key file too a call needs both. A certificate maps to no identity:
+  any certificate of those CAs may call everything, and no revocation list is read. With a client CA the server
+  resumes no TLS session. The flag satisfies the listen rule below, and `--allow-unauthenticated` is refused with it.
+- A `Dockerfile` for `persia-server`, and a `docker-compose.yml` example of one node (ROADMAP 13.0.14, 11.5.2;
+  SPEC §14 "The image"). The image is distroless (`cc`, Debian 12), built in two stages with the pinned Rust, both
+  base images pinned by digest. It runs as the user `65532`, keeps the database on the volume `/data` and writes
+  nowhere else, so its root filesystem can be read-only, and it declares no `HEALTHCHECK` (`/livez` and `/readyz`
+  are the probes). Its default arguments listen beyond loopback and are refused by themselves until a key file, a
+  client CA or `--allow-unauthenticated` is added. The compose example mounts a key file as a secret, keeps the
+  database on a named volume and publishes the port on the host's loopback only. `just image` builds the image and
+  tests it on a container (non-root, read-only, a probe, a call with a key and one without, SIGTERM). No image is
+  published yet (ROADMAP 13.0.15).
+- `persia`: `ErrorCode::Unauthenticated`, number 16, `PERSIA_UNAUTHENTICATED` (SPEC §12.3, `docs/sdk/c-abi.md`):
+  the code of a call the server refuses for its credentials. It is reserved for the server and its clients: no call
+  of the embedded API returns it. `ErrorCode::ALL` has 16 codes.
 - `persia-server` takes two flags for its message limits (ROADMAP 13.0.12, the half that is about messages; SPEC
   §12.2 "Message sizes", §14, ADR-0079 item 11): `--max-request-bytes`, the longest request message it reads
   (default 17 825 792, 17 MiB), and `--max-response-bytes`, the longest `Get`, `Search` or `GetBlob` response it
@@ -336,6 +379,19 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- `persia-server` refuses a request over HTTP/2 that is no health check and has not gRPC's content type (ROADMAP
+  13.0.11; SPEC §12.2 "Health", ADR-0080 item 8): HTTP status 415, with no gRPC status and no request id. The
+  content type is `application/grpc`, in any case, alone or followed by `+` or `;`. Until now the transport's
+  library ran such a request as a call, and under TLS a web page can post one across origins with a content type
+  that needs no preflight. Every gRPC client sends the content type, so no client changes.
+- `persia-server` does not start on an address that is not loopback with no authentication (ROADMAP 13.0.11; SPEC
+  §12.3 "The listen rule", ADR-0080 item 7): a `--listen` other than `127.0.0.0/8` and `::1` needs
+  `--api-keys-file` or `--tls-client-ca`, or the new `--allow-unauthenticated`, which says by name that whoever
+  reaches the address may call everything. Without one of them the start is a usage error (exit status 2) that names
+  the address and the flags; TLS alone does not satisfy the rule, and `--allow-unauthenticated` with either of the
+  other two is a usage error. Until now such a start served
+  every peer. The server warns at its start when keys travel without TLS beyond loopback, and when
+  `--allow-unauthenticated` is used there. A start on loopback, the default, is as before.
 - `persia-server` accepts HTTP/1.1 beside HTTP/2, for its health checks (ROADMAP 13.0.9; SPEC §12.2 "Health"). The
   transport now reads a connection's first bytes before it writes: a peer that connected and never spoke is sent
   nothing, where it was sent the HTTP/2 settings, and is dropped when the stop begins, where it held the stop to

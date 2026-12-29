@@ -1,0 +1,13 @@
+# The build context of the Dockerfile (ROADMAP 13.0.14): everything is left out, and what `cargo build --locked
+# -p persia-server` reads is let back in. That is the workspace (the manifest of every member, the lock file, cargo's
+# configuration) and the two files the image ships beside the binary. rust-toolchain.toml stays out on purpose: the
+# builder image is the pinned toolchain, and the file would make rustup download the components it lists.
+*
+!Cargo.toml
+!Cargo.lock
+!.cargo/
+!crates/
+!xtask/
+!LICENSE
+!NOTICE
+**/target/

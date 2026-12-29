@@ -31,7 +31,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8 and M10 to M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -151,7 +151,7 @@ local path or a `file://` URL today.
 | Analyzers (`standard`, `en`, `es`, `pt`, …) | Done (M4) | SPEC §6.3 |
 | Crash-safe commit and recovery | Done (M2, M6); the 9 open M6 leaves are post-MVP (v1.1) | SPEC §4.5, §8.6 |
 | Blob storage | Done (M9): hashing, chunking, blob manifest, local pack file, remote layout, document integration (`put(doc, blob)` ordering), GC; follow-ups in ROADMAP 13.7 | SPEC §9 |
-| gRPC and HTTP server | In progress: gRPC (ROADMAP 13.0) serves `Commit`, `Stats`, the collection admin calls, the document calls, `Search` and the unary blob calls (13.0.4, 13.0.18, 13.0.5, 13.0.6, 13.0.7); authentication and TLS (13.0.11) are not there yet. Planned: the HTTP/JSON gateway and blob streaming (M11, 11.3, 11.2.5) | SPEC §12 |
+| gRPC and HTTP server | In progress: gRPC (ROADMAP 13.0) serves `Commit`, `Stats`, the collection admin calls, the document calls, `Search` and the unary blob calls (13.0.4, 13.0.18, 13.0.5, 13.0.6, 13.0.7), with TLS, API keys and client certificates (13.0.11). Planned: the HTTP/JSON gateway and blob streaming (M11, 11.3, 11.2.5) | SPEC §12 |
 | S3, GCS, Azure, replication | Planned (M12) | SPEC §10 |
 | Kubernetes, sharding | Planned (M13) | SPEC §11 |
 | Embedded Go, TypeScript, and Python bindings | Planned (14.6, v1.0). Design: ADR-0018, `docs/sdk/`. Duplicate leaves stay on M16 and 21.1. 16.4.1 and 16.6 stay v1.1. The Python HTTP client (21.2) stays v1.2. | SPEC §13.1 |
@@ -665,9 +665,8 @@ less than `--max-response-bytes` where that is smaller, and data over that cap i
 `PERSIA_LIMIT`. `PutBlob` answers once the blob is durable, with no `Commit`, and takes an optional
 `expected_blob_id` that its response echoes; the server never collects blobs, so a blob no document names stays until
 `persia gc` runs on a database no server holds. A client reads a blob over 4 MiB only with its own receive limit
-raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet:
-authentication and TLS (13.0.11), so the default listen address is loopback; a
-container image (13.0.14); blob streaming
+raised. From this server the gRPC status `UNIMPLEMENTED` means a method the protocol does not have. Not there yet: a
+published container image (13.0.15; the `Dockerfile` builds one, below); blob streaming
 with ranges (11.2.5) and the HTTP/JSON gateway (11.3.1), both in M11; reader nodes (13.2); the network clients (M14).
 Configuration is flags only (SPEC §14): `--db <PATH>` (required; a missing database is created unless `--must-exist`
 is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--max-request-bytes <BYTES>` and
@@ -680,14 +679,36 @@ kept beside the limit, 13.0.44),
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
 waits for its turn among the writes, for the next message of its `Put` stream or for the request of a unary call,
 then `DEADLINE_EXCEEDED`; a write
-or a read that has started is never cut by it), and
+or a read that has started is never cut by it), the flags of TLS and authentication below, and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
 is 200 while the process serves and 503 after a call was answered `PERSIA_POISONED` (13.0.43: the server needs a
 restart; where a full or broken disk is the cause, the restarted server is poisoned again), and `GET /readyz` is 200
 while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
 `PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
 it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
-then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once. The
+then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once.
+
+TLS and authentication are off until their flags are given (13.0.11; SPEC §12.3, ADR-0080), and each file is read
+once, at the start: a change needs a restart. `--tls-cert <PATH>` and `--tls-key <PATH>` (PEM, both or neither) make
+the port serve TLS only, versions 1.2 and 1.3; the health checks are answered over TLS on the same port.
+`--api-keys-file <PATH>` names a file of the keys' SHA-256 digests, one `sha256:<64 lowercase hex digits>` a line,
+so the file is not a list of credentials:
+
+```bash
+KEY=$(openssl rand -hex 32)                                  # the key: 32 to 512 visible ASCII characters
+printf 'sha256:%s\n' "$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)" >> api-keys
+persia-server --db app.persia --api-keys-file api-keys       # a call then sends "authorization: Bearer $KEY"
+```
+
+With the file every call needs a key, `Stats` included, and every key may call everything; a call without one of
+them is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` before any of it is read. `--tls-client-ca <PATH>`
+(with the two TLS flags) asks for client certificates of those CAs (mTLS): a call on a connection that presented none
+is refused the same way, and with a key file too a call needs both. `/livez` and `/readyz` need neither. The server
+does not start on an address that is not loopback with neither keys nor a client CA, unless
+`--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
+cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
+
+The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
 rest of this section is the design (SPEC §12), not what runs today.
 
@@ -720,8 +741,9 @@ produces carries the call's `x-request-id` (ROADMAP 13.0.8).
 A failed `Put` the service answered also carries `persia-put-count`: the number of documents of the messages put
 before the failing one (ROADMAP 13.0.5).
 
-TLS is optional and on by configuration, with API keys or bearer tokens, and optional mutual TLS
-(SPEC §12.3). Embedded mode stays unauthenticated. Health checks are `/livez` and `/readyz`
+TLS is optional and on by configuration, with API keys sent as bearer tokens, and optional mutual TLS
+(SPEC §12.3; the paragraph on TLS and authentication above is what runs today). Embedded mode stays
+unauthenticated. Health checks are `/livez` and `/readyz`
 (ready means recovery has finished). Shutdown drains, flushes, and drops the writer lock or lease.
 
 Observability is `tracing` spans, OpenTelemetry export, and a Prometheus `/metrics` endpoint:
@@ -729,8 +751,11 @@ query latency by relaxation level, cache hit ratio, segment counts, merge backlo
 replica lag, and blob throughput (SPEC §12.4). Logs are structured JSON, and secrets are not logged
 (SPEC §17).
 
-The container image is planned as distroless, non-root, with a read-only root filesystem, built in
-CI for amd64 and arm64 with an SBOM (ROADMAP 13.0.14 and 13.0.15, SPEC §11.6).
+The repository's `Dockerfile` builds the container image (ROADMAP 13.0.14, SPEC §14 "The image"): distroless, the
+user `65532`, the database on the volume `/data`, so the root filesystem can be read-only. `just image` builds
+and tests it, and `docker-compose.yml` is a one-node example with a volume and a mounted key file (ROADMAP
+11.5.2). No image is published yet: building it in CI for amd64 and arm64 with an SBOM is ROADMAP 13.0.15 (SPEC
+§11.6).
 
 ### Cloud
 
@@ -817,13 +842,13 @@ not here.
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
-| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
+| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 0/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 27/84 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 27/87 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
-M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked. The generated ready-next
+M0 to M7 and M9 are done; M8 and M10 to M15 are in progress. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
@@ -957,7 +982,7 @@ See [Embedded API](#embedded-api).
 
 ### M11 — Server
 
-Blocked on M10. The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
+In progress (0 of 9). The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
 optional TOML file), metrics and tracing, and a `docker-compose.yml` example. The gRPC service the query nodes run,
 with its protocol, collection admin calls, health checks, authentication, TLS, limits and container image, is 13.0
 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
@@ -970,7 +995,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (27 of 84). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (27 of 87). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

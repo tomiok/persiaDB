@@ -600,10 +600,79 @@ mod tests {
                     value.trim().trim_matches(['"', '\''])
                 })
                 .collect();
-            assert_ne!(images.len(), 0, "{file}: no images");
+            // A service built from this repository (`build:`) names no image: docker-compose.yml (ROADMAP 11.5.2).
+            let builds = text
+                .lines()
+                .filter(|l| l.trim().starts_with("build:"))
+                .count();
+            assert_ne!(images.len() + builds, 0, "{file}: no images");
             for image in images {
                 assert!(is_pinned(image), "{file}: {image} is not pinned by digest");
             }
+        }
+    }
+
+    /// The Dockerfile (ROADMAP 13.0.14; SPEC §14 "The image"): every base image is pinned by digest, the builder is
+    /// the official Rust image at the channel rust-toolchain.toml pins (that file is left out of the build context,
+    /// so nothing else says which Rust builds the image), the last stage runs as the numeric non-root user, and no
+    /// stage declares a HEALTHCHECK. `just image` tests the image itself; this holds what a bump can break.
+    #[test]
+    fn dockerfile_is_pinned_and_built_with_the_pinned_rust() {
+        let text = std::fs::read_to_string(root().join("Dockerfile")).unwrap();
+        let instructions: Vec<(&str, &str)> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split_once(' '))
+            .collect();
+        let images: Vec<&str> = instructions
+            .iter()
+            .filter(|(name, _)| *name == "FROM")
+            .filter_map(|(_, rest)| rest.split_whitespace().next())
+            .collect();
+        let [builder, runtime] = images.as_slice() else {
+            panic!("two stages: {images:?}");
+        };
+        for image in [builder, runtime] {
+            assert!(
+                is_pinned(image),
+                "Dockerfile: {image} is not pinned by digest"
+            );
+        }
+        let channel = get(&read_toml("rust-toolchain.toml"), &["toolchain", "channel"])
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            builder.starts_with(&format!("rust:{channel}-")),
+            "Dockerfile builds with {builder}, rust-toolchain.toml pins {channel}: change them together"
+        );
+        assert!(
+            runtime.starts_with("gcr.io/distroless/cc-debian12:nonroot@"),
+            "{runtime}"
+        );
+        let users: Vec<&str> = instructions
+            .iter()
+            .filter(|(name, _)| *name == "USER")
+            .map(|(_, rest)| *rest)
+            .collect();
+        assert_eq!(users, ["65532:65532"], "the user of the last stage");
+        assert!(
+            !instructions.iter().any(|(name, _)| *name == "HEALTHCHECK"),
+            "the image has no shell to probe with: the probes are /livez and /readyz"
+        );
+
+        // The build context: everything out, and never the toolchain file, which would make rustup download.
+        let ignored = std::fs::read_to_string(root().join(".dockerignore")).unwrap();
+        let patterns: Vec<&str> = ignored
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        assert_eq!(patterns.first(), Some(&"*"), "{patterns:?}");
+        assert!(!patterns.contains(&"!rust-toolchain.toml"), "{patterns:?}");
+        for needed in ["!Cargo.toml", "!Cargo.lock", "!crates/", "!xtask/"] {
+            assert!(patterns.contains(&needed), "{needed}: {patterns:?}");
         }
     }
 

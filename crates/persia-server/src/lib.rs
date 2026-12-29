@@ -42,6 +42,7 @@
 //! 13.0.20 and 13.0.10).
 #![forbid(unsafe_code)]
 
+mod api_keys;
 mod blobs;
 mod call;
 mod config;
@@ -49,12 +50,14 @@ mod health;
 mod incoming;
 mod limits;
 mod request_id;
+mod security;
 mod service;
 mod status;
 #[cfg(test)]
 mod test_hold;
 #[cfg(test)]
 mod test_log;
+mod tls;
 
 use std::fmt;
 use std::future::Future;
@@ -68,6 +71,9 @@ use persia_proto::v1::persia_service_server::PersiaServiceServer;
 use tokio::net::TcpListener;
 use tonic::transport::Server;
 
+pub use api_keys::{
+    ApiKeys, KeyFileError, MAX_KEY_BYTES, MAX_KEY_FILE_BYTES, MAX_KEYS, MIN_KEY_BYTES,
+};
 pub use config::{Config, DEFAULT_LISTEN, LogLevel};
 use incoming::Incoming;
 use limits::Limits;
@@ -77,7 +83,9 @@ pub use limits::{
     MAX_PUT_DOCUMENTS, MIN_MESSAGE_BYTES,
 };
 use request_id::WithRequestId;
+pub use security::Security;
 use service::Node;
+pub use tls::{Tls, TlsError, install_provider};
 
 /// How long the server still serves its connections after the close of a stop that the bound cut (SPEC §14;
 /// ROADMAP 13.0.10): 1 second, a constant. A call that reaches the service in that time is answered, an answer not
@@ -171,7 +179,7 @@ const LARGEST_PUT_BLOB_REQUEST: usize = {
 const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as usize);
 
 /// What [`serve`] is told beside the database, the listener and the stop.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ServeOptions {
     /// The stop bound (SPEC §14): how long the stop waits for the calls in flight and for the connections to end,
     /// counted from the completion of `stop`. The binary passes `--shutdown-timeout`. It bounds the waits only: the
@@ -208,6 +216,9 @@ pub struct ServeOptions {
     /// binary passes [`FLUSH_WAIT`]. A value of the caller's so that a test of it waits for events, not for a
     /// second of real time.
     pub flush_wait: Duration,
+    /// TLS and authentication (SPEC §12.3). The binary passes what its flags ask for ([`Security::from_config`]);
+    /// the default asks for nothing.
+    pub security: Security,
 }
 
 /// The size of the write gate for a database opened with `async_threads` threads (SPEC §14): one fewer than the
@@ -231,6 +242,9 @@ fn async_threads() -> usize {
 /// Why [`run`] failed.
 #[derive(Debug)]
 pub enum Failure {
+    /// The flags together ask for a start the server refuses (SPEC §12.3: the listen rule): a usage error, as
+    /// one flag that clap refuses is.
+    Usage(String),
     /// The database did not open.
     Open(persia::Error),
     /// Any other failure: the address is in use, a signal handler was refused, the serving or the close failed.
@@ -238,11 +252,13 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// The process's exit status (SPEC §14): 3 when the open failed on corrupt bytes (a file that is not a Persia
-    /// database is one), 1 for any other failure. A usage error is clap's 2, and never reaches [`run`].
+    /// The process's exit status (SPEC §14): 2 for a usage error, 3 when the open failed on corrupt bytes (a file
+    /// that is not a Persia database is one), 1 for any other failure. A usage error of one flag is clap's, with
+    /// the same status, and never reaches [`run`].
     #[must_use]
     pub fn exit_status(&self) -> u8 {
         match self {
+            Self::Usage(_) => 2,
             Self::Open(err) if err.code() == ErrorCode::Corrupt => 3,
             Self::Open(_) | Self::Other(_) => 1,
         }
@@ -254,6 +270,7 @@ impl fmt::Display for Failure {
     /// printed down to the first one and no further (as `persia-cli` prints it, ROADMAP 10.5.58).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Usage(why) => f.write_str(why),
             Self::Open(err) => write!(f, "{err}"),
             Self::Other(err) => {
                 for (index, cause) in err.chain().enumerate() {
@@ -290,6 +307,13 @@ impl From<anyhow::Error> for Failure {
 /// [`Failure::Open`] when the database did not open; [`Failure::Other`] for the runtime, the bind, the signal
 /// handlers, the serving and the close.
 pub fn run(config: &Config) -> Result<(), Failure> {
+    // First of all, so that nothing in the process makes a TLS configuration on another provider (SPEC §12.3).
+    install_provider();
+    // The listen rule (SPEC §12.3), from the flags alone and before any file is read.
+    config.check_listen().map_err(Failure::Usage)?;
+    // The files of SPEC §12.3 before the bind: a file the server refuses binds nothing and creates no database.
+    let security = Security::from_config(config)?;
+    say_what_is_asked(config, &security);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -315,6 +339,7 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             max_concurrent_requests: config.max_concurrent_requests,
             request_timeout: Duration::from_secs(u64::from(config.request_timeout_seconds)),
             flush_wait: FLUSH_WAIT,
+            security,
         };
         // The open runs beside the serving: the health checks are answered while it lasts (SPEC §12.2 "Health").
         let open = AsyncDb::open_with(options, &config.db);
@@ -335,11 +360,47 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             never = signals => match never {},
         }
     });
-    // The server spawns no task of its own and uses no `spawn_blocking`. The transport's tasks, one for each
+    // The server uses no `spawn_blocking`, and spawns one kind of task of its own: a connection's TLS handshake
+    // (`incoming`), which ends with the handshake or is dropped at the stop. The transport's tasks, one for each
     // connection and each call, ended with their connections in the wait; one that did not (a call whose client
     // reset it, a connection the bound left) is dropped here, after the database is closed.
     drop(runtime);
     served
+}
+
+/// The lines of the start about TLS and authentication (SPEC §12.3): what the server asks of a peer, and the two
+/// warnings, for keys that travel in cleartext beyond loopback and for an address beyond loopback that authenticates
+/// nobody. Nothing of a key or a certificate.
+fn say_what_is_asked(config: &Config, security: &Security) {
+    let beyond = config.listens_beyond_loopback();
+    if security.tls.is_some() {
+        tracing::info!("TLS: the port serves TLS only (--tls-cert, --tls-key)");
+    }
+    if security.asks_client_certificate() {
+        tracing::info!(
+            "authentication: every call needs a client certificate of the CAs in --tls-client-ca"
+        );
+    }
+    if let Some(keys) = &security.api_keys {
+        tracing::info!(
+            "authentication: every call needs an API key ({} in --api-keys-file)",
+            keys.len()
+        );
+        if beyond && security.tls.is_none() {
+            tracing::warn!(
+                "--listen {} is not a loopback address and the server has no TLS: the API keys travel in \
+                 cleartext",
+                config.listen
+            );
+        }
+    }
+    if beyond && !security.authenticates() {
+        tracing::warn!(
+            "--allow-unauthenticated: the server authenticates no call, and whoever reaches {} may call \
+             everything",
+            config.listen
+        );
+    }
 }
 
 /// Serves `db` on `listener` until `stop` completes, waits for the connections for at most `options.stop_bound`,
@@ -376,7 +437,7 @@ pub async fn serve<F>(
 where
     F: Future<Output = ()>,
 {
-    let node = Arc::new(node_of(options));
+    let node = Arc::new(node_of(&options));
     // No early return from here on: every path below closes the database.
     let addr = listener.local_addr().ok();
     // A new node takes its database: nothing stopped or closed it yet.
@@ -397,7 +458,7 @@ fn log_listening(addr: Option<std::net::SocketAddr>) {
 }
 
 /// A node that is starting, with the limits of `options`.
-fn node_of(options: ServeOptions) -> Node {
+fn node_of(options: &ServeOptions) -> Node {
     let limits = Limits::new(options.max_request_bytes, options.max_response_bytes);
     Node::opening(options.write_permits)
         .limited(limits)
@@ -431,7 +492,7 @@ where
     F: Future<Output = ()>,
     H: Future<Output = ()>,
 {
-    let node = Arc::new(node_of(options));
+    let node = Arc::new(node_of(&options));
     // No early return from here on: `open` may already run, and is awaited to its end below.
     let addr = listener.local_addr().ok();
     tracing::debug!("accepting while the database opens");
@@ -491,9 +552,9 @@ where
 fn transport(
     node: &Arc<Node>,
     listener: TcpListener,
-    options: ServeOptions,
+    options: &ServeOptions,
     told: tokio::sync::oneshot::Receiver<()>,
-) -> impl Future<Output = Result<(), tonic::transport::Error>> {
+) -> impl Future<Output = Result<(), tonic::transport::Error>> + use<> {
     // The server's own listener, not tonic's: it holds the limit on connections, waits after an accept the system
     // refused, times a peer that never speaks (SPEC §12.2 "Load limits"; ROADMAP 13.0.24), and closes at the stop,
     // which the transport hears of later.
@@ -503,7 +564,8 @@ fn transport(
         options.max_connections,
         options.silent_peer_bound,
         async move { stopped.stopping().await },
-    );
+    )
+    .secured(options.security.tls.as_ref());
     // One receive limit for the whole service: tonic's generated server has no limit per method. tonic refuses a
     // longer message from its five-byte prefix, and the request-id service turns that refusal into the service's
     // own (SPEC §12.2 "Message sizes"). tonic's send limit (`max_encoding_message_size`) is never set: its refusal
@@ -526,7 +588,8 @@ fn transport(
         .serve_with_incoming_shutdown(
             WithRequestId::new(service, limits)
                 .at_most(options.max_concurrent_requests)
-                .probed(Arc::clone(node)),
+                .probed(Arc::clone(node))
+                .authenticated(security::Auth::of(&options.security)),
             incoming,
             // A sender that was dropped tells nothing: the serving had ended by itself.
             async move {
@@ -570,7 +633,7 @@ where
     let flush = tokio::time::sleep(Duration::MAX);
     tokio::pin!(timer, flush);
     let (tell, told) = tokio::sync::oneshot::channel::<()>();
-    let serving = transport(&node, listener, options, told);
+    let serving = transport(&node, listener, &options, told);
     tokio::pin!(serving, stop, hurry);
 
     // The serving's own end, once it has one: a failure, since the listener never ends. Never polled again then.
@@ -775,6 +838,7 @@ mod tests {
         max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
         request_timeout: Duration::MAX,
         flush_wait: Duration::ZERO,
+        security: Security::NONE,
     };
 
     /// A bound that passes about a millisecond after the stop. It orders nothing: it is for a stop beside a peer
@@ -789,6 +853,7 @@ mod tests {
         max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
         request_timeout: Duration::MAX,
         flush_wait: Duration::ZERO,
+        security: Security::NONE,
     };
 
     /// Far enough away that the database never commits by its own clock in a test: only a call or the close does.
@@ -1127,17 +1192,16 @@ mod tests {
     }
 
     /// The client of a write that is queued when the bound passes reads its handler's answer before the server's
-    /// runtime ends (SPEC §14): here a `Put` stream, answered with the refusal of the job that the close found
-    /// queued and with its count, which only the handler's answer has. The server has a runtime of its own, of one
-    /// thread, which is dropped as soon as the serving returns, as the binary's is: the answer is written before
-    /// that.
+    /// runtime ends (SPEC §14; ROADMAP 13.0.50): the close waits for the write, so its job runs, and the answer
+    /// says so. Here a `Put` stream: its one message is put and counted, and the stream, which reads no further
+    /// message once the stop began, is answered with the stop's refusal and that count, which only the handler's
+    /// answer has. The server has a runtime of its own, of one thread, which is dropped as soon as the serving
+    /// returns, as the binary's is: the answer is written before that.
     ///
-    /// This does not show that the bound awaits a call that queued a write: the close refuses a queued job at
-    /// once, so the handler answers before the bound's answer could be made, with the mark or without it. That is
-    /// `request_id::tests::a_call_that_queued_a_write_is_awaited_past_the_bound`, with a stub whose write does not
-    /// end; a client's write that is still running at the bound needs a hook the database does not have here.
+    /// The job ends long after the bound, so this also shows that the bound awaits a call that queued a write:
+    /// the bound's own answer has no count.
     #[test]
-    fn a_write_queued_at_the_bound_reads_the_services_answer_before_the_runtime_ends() {
+    fn a_write_queued_at_the_bound_runs_and_reads_its_handlers_answer_before_the_runtime_ends() {
         use persia_proto::v1::persia_service_client::PersiaServiceClient;
         use tonic::transport::Endpoint;
 
@@ -1194,13 +1258,18 @@ mod tests {
             }
 
             stop.send(()).unwrap();
-            // Once a read is refused, the bound has passed and the close has begun: it waits for the held job.
-            while node.stats(stats()).await.is_ok() {
+            // An event, not a time: the close has begun, which is after the bound, once it holds every permit of
+            // the gate but the write's. It waits for that one, and a read is still served meanwhile.
+            while node.free_write_permits() > 0 {
                 tokio::task::yield_now().await;
             }
+            node.stats(stats()).await.unwrap();
+            assert!(
+                !put_stream.is_finished(),
+                "the write was answered before it ran"
+            );
             let put = hold.release();
-            // The stream's own answer, from its handler: the refusal of the job the close found queued, with the
-            // count of a stream that put nothing.
+            // The stream's own answer, from its handler: its message was put, and the stream ends at the stop.
             let status = put_stream.await.unwrap().unwrap_err();
             let text = |key: &str| status.metadata().get(key).and_then(|v| v.to_str().ok());
             assert_eq!(
@@ -1208,7 +1277,7 @@ mod tests {
                 Some("PERSIA_CLOSED"),
                 "{status:?}"
             );
-            assert_eq!(text(status::PUT_COUNT_KEY), Some("0"), "{status:?}");
+            assert_eq!(text(status::PUT_COUNT_KEY), Some("1"), "{status:?}");
             put.await.unwrap();
             // The thread ends with its serving: waited for here, where `block_on`'s limit sees a stop that never
             // returns. The answer above came first.
@@ -1216,6 +1285,10 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             server.join().unwrap().unwrap();
+            // The document the stream counted is in the file.
+            let found = on_disk(&path);
+            let queued = found.collection("notes").unwrap().get("queued").unwrap();
+            assert!(queued.is_some());
         });
     }
 

@@ -57,6 +57,9 @@ pub(crate) struct Node {
     /// from before its job is queued until the job returned, so the server has at most that many writes submitted
     /// at a time. Never closed.
     gate: Semaphore,
+    /// How many permits the gate has: the close takes them all, which is how it waits for the writes in flight
+    /// (SPEC §14; ROADMAP 13.0.50).
+    write_permits: u32,
     /// The message limits (SPEC §12.2 "Message sizes"): the response limit, which `Get` and `Search` check, and
     /// the blob cap that follows from it. The request limit is the transport's to enforce.
     limits: Limits,
@@ -104,12 +107,18 @@ impl Node {
     /// one: a gate of none would hold every write until the stop. Its message limits are the defaults of SPEC §14
     /// until [`Node::limited`] sets others.
     pub(crate) fn opening(write_permits: usize) -> Self {
+        // As many as one `acquire_many` takes: the close takes them all at once.
+        let most = usize::try_from(u32::MAX).map_or(Semaphore::MAX_PERMITS, |most| {
+            most.min(Semaphore::MAX_PERMITS)
+        });
+        let permits = write_permits.clamp(1, most);
         Self {
             phase: RwLock::new(Phase::Opening),
             stopping: watch::Sender::new(false),
             bound: watch::Sender::new(false),
             calls: watch::Sender::new(0),
-            gate: Semaphore::new(write_permits.clamp(1, Semaphore::MAX_PERMITS)),
+            gate: Semaphore::new(permits),
+            write_permits: u32::try_from(permits).unwrap_or(u32::MAX),
             limits: Limits::DEFAULT,
             request_timeout: None,
             poisoned: AtomicBool::new(false),
@@ -289,19 +298,31 @@ impl Node {
         }
     }
 
-    /// Takes the database out, so that later calls answer that the server is stopping, and closes it: every job
-    /// still queued completes with `Closed`, the pool's threads are joined, and the database makes its final commit
-    /// and releases its lock (`AsyncDb::close`).
+    /// Waits for the writes in flight, then takes the database out, so that later calls answer that the server is
+    /// stopping, and closes it: the pool's threads are joined, and the database makes its final commit and
+    /// releases its lock (`AsyncDb::close`).
     ///
-    /// Await it to its end. A close whose future is dropped finishes on a detached thread, which the process's
-    /// exit would kill in the middle of the final commit.
+    /// The writes first (SPEC §14; ROADMAP 13.0.50): a write holds a permit of the gate from before its job is
+    /// queued until it has read its answer's `manifest_seq`, which needs the database. The close takes every
+    /// permit, so it has the database only once each write in flight has its answer: a write that was applied is
+    /// answered with its result, and not with the stop's refusal. No new write holds it: the node is stopping, so a
+    /// write that waits for a permit is refused, and one that gets a permit queues nothing. A write whose handler
+    /// was dropped gave its permit back; its job, if it had started, ends inside `AsyncDb::close`.
+    ///
+    /// Await it to its end, and poll the calls beside it: a write's handler gives its permit back when it is
+    /// polled or dropped. A close whose future is dropped after it took the database finishes on a detached thread,
+    /// which the process's exit would kill in the middle of the final commit.
     pub(crate) async fn close(&self) -> persia::Result<()> {
+        // A serving that failed closes without a stop: its writes are refused from here on, and whoever waits for
+        // the signal is told.
+        self.stop();
+        // The gate is never closed, so the permits are had; without them the close goes on as it did.
+        let idle = self.gate.acquire_many(self.write_permits).await;
         let taken = {
             let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *phase, Phase::Closing)
         };
-        // A serving that failed closes without a stop: whoever waits for the signal is told here.
-        self.stopping.send_replace(true);
+        drop(idle);
         match taken {
             Phase::Ready(db) | Phase::Stopping(db) => db.close().await,
             Phase::Opening | Phase::Closing => Ok(()),
@@ -361,7 +382,10 @@ impl Node {
     /// One write, from the gate to its job's end: every write the server serves goes through here (SPEC §14,
     /// §12.2 "Load"). It takes a permit of the write gate, waiting for one while the server has as many writes
     /// submitted as the gate has permits; then `queue` queues the job, on a database that serves
-    /// ([`Node::for_write`]); then the job is awaited, and the permit is given back once it returned.
+    /// ([`Node::for_write`]); then the job is awaited; then the answer's `manifest_seq` is read, the committed seq
+    /// (§8.4) once the job has completed, so a call that commits returns a seq that includes its commit; and the
+    /// permit is given back. The seq is read while the permit is held, which holds the close ([`Node::close`];
+    /// ROADMAP 13.0.50): a write that was applied always has a database to read its answer from.
     ///
     /// The wait for a permit ends when the stop begins, with the stop's refusal and nothing queued. The job is
     /// never raced against anything: a write that was queued is awaited to its end, never dropped, since a job
@@ -373,14 +397,16 @@ impl Node {
         &self,
         id: &RequestId,
         queue: impl FnOnce(&AsyncDb) -> persia::Result<JobFuture<T>>,
-    ) -> Result<T, Status> {
+    ) -> Result<(T, u64), Status> {
         let _permit = self.permit(id).await?;
         let job = self
             .for_write(id, queue)?
             .map_err(|err| self.failed(err, id))?;
         // Queued: from here on the call is awaited, also past the stop bound, and its handler answers it (SPEC §14).
         Call::wrote();
-        job.await.map_err(|err| self.failed(err, id))
+        let done = job.await.map_err(|err| self.failed(err, id))?;
+        let manifest_seq = self.manifest_seq(id)?;
+        Ok((done, manifest_seq))
     }
 
     /// The `manifest_seq` of a response (SPEC §12.2): the committed seq (§8.4), read once the call's own work has
@@ -486,10 +512,9 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::CreateCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let schema_json = request.into_inner().schema_json;
-        let (_, schema_json) = self
+        let ((_, schema_json), manifest_seq) = self
             .write(&id, |db| Ok(db.create_collection_json_stored(schema_json)))
             .await?;
-        let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::CreateCollectionResponse {
             schema_json,
             manifest_seq,
@@ -520,8 +545,7 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::DropCollectionResponse>, Status> {
         let id = RequestId::of(&request);
         let name = request.into_inner().name;
-        self.write(&id, |db| Ok(db.drop_collection(name))).await?;
-        let manifest_seq = self.manifest_seq(&id)?;
+        let ((), manifest_seq) = self.write(&id, |db| Ok(db.drop_collection(name))).await?;
         Ok(Response::new(proto::DropCollectionResponse {
             manifest_seq,
         }))
@@ -547,12 +571,12 @@ impl PersiaService for Node {
     ) -> Result<Response<proto::DeleteResponse>, Status> {
         let id = RequestId::of(&request);
         let named = request.into_inner();
-        self.write(&id, |db| {
-            db.collection(&named.collection)
-                .map(|collection| collection.delete(named.id))
-        })
-        .await?;
-        let manifest_seq = self.manifest_seq(&id)?;
+        let ((), manifest_seq) = self
+            .write(&id, |db| {
+                db.collection(&named.collection)
+                    .map(|collection| collection.delete(named.id))
+            })
+            .await?;
         Ok(Response::new(proto::DeleteResponse { manifest_seq }))
     }
 
@@ -667,10 +691,9 @@ impl PersiaService for Node {
         if let Some(expected) = expected {
             options = options.expected_id(expected);
         }
-        let stored = self
+        let (stored, manifest_seq) = self
             .write(&id, |db| Ok(db.put_blob(io::Cursor::new(data), options)))
             .await?;
-        let manifest_seq = self.manifest_seq(&id)?;
         Ok(Response::new(proto::PutBlobResponse {
             blob_ref: Some(blobs::to_proto(&stored)),
             manifest_seq,
@@ -714,8 +737,7 @@ impl PersiaService for Node {
         request: Request<proto::CommitRequest>,
     ) -> Result<Response<proto::CommitResponse>, Status> {
         let id = RequestId::of(&request);
-        self.write(&id, |db| Ok(db.commit())).await?;
-        let manifest_seq = self.manifest_seq(&id)?;
+        let ((), manifest_seq) = self.write(&id, |db| Ok(db.commit())).await?;
         Ok(Response::new(proto::CommitResponse { manifest_seq }))
     }
 
@@ -1019,15 +1041,16 @@ mod tests {
             .manifest_seq;
         assert!(seq > 0);
 
-        block_on(node.close()).unwrap();
+        within(node.close()).unwrap();
         for (call, stopping) in refusals(&node) {
             assert_not_serving(call, &stopping, "stopping");
         }
-        // The close released the database, a refused create made nothing, and a second close has nothing to do.
+        // The close released the database, a refused create made nothing, and a second close has nothing to do:
+        // it takes the gate again, which the first gave back (a close that kept it would wait here for ever).
         let db = persia::Db::open(&path).unwrap();
         assert_eq!(db.collection_names().unwrap(), Vec::<String>::new());
         db.close().unwrap();
-        block_on(node.close()).unwrap();
+        within(node.close()).unwrap();
     }
 
     /// Whether the node's stop signal is set, as a waiter that starts now sees it at its first poll.
@@ -1194,14 +1217,14 @@ mod tests {
         })
     }
 
-    /// SPEC §14 and §12.2 "Errors", on the handlers: a write whose job is still queued when the database closes is
-    /// refused with `PERSIA_CLOSED` and is not applied, while the job that was running runs to its end. A client
-    /// reaches this on a connection the stop's bound left.
+    /// SPEC §14 (ROADMAP 13.0.50), on the handlers: a write whose job is still queued when the stop reaches its
+    /// close is not refused. The close waits for the write gate, so the job runs and its handler answers with the
+    /// write's own result, read from a database that is still there; only then is the database closed.
     ///
     /// The order is forced, not raced: the pool's one thread is held, the handler is polled once, which queues its
-    /// job behind the held one, and the close is polled once, which closes the pool while the held job still runs.
+    /// job behind the held one, and the close is polled, which waits for the handler's permit.
     #[test]
-    fn a_write_still_queued_at_the_close_is_refused_and_not_applied() {
+    fn a_write_queued_at_the_close_runs_and_is_answered_with_its_result() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let (node, notes) = node_with_one_thread(&path);
@@ -1214,36 +1237,43 @@ mod tests {
         assert!(create.as_mut().poll(&mut cx).is_pending());
         node.stop();
         let mut close = std::pin::pin!(node.close());
-        assert!(
-            close.as_mut().poll(&mut cx).is_pending(),
-            "the close waits for the job that is running"
-        );
-
-        // Answered while the held job still runs: the close refused the queued job, it did not run it.
-        let refused = within(create).unwrap_err();
-        assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
-        assert_eq!(error_code(&refused), "PERSIA_CLOSED", "{refused:?}");
+        assert!(close.as_mut().poll(&mut cx).is_pending());
+        // The close took the permits no write holds, and waits for the create's: the database is not closed yet,
+        // so the create is not answered with a refusal, and a read is still served.
+        assert_eq!(node.free_write_permits(), 0);
+        assert!(create.as_mut().poll(&mut cx).is_pending());
+        within(node.stats(Request::new(proto::StatsRequest {}))).unwrap();
+        // A write that comes now is refused: the node is stopping, and the wait for a permit ends at the stop.
+        let refused = within(node.commit(Request::new(proto::CommitRequest {}))).unwrap_err();
+        assert_not_serving("Commit", &refused, "stopping");
 
         let put = hold.release();
-        within(close).unwrap();
+        let made = within(create).unwrap().into_inner();
+        assert!(made.schema_json.contains("made"), "{made:?}");
         within(put).unwrap();
-        // The file holds nothing the refused create named, and the job that was running is in the final commit.
+        within(close).unwrap();
+        // Closed: nothing is served any more.
+        let refused = within(node.stats(Request::new(proto::StatsRequest {}))).unwrap_err();
+        assert_not_serving("Stats", &refused, "stopping");
+        // The file holds what the create was answered, and the job that was running.
         let db = persia::Db::open(&path).unwrap();
-        assert_eq!(db.collection_names().unwrap(), ["notes"]);
+        assert_eq!(db.collection_names().unwrap(), ["made", "notes"]);
+        assert!(db.committed_seq().unwrap() >= made.manifest_seq);
         let notes = db.collection("notes").unwrap();
         assert!(notes.get("held").unwrap().is_some());
         db.close().unwrap();
     }
 
-    /// SPEC §14, on the handlers: a write in flight whose job has ended by the time the database is closed is
-    /// applied, and what its client reads is `PERSIA_CLOSED`. The status alone does not say that a write was not
-    /// applied.
+    /// SPEC §14 (ROADMAP 13.0.50), on the handlers: a write whose job has ended by the time the stop reaches its
+    /// close is answered with its result, never with `PERSIA_CLOSED`. The handler reads its answer's
+    /// `manifest_seq` while it holds its permit of the write gate, and the close waits for that permit: until the
+    /// handler has its answer the database is not closed.
     ///
     /// The order is forced, not raced: the handler is polled once, which queues its job; the job runs to its end,
-    /// and a marker job queued behind it tells when; the node is stopped and closed; only then is the handler
-    /// polled again. Its job succeeded, and the node has no database left to read the answer's `manifest_seq` from.
+    /// and a marker job queued behind it tells when; the node is stopped and its close is polled, which cannot end
+    /// while the handler has not been polled again.
     #[test]
-    fn a_write_applied_before_the_close_and_answered_after_it_reads_closed() {
+    fn a_write_applied_before_the_close_is_answered_with_its_result() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let (node, notes) = node_with_one_thread(&path);
@@ -1257,15 +1287,46 @@ mod tests {
         within(hold.release()).unwrap();
         assert!(within(marker).unwrap().is_some());
 
-        // The create's job has run, and its handler has not been polled since.
+        // The create's job has run, and its handler has not been polled since: it holds its permit.
         node.stop();
-        within(node.close()).unwrap();
-        let refused = within(create).unwrap_err();
-        assert_not_serving("CreateCollection", &refused, "stopping");
+        let mut close = std::pin::pin!(node.close());
+        for _ in 0..3 {
+            assert!(
+                close.as_mut().poll(&mut cx).is_pending(),
+                "the close did not wait for the write's answer"
+            );
+        }
+        let made = within(create).unwrap().into_inner();
+        assert!(made.schema_json.contains("made"), "{made:?}");
+        within(close).unwrap();
 
         let db = persia::Db::open(&path).unwrap();
         assert_eq!(db.collection_names().unwrap(), ["made", "notes"]);
+        // The seq the create was answered is one the file has: the close's final commit is at least that.
+        assert!(db.committed_seq().unwrap() >= made.manifest_seq);
         db.close().unwrap();
+    }
+
+    /// The close waits for the handlers that hold a permit, and for those only (ROADMAP 13.0.50): a write whose
+    /// handler was dropped, as when its client reset the call, gave its permit back, so it does not hold the stop.
+    #[test]
+    fn a_write_whose_handler_was_dropped_does_not_hold_the_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let (node, _notes) = node_with_one_thread(&path);
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut create = node.create_collection(creating_made());
+        // Whether the job has ended by this poll or not, the handler holds its permit until it is polled again.
+        let first = create.as_mut().poll(&mut cx);
+        assert_eq!(
+            node.free_write_permits(),
+            if first.is_pending() { GATE - 1 } else { GATE }
+        );
+        drop(create);
+        assert_eq!(node.free_write_permits(), GATE);
+        within(node.close()).unwrap();
+        persia::Db::open(&path).unwrap().close().unwrap();
     }
 
     /// A `Delete` awaits its job (ROADMAP 13.0.5): its answer says that the delete ran. So a call whose client went

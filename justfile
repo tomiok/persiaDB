@@ -321,6 +321,12 @@ coverage:
 integration:
     @echo "not implemented yet: emulator integration tests land with M12 (ROADMAP 12.2.4)"; exit 1
 
+# Build the image of persia-server from the Dockerfile and test it: non-root on a read-only root filesystem, a
+# probe, a call with a key and one without, SIGTERM (scripts/image.sh; needs Docker and the network; not in `check`;
+# nothing is pushed). PERSIA_IMAGE_JOBS=2 bounds cargo's jobs inside the build
+image:
+    bash scripts/image.sh
+
 # Start the cloud-storage emulators in the background (docker-compose.dev.yml; needs Docker)
 dev-up:
     docker compose -f docker-compose.dev.yml up -d

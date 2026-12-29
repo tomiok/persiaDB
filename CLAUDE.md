@@ -74,6 +74,7 @@ just fuzz <target> [seconds]                 # dated nightly from .github/nightl
 cargo bench -p persia-engine
 just miri                                    # Miri on persia-format and the engine's pure parsers (dated nightly)
 just integration                             # docker-compose: MinIO, fake-gcs, azurite
+just image                                   # build persia-server's image from the Dockerfile and test it (Docker; not in `just check`)
 cargo xtask progress --record                # regenerate PROGRESS.md + append today's snapshot
 cargo xtask progress --check                 # CI: fail if PROGRESS.md is stale
 cargo xtask check-deps                       # crate dependency rules (direction, allowed list, no build.rs)
@@ -136,11 +137,11 @@ Always run fmt, clippy and tests before declaring a task done.
 - Public APIs are small, documented (`#![deny(missing_docs)]` on public crates), and have doctests.
 
 **Dependencies**
-- Allowed building blocks (libraries): `fst`, `roaring`, `zstd`, `crc32c`, `xxhash-rust`, `memmap2`, `ciborium`, `sha2` (blob ids, ADR-0002),
+- Allowed building blocks (libraries): `fst`, `roaring`, `zstd`, `crc32c`, `xxhash-rust`, `memmap2`, `ciborium`, `sha2` (blob ids, ADR-0002; the digests of the server's API keys, ADR-0080),
   `serde`, `serde_json`, `thiserror`, `tracing`, `bytes`, `arc-swap`, `rayon`, `object_store`, `tokio`, `tonic`, `prost`, `tonic-prost` (tonic's prost codec, ADR-0079), `axum`,
   `reqwest`, `ring` and `http-body` (`persia-cloud` only, ADR-0078), `rustls` (`persia-cloud` and the binaries), `unicode-segmentation` (UAX#29), `unicode-normalization` (NFKC) — Unicode data tables are not worth hand-maintaining;
   `libc` and `windows-sys` in `persia-storage` only (its `sys` module wraps them; ADR-0021: OS calls std lacks).
-- Binaries (`persia-server`, `persia-cli`) may additionally use: `clap`, `anyhow`, `rustls`, `tracing-subscriber`,
+- Binaries (`persia-server`, `persia-cli`) may additionally use: `clap`, `anyhow`, `rustls`, `tokio-rustls` (`persia-server` only: the TLS handshake of its own listener, ADR-0080), `tracing-subscriber`,
   `opentelemetry*`, a Prometheus exporter.
 - Dev/bench only: `proptest`, `criterion`, `insta`, `tempfile`, `testcontainers`, `hdrhistogram`; `libfuzzer-sys` in `fuzz/` only.
 - Repo tooling only (`xtask`, which counts as a binary): `toml` (ADR-0003); `protox` and `tonic-prost-build` for `cargo xtask proto` (ADR-0079: no `protoc`).
@@ -152,7 +153,7 @@ Always run fmt, clippy and tests before declaring a task done.
   `persia-engine-tests`, and fails if it reaches `tokio`, `async-std`, `smol` or an executor they are built from
   (`ASYNC_RUNTIMES` in `xtask/src/check_deps/no_async.rs`), also transitively and as a dev-dependency. `tokio`, `tonic` and `axum` are for
   `persia-server`; `object_store` needs a runtime, so it cannot be a dependency of an embedded crate either: it, `reqwest`,
-  `ring` and `http-body` are for `persia-cloud` only, `rustls` for `persia-cloud` and the binaries, and tokio for `persia-cloud` and `persia-server` (`CLOUD_ONLY` in
+  `ring` and `http-body` are for `persia-cloud` only, `rustls` for `persia-cloud` and the binaries, `tokio-rustls` for `persia-server` only, and tokio for `persia-cloud` and `persia-server` (`CLOUD_ONLY` in
   `xtask/src/check_deps.rs`; rustls on the ring provider only, `aws-lc-*`, `openssl*` and `native-tls` banned).
 - Anything else: justify in the PR. Banned: `tantivy`, `rusqlite`, `rocksdb`, `sled`, any search/KV engine.
 - Prefer writing the 100-line primitive (varint, bitpacking, delta coding) over adding a crate.

@@ -5,6 +5,8 @@
 //!               [--max-request-bytes <BYTES>] [--max-response-bytes <BYTES>]
 //!               [--max-connections <COUNT>] [--max-concurrent-requests <COUNT>]
 //!               [--request-timeout <SECONDS>] [--shutdown-timeout <SECONDS>]
+//!               [--tls-cert <PATH> --tls-key <PATH> [--tls-client-ca <PATH>]]
+//!               [--api-keys-file <PATH>] [--allow-unauthenticated]
 //! persia-server --version
 //! ```
 //!
@@ -36,8 +38,14 @@ fn main() -> ExitCode {
 }
 
 /// Plain text to standard error, at `--log-level` and above; colors only on a terminal.
+///
+/// The log holds what is logged with `tracing`: the server's own lines and, at `debug` and `trace`, its
+/// transport's. Records made with the `log` crate are not bridged into it, at any level (SPEC §12.3): rustls logs
+/// that way, and at `warn` it logs what a peer with no credentials sent, an alert or a server name that is not
+/// one, with the peer's bytes. The server logs a failed handshake itself, at `debug`. So the subscriber is set as
+/// the default directly: `try_init` would also install the bridge.
 fn logging(config: &Config) -> Result<(), Failure> {
-    tracing_subscriber::fmt()
+    let subscriber = tracing_subscriber::fmt()
         .with_max_level(config.log_level.tracing())
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
@@ -45,6 +53,7 @@ fn logging(config: &Config) -> Result<(), Failure> {
         // panics when standard error is the stream that failed (a closed pipe: `2>&1 | tee` and Ctrl-C), and a
         // panic in the stop skips the close.
         .log_internal_errors(false)
-        .try_init()
+        .finish();
+    tracing::subscriber::set_global_default(subscriber)
         .map_err(|err| Failure::Other(anyhow::anyhow!("starting the log: {err}")))
 }

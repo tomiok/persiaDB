@@ -45,6 +45,8 @@ pub(crate) const fn grpc_code(code: ErrorCode) -> Code {
         ErrorCode::Transient | ErrorCode::Closed | ErrorCode::Poisoned => Code::Unavailable,
         ErrorCode::Limit => Code::ResourceExhausted,
         ErrorCode::Cancelled => Code::DeadlineExceeded,
+        // The server's own (SPEC §12.3): the embedded API never returns it.
+        ErrorCode::Unauthenticated => Code::Unauthenticated,
         // `ErrorCode` is `#[non_exhaustive]`: a code added later answers `UNKNOWN` until it has a row here, and a
         // test over `ErrorCode::ALL` fails until then.
         _ => Code::Unknown,
@@ -189,6 +191,15 @@ pub(crate) fn reserved(id: &RequestId) -> Status {
     server_side(grpc_code(code), code, text, id)
 }
 
+/// The status of a call without the API key or the client certificate the server asks for (SPEC §12.3; ROADMAP
+/// 13.0.11): `UNAUTHENTICATED` as `Unauthenticated`. One text for every cause, which the log has at `debug`: a
+/// status does not tell a peer with no key what it lacks. Nothing of the call was read.
+pub(crate) fn unauthenticated(id: &RequestId) -> Status {
+    let code = ErrorCode::Unauthenticated;
+    let text = "the call does not carry the credentials this server asks for";
+    server_side(grpc_code(code), code, text, id)
+}
+
 /// The status of a call whose wait passed `--request-timeout` (SPEC §12.2 "Load limits"): `DEADLINE_EXCEEDED` as
 /// `Cancelled`, a code a request causes, so the text is the whole message. `waiting_for` is what the call waited
 /// for; nothing of that wait was submitted.
@@ -252,6 +263,7 @@ mod tests {
             (ErrorCode::ReadOnly, Code::FailedPrecondition),
             (ErrorCode::Poisoned, Code::Unavailable),
             (ErrorCode::Cancelled, Code::DeadlineExceeded),
+            (ErrorCode::Unauthenticated, Code::Unauthenticated),
         ];
         let rows: Vec<ErrorCode> = table.iter().map(|row| row.0).collect();
         assert_eq!(rows, ErrorCode::ALL, "one row for each code, in its order");
@@ -307,6 +319,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// SPEC §12.3: one status for every cause, `UNAUTHENTICATED` as `PERSIA_UNAUTHENTICATED`, with the request id
+    /// and nothing of what the call carried.
+    #[test]
+    fn a_call_without_its_credentials_answers_unauthenticated() {
+        let status = unauthenticated(&id());
+        assert_eq!(status.code(), Code::Unauthenticated);
+        assert_eq!(key(&status), Some("PERSIA_UNAUTHENTICATED"));
+        assert_eq!(
+            status.message(),
+            "PERSIA_UNAUTHENTICATED: the call does not carry the credentials this server asks for (request id \
+             req-7)"
+        );
     }
 
     #[test]

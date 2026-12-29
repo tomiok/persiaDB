@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: every call of persia.proto v1 is served; authentication, limits and the HTTP/JSON gateway follow."
+description = "The Persia DB server: the gRPC service of persia.proto over the embedded engine. In development: every call of persia.proto v1 is served, with TLS, API keys and client certificates; the HTTP/JSON gateway follows."
 repository.workspace = true
 homepage.workspace = true
 
@@ -17,8 +17,17 @@ persia-proto.workspace = true
 # `server`: `Server` and `TcpIncoming` (ROADMAP 13.0.4). `codegen`: `tonic::async_trait` for the generated trait, and
 # `codegen::{Service, http}` for the request-id service (13.0.8). No `router` (axum): the
 # health checks of 13.0.9 are answered by the request-id service (ADR-0079 item 13). No `channel`
-# outside the tests, never `zstd` (ADR-0005) or `tls-aws-lc`; `tls-ring` waits for 13.0.11.
+# outside the tests, never `zstd` (ADR-0005) or `tls-aws-lc`. No `tls-ring` either: the handshake is the server's own
+# (`tokio-rustls` below; ADR-0080 item 2), since tonic's TLS offers `h2` alone and the health checks need HTTP/1.1.
 tonic = { workspace = true, features = ["server", "codegen"] }
+# TLS (ROADMAP 13.0.11; SPEC §12.3; ADR-0080): rustls on the ring provider, which the server installs as the
+# process's default, and tokio-rustls for the handshake the server's listener makes on each connection. rustls also
+# parses the PEM files (`rustls::pki_types`).
+rustls.workspace = true
+tokio-rustls.workspace = true
+# The SHA-256 digests of the API keys (ROADMAP 13.0.11; SPEC §12.3; ADR-0080 item 3): the key file holds digests,
+# and the server hashes the key a call carries. The crate the blob ids already use (ADR-0002).
+sha2.workspace = true
 # The multi-thread scheduler, SIGINT/SIGTERM and Ctrl-C for the stop, and `select!` (`macros`, already on through
 # tonic's `server`). The runtime is built by hand, with no `#[tokio::main]`. The stop's bound (ROADMAP 13.0.20) is
 # `tokio::time`, which the workspace entry turns on. Never `test-util`, not even for the tests: a paused clock runs
@@ -32,7 +41,8 @@ anyhow.workspace = true
 [dev-dependencies]
 # The tests reach a server on 127.0.0.1:0 through the generated client over a tonic `Channel`. A client stream is
 # `tonic::codegen::tokio_stream` (tests/support/mod.rs): tokio-stream is not a direct dependency (ADR-0079 item 8).
-tonic = { workspace = true, features = ["channel"] }
+# `tls-ring`: the client's TLS, for the tests of the server's (ROADMAP 13.0.11). In the tests only.
+tonic = { workspace = true, features = ["channel", "tls-ring"] }
 tempfile.workspace = true
 # The tests read the JSON text a response carries (a search response, a document). The server itself never
 # parses it, so this is a dev-dependency only (ADR-0079 item 9, amended 2026-12-27).

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use tokio::sync::Semaphore;
 use tokio::time::Sleep;
-use tonic::codegen::http::header::CONNECTION;
+use tonic::codegen::http::header::{AUTHORIZATION, CONNECTION, CONTENT_TYPE};
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
@@ -28,6 +28,7 @@ use tracing::Instrument as _;
 use crate::call::Call;
 use crate::incoming::ConnInfo;
 use crate::limits::Limits;
+use crate::security::Auth;
 use crate::service::Node;
 use crate::{health, status};
 
@@ -170,6 +171,8 @@ pub(crate) struct WithRequestId<S> {
     /// The node whose readiness `/readyz` reports (SPEC §12.2 "Health"); without one the service answers no health
     /// check, and the two paths are the inner service's, as any other.
     node: Option<Arc<Node>>,
+    /// What a call must carry (SPEC §12.3): nothing, until [`WithRequestId::authenticated`] says what.
+    auth: Auth,
 }
 
 impl<S> WithRequestId<S> {
@@ -181,7 +184,15 @@ impl<S> WithRequestId<S> {
             calls: Arc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
             max_calls: Semaphore::MAX_PERMITS,
             node: None,
+            auth: Auth::default(),
         }
+    }
+
+    /// The service that refuses a call without what `auth` asks for (SPEC §12.3): at its headers, after the health
+    /// checks and before anything of the call is read or a place is taken.
+    pub(crate) fn authenticated(mut self, auth: Auth) -> Self {
+        self.auth = auth;
+        self
     }
 
     /// The service that also answers the health checks, `/livez` and `/readyz`, for `node` (SPEC §12.2 "Health").
@@ -196,6 +207,29 @@ impl<S> WithRequestId<S> {
         self.calls = Arc::new(Semaphore::new(max_calls));
         self.max_calls = max_calls;
         self
+    }
+}
+
+impl<S> WithRequestId<S> {
+    /// Authentication (SPEC §12.3; ADR-0080 item 4): the answer of a call that is refused for its credentials,
+    /// with its id, and nothing for a call that may run. The `authorization` header leaves the request here,
+    /// whatever it held: no handler and nothing after this sees a key. The cause is logged by its kind.
+    fn unauthenticated<ReqBody, ResBody: Default>(
+        &self,
+        request: &mut Request<ReqBody>,
+        span: &tracing::Span,
+        id: &RequestId,
+    ) -> Option<Response<ResBody>> {
+        let certified = request
+            .extensions()
+            .get::<ConnInfo>()
+            .is_some_and(|conn| conn.client_cert);
+        let checked = self.auth.check(request.headers(), certified);
+        request.headers_mut().remove(AUTHORIZATION);
+        let refused = checked.err()?;
+        span.in_scope(|| tracing::debug!(cause = refused.kind(), "refused: not authenticated"));
+        let refusal = status::unauthenticated(id).into_http();
+        Some(answered(refusal, self.limits, id))
     }
 }
 
@@ -240,6 +274,15 @@ where
                 *refused.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
                 return Box::pin(std::future::ready(Ok(closing(refused, last))));
             }
+            // And a call has gRPC's content type (SPEC §12.2 "Health"; ADR-0080 item 8). tonic checks none, and a
+            // browser speaks HTTP/2 over TLS: it posts a form's content types across origins without asking, with
+            // the client certificate it holds, and asks first (a preflight, refused here too) only for a content
+            // type like gRPC's. The refusal is plain HTTP, as the one above: no call, no id.
+            if !is_grpc(request.headers()) {
+                let mut refused = Response::new(ResBody::default());
+                *refused.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+                return Box::pin(std::future::ready(Ok(refused)));
+            }
         }
         let (id, replaced) = RequestId::read(request.headers());
         // An error-level span, so that it exists at every `--log-level`: a failure logged inside it names its call.
@@ -248,6 +291,11 @@ where
         let span = tracing::error_span!("rpc", method = ?request.uri().path(), request_id = %id);
         if let Some(len) = replaced {
             span.in_scope(|| tracing::debug!(len, "replaced an x-request-id that breaks the rule"));
+        }
+        // Authentication (SPEC §12.3; ADR-0080 item 4): before the two refusals about load below, so that a peer
+        // with no key reads the same answer whatever the server's load, and before anything of the call is read.
+        if let Some(refusal) = self.unauthenticated(&mut request, &span, &id) {
+            return Box::pin(std::future::ready(Ok(refusal)));
         }
         // Refused before it takes a place among the calls, and before anything of it is read. Its answer has the
         // id, as every answer of a call has.
@@ -263,11 +311,8 @@ where
         let Ok(place) = Arc::clone(&self.calls).try_acquire_owned() else {
             let refusal = status::overloaded(self.max_calls, &id);
             span.in_scope(|| tracing::debug!("refused: the server is at its limit of calls"));
-            let mut response = refusal.into_http();
-            if let Ok(value) = HeaderValue::from_str(id.as_str()) {
-                response.headers_mut().insert(KEY, value);
-            }
-            return Box::pin(std::future::ready(Ok(response)));
+            let refusal = answered(refusal.into_http(), self.limits, &id);
+            return Box::pin(std::future::ready(Ok(refusal)));
         };
         request.extensions_mut().insert(id.clone());
         let call = self.inner.call(request);
@@ -338,6 +383,25 @@ where
     }
 }
 
+/// gRPC's content type, without what may follow it.
+const GRPC_CONTENT_TYPE: &[u8] = b"application/grpc";
+
+/// Whether a request has gRPC's content type (SPEC §12.2 "Health"): `application/grpc` in any case, alone or
+/// followed by `+` (a message format, `+proto`) or `;` (a parameter). `application/grpc-web` is another protocol,
+/// which this server does not speak. A request with several content types is judged by its first.
+fn is_grpc(headers: &HeaderMap) -> bool {
+    let Some(value) = headers.get(CONTENT_TYPE).map(HeaderValue::as_bytes) else {
+        return false;
+    };
+    let (Some(name), rest) = (
+        value.get(..GRPC_CONTENT_TYPE.len()),
+        value.get(GRPC_CONTENT_TYPE.len()),
+    ) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case(GRPC_CONTENT_TYPE) && matches!(rest, None | Some(b'+' | b';'))
+}
+
 /// How the wait for a call ended.
 enum Ended<R> {
     /// The call answered: its handler, or the transport before it.
@@ -379,6 +443,8 @@ mod tests {
     use std::future::Future;
 
     use super::*;
+    use crate::api_keys::ApiKeys;
+    use crate::security::Security;
 
     fn sent(value: &[u8]) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -1090,6 +1156,10 @@ mod tests {
         // A call is HTTP/2: the service refuses any other version before it is one (SPEC §12.2 "Health").
         *request.version_mut() = Version::HTTP_2;
         *request.uri_mut() = "/persia.v1.PersiaService/Commit".parse().unwrap();
+        // And has gRPC's content type: the service refuses any other (SPEC §12.2 "Health").
+        request
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
         request
             .headers_mut()
             .insert(KEY, HeaderValue::from_static(id));
@@ -1328,6 +1398,15 @@ mod tests {
             });
     }
 
+    /// `request`, as one that arrived on a connection of the health checks' reserve.
+    fn of_the_reserve(mut request: Request<()>) -> Request<()> {
+        request.extensions_mut().insert(ConnInfo {
+            reserve: true,
+            ..ConnInfo::default()
+        });
+        request
+    }
+
     /// SPEC §12.2 "Load limits" and "Health" (ROADMAP 13.0.44): a connection of the reserve serves the health
     /// checks and nothing else. A check over HTTP/1.1 ends its connection (`connection: close`), so the next probe
     /// makes its own; one over HTTP/2 or on a connection of the limit does not. A call is refused with its id,
@@ -1340,10 +1419,6 @@ mod tests {
         let mut service = WithRequestId::new(waits, Limits::DEFAULT)
             .probed(Arc::clone(&node))
             .at_most(1);
-        let of_the_reserve = |mut request: Request<()>| {
-            request.extensions_mut().insert(ConnInfo { reserve: true });
-            request
-        };
         let probe = |version: Version| {
             let mut request = Request::new(());
             *request.version_mut() = version;
@@ -1405,5 +1480,427 @@ mod tests {
             drop(held);
             assert_eq!(dropped.load(Ordering::Relaxed), 1);
         });
+    }
+
+    /// SPEC §12.2 "Health" (ROADMAP 13.0.11; ADR-0080 item 8): gRPC's content type is `application/grpc`, in any
+    /// case, alone or followed by `+` or `;`. Anything else is not: a form's types, gRPC-Web, a prefix, nothing.
+    #[test]
+    fn grpcs_content_type_is_told_from_every_other() {
+        let of = |value: Option<&'static str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = value {
+                headers.insert(CONTENT_TYPE, HeaderValue::from_static(value));
+            }
+            is_grpc(&headers)
+        };
+        for grpc in [
+            "application/grpc",
+            "application/grpc+proto",
+            "application/grpc+json",
+            "application/grpc;charset=utf-8",
+            "Application/GRPC",
+            "APPLICATION/gRPC+proto",
+        ] {
+            assert!(of(Some(grpc)), "{grpc}");
+        }
+        for other in [
+            "text/plain",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+            "application/json",
+            "application/grpc-web",
+            "application/grpc-web+proto",
+            "application/grpcx",
+            "application/grpc ",
+            "application/grp",
+            " application/grpc",
+            "text/plain; application/grpc",
+            "",
+        ] {
+            assert!(!of(Some(other)), "{other:?}");
+        }
+        assert!(!of(None), "no content type");
+    }
+
+    /// SPEC §12.2 "Health": over HTTP/2 a request that is no health check and has not gRPC's content type is
+    /// refused 415, as plain HTTP: no status of the service, no request id, no place taken, and it never reaches
+    /// the service. tonic would run it (ADR-0079 item 13), and a browser can post it to a server that serves TLS.
+    /// A health check needs no content type.
+    #[test]
+    fn a_request_over_http2_without_grpcs_content_type_is_refused_415_and_reaches_no_call() {
+        let node = Arc::new(Node::opening(1));
+        let waits = Waits::new(false);
+        let dropped = Arc::clone(&waits.dropped);
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT)
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let typed = |content_type: Option<&'static str>| {
+            let mut request = commit_request("typed");
+            request.headers_mut().remove(CONTENT_TYPE);
+            if let Some(content_type) = content_type {
+                request
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+            }
+            request
+        };
+        block_on(async {
+            // Each answer is there at the first poll: a refusal that reached the service instead would wait for
+            // it, and `now` fails a call that does not answer.
+            for refused in [None, Some("text/plain"), Some("application/grpc-web")] {
+                let answer = now(&mut service.call(typed(refused))).unwrap();
+                assert_eq!(
+                    answer.status(),
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "{refused:?}"
+                );
+                assert_eq!(answer.headers().get(GRPC_STATUS), None, "{refused:?}");
+                assert_eq!(answer.headers().get(KEY), None, "{refused:?}");
+            }
+            // A browser's preflight is refused the same way: it has no such content type.
+            let mut preflight = typed(None);
+            *preflight.method_mut() = tonic::codegen::http::Method::OPTIONS;
+            let answer = now(&mut service.call(preflight)).unwrap();
+            assert_eq!(answer.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            // None of them took the one place or reached the service: a call still does.
+            let mut held = service.call(typed(Some("application/grpc+proto")));
+            assert!(is_pending(&mut held));
+            assert_eq!(dropped.load(Ordering::Relaxed), 0);
+            drop(held);
+            assert_eq!(dropped.load(Ordering::Relaxed), 1);
+            // A health check has no content type, and is answered.
+            let mut probe = Request::new(());
+            *probe.version_mut() = Version::HTTP_2;
+            *probe.uri_mut() = "/livez".parse().unwrap();
+            let answer = now(&mut service.call(probe)).unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+        });
+    }
+
+    /// A TEST key, a credential of nothing, and one no file holds.
+    const TEST_KEY: &str = "TEST-KEY-unit-not-a-credential-0123456789";
+    const OTHER_TEST_KEY: &str = "TEST-KEY-other-not-a-credential-012345678";
+
+    fn with_authorization(mut request: Request<()>, values: &[&str]) -> Request<()> {
+        for value in values {
+            request
+                .headers_mut()
+                .append(AUTHORIZATION, HeaderValue::from_str(value).unwrap());
+        }
+        request
+    }
+
+    fn keyed(security: &Security) -> Auth {
+        Auth::of(security)
+    }
+
+    fn asks_for_the_test_key() -> Auth {
+        keyed(&Security {
+            api_keys: Some(ApiKeys::of_keys(&[TEST_KEY])),
+            ..Security::NONE
+        })
+    }
+
+    /// SPEC §12.3 (ROADMAP 13.0.11; ADR-0080 item 4): with API keys, a call that carries none of them is refused
+    /// `UNAUTHENTICATED` as `PERSIA_UNAUTHENTICATED`, with its id and one text for every cause. It is refused
+    /// before the two refusals about load, takes no place among the calls and never reaches the service. The
+    /// cause is logged at `debug` by its kind; the key is in no line.
+    #[test]
+    fn a_call_without_one_of_the_servers_keys_is_refused_before_anything_about_load() {
+        crate::test_log::capture();
+        let node = Arc::new(Node::opening(1));
+        let waits = Waits::new(false);
+        let dropped = Arc::clone(&waits.dropped);
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let bearer = format!("Bearer {TEST_KEY}");
+        let unknown = format!("Bearer {OTHER_TEST_KEY}");
+        let basic = format!("Basic {TEST_KEY}");
+        let causes: [(&'static str, Vec<&str>, &str); 5] = [
+            ("auth-none", vec![], "no authorization header"),
+            ("auth-unknown", vec![&unknown], "an unknown key"),
+            (
+                "auth-basic",
+                vec![&basic],
+                "a malformed authorization header",
+            ),
+            (
+                "auth-bare",
+                vec![TEST_KEY],
+                "a malformed authorization header",
+            ),
+            (
+                "auth-twice",
+                vec![&bearer, &bearer],
+                "a malformed authorization header",
+            ),
+        ];
+        let header = |answer: &Response<()>, name: &str| {
+            answer
+                .headers()
+                .get(name)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned()
+        };
+        let is_unauthenticated = |answer: &Response<()>, id: &str| {
+            assert_eq!(header(answer, GRPC_STATUS), "16", "{id}: UNAUTHENTICATED");
+            assert_eq!(
+                header(answer, status::ERROR_CODE_KEY),
+                "PERSIA_UNAUTHENTICATED",
+                "{id}"
+            );
+            assert_eq!(id_of(answer), id);
+            // One text, whatever the cause: only the id differs.
+            assert_eq!(
+                header(answer, "grpc-message").replace(id, "ID"),
+                "PERSIA_UNAUTHENTICATED: the call does not carry the credentials this server asks for \
+                 (request id ID)"
+                    .replace(' ', "%20"),
+                "{id}"
+            );
+        };
+        block_on(async {
+            for (id, values, cause) in &causes {
+                let request = with_authorization(commit_request(id), values);
+                let answer = now(&mut service.call(request)).unwrap();
+                is_unauthenticated(&answer, id);
+                let lines = crate::test_log::lines(&format!("request_id={id}}}"));
+                assert_eq!(lines.len(), 1, "{lines:#?}");
+                let line = lines.first().unwrap();
+                assert!(line.contains("DEBUG"), "{line}");
+                assert!(
+                    line.contains(&format!("refused: not authenticated cause=\"{cause}\"")),
+                    "{line}"
+                );
+            }
+
+            // A call with the key holds the one place among the calls. A call with no key is still refused for
+            // its key, not for the load; one with the key is refused for the load.
+            let with_key =
+                |id: &'static str| with_authorization(commit_request(id), &[bearer.as_str()]);
+            let mut held = service.call(with_key("auth-held"));
+            assert!(is_pending(&mut held));
+            let answer = now(&mut service.call(commit_request("auth-at-the-limit"))).unwrap();
+            is_unauthenticated(&answer, "auth-at-the-limit");
+            let answer = now(&mut service.call(with_key("auth-over"))).unwrap();
+            assert_eq!(header(&answer, GRPC_STATUS), "14", "UNAVAILABLE");
+            assert_eq!(header(&answer, status::ERROR_CODE_KEY), "PERSIA_TRANSIENT");
+
+            // The same on a connection of the health checks' reserve, which refuses every call.
+            let request = of_the_reserve(commit_request("auth-reserve"));
+            let answer = now(&mut service.call(request)).unwrap();
+            is_unauthenticated(&answer, "auth-reserve");
+            let request = of_the_reserve(with_key("auth-reserve-key"));
+            let answer = now(&mut service.call(request)).unwrap();
+            assert_eq!(header(&answer, GRPC_STATUS), "14", "UNAVAILABLE");
+            assert!(header(&answer, "grpc-message").contains("--max-connections"));
+
+            // None of the refused calls reached the service: the only future dropped is the held call's.
+            assert_eq!(dropped.load(Ordering::Relaxed), 0);
+            drop(held);
+            assert_eq!(dropped.load(Ordering::Relaxed), 1);
+        });
+        // No line of the log holds a key, a whole one or its start.
+        for key in [TEST_KEY, OTHER_TEST_KEY, "TEST-KEY-"] {
+            assert!(
+                crate::test_log::lines(key).is_empty(),
+                "{:#?}",
+                crate::test_log::lines(key)
+            );
+        }
+    }
+
+    /// SPEC §12.2 "Health", §12.3: a health check needs no key, over either version of HTTP. It is not a call.
+    #[test]
+    fn a_health_check_needs_no_key() {
+        let mut service = WithRequestId::new(Waits::new(false), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::new(Node::opening(1)));
+        for version in [Version::HTTP_11, Version::HTTP_2] {
+            for (path, status) in [
+                ("/livez", StatusCode::OK),
+                ("/readyz", StatusCode::SERVICE_UNAVAILABLE),
+            ] {
+                let mut probe = Request::new(());
+                *probe.version_mut() = version;
+                *probe.uri_mut() = path.parse().unwrap();
+                let answer = block_on(async { now(&mut service.call(probe)).unwrap() });
+                assert_eq!(answer.status(), status, "{path}, the node is opening");
+                assert_eq!(answer.headers().get(GRPC_STATUS), None, "{path}");
+            }
+        }
+    }
+
+    /// A service that says which of its request's headers it saw, and answers at once.
+    #[derive(Clone, Default)]
+    struct SeesHeaders(Arc<std::sync::Mutex<Vec<Vec<String>>>>);
+
+    impl Service<Request<()>> for SeesHeaders {
+        type Response = Response<()>;
+        type Error = std::convert::Infallible;
+        type Future = BoxFuture<Self::Response, Self::Error>;
+
+        fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, request: Request<()>) -> Self::Future {
+            let names = request.headers().keys().map(ToString::to_string).collect();
+            self.0.lock().unwrap().push(names);
+            Box::pin(std::future::ready(Ok(Response::new(()))))
+        }
+    }
+
+    /// SPEC §12.3: the `authorization` header leaves the request before the service has it, so no handler and no
+    /// code under it can log or keep a key. Also on a server that asks for none: what a client sends there is a
+    /// credential of something.
+    #[test]
+    fn the_authorization_header_never_reaches_the_service() {
+        let bearer = format!("Bearer {TEST_KEY}");
+        for auth in [asks_for_the_test_key(), Auth::default()] {
+            let stub = SeesHeaders::default();
+            let seen = Arc::clone(&stub.0);
+            let mut service = WithRequestId::new(stub, Limits::DEFAULT)
+                .authenticated(auth)
+                .probed(Arc::new(Node::opening(1)));
+            let request = with_authorization(commit_request("auth-served"), &[bearer.as_str()]);
+            let answer = block_on(async { now(&mut service.call(request)).unwrap() });
+            assert_eq!(answer.headers().get(GRPC_STATUS), None, "it was served");
+            assert_eq!(id_of(&answer), "auth-served");
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "the service was called once");
+            let names = seen.first().unwrap();
+            assert!(names.iter().any(|name| name == "content-type"), "{names:?}");
+            assert!(
+                !names.iter().any(|name| name == "authorization"),
+                "{names:?}"
+            );
+        }
+    }
+
+    /// Without `--api-keys-file` no call needs a key, and a call that carries anything in `authorization` is
+    /// served: the header is not read.
+    #[test]
+    fn a_server_without_keys_asks_for_none_and_reads_no_header() {
+        for values in [vec![], vec!["Bearer x"], vec!["anything", "at all"]] {
+            let stub = SeesHeaders::default();
+            let seen = Arc::clone(&stub.0);
+            let mut service = WithRequestId::new(stub, Limits::DEFAULT)
+                .authenticated(keyed(&Security::NONE))
+                .probed(Arc::new(Node::opening(1)));
+            let request = with_authorization(commit_request("auth-not-asked"), &values);
+            let answer = block_on(async { now(&mut service.call(request)).unwrap() });
+            assert_eq!(answer.headers().get(GRPC_STATUS), None, "{values:?}");
+            assert_eq!(seen.lock().unwrap().len(), 1, "{values:?}");
+        }
+    }
+
+    /// TEST certificates (`tests/fixtures/tls`): public, never a real credential.
+    const SERVER_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.pem");
+    const SERVER_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.key");
+    const CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-ca.pem");
+
+    /// SPEC §12.3 "Client certificates" (ROADMAP 13.0.11): with the clients' CAs, a call on a connection whose peer
+    /// presented no certificate is refused as a call with no key is, and never reaches the service; on a
+    /// connection whose peer presented one it is served. With a key file too a call needs both, and the
+    /// certificate is asked first. A connection the listener said nothing of presented none.
+    #[test]
+    fn a_call_on_a_connection_without_a_client_certificate_is_refused() {
+        crate::test_log::capture();
+        let tls = crate::Tls::with_client_ca(SERVER_CERT, SERVER_KEY, CA_CERT).unwrap();
+        let bearer = format!("Bearer {TEST_KEY}");
+        // The id, whether the server has keys, what the connection says of a certificate, whether the call
+        // carries the key; and the cause of the refusal, or none for a call that is served.
+        let cases = [
+            (
+                "cert-0",
+                false,
+                Some(false),
+                false,
+                Some("no client certificate"),
+            ),
+            ("cert-1", false, None, false, Some("no client certificate")),
+            ("cert-2", false, Some(true), false, None),
+            (
+                "cert-3",
+                true,
+                Some(false),
+                false,
+                Some("no client certificate"),
+            ),
+            (
+                "cert-4",
+                true,
+                Some(false),
+                true,
+                Some("no client certificate"),
+            ),
+            ("cert-5", true, None, true, Some("no client certificate")),
+            (
+                "cert-6",
+                true,
+                Some(true),
+                false,
+                Some("no authorization header"),
+            ),
+            ("cert-7", true, Some(true), true, None),
+        ];
+        for (id, keys, conn, key, cause) in cases {
+            let stub = SeesHeaders::default();
+            let seen = Arc::clone(&stub.0);
+            let auth = Auth::of(&Security {
+                tls: Some(tls.clone()),
+                api_keys: keys.then(|| ApiKeys::of_keys(&[TEST_KEY])),
+            });
+            let mut service = WithRequestId::new(stub, Limits::DEFAULT)
+                .authenticated(auth)
+                .probed(Arc::new(Node::opening(1)));
+            let mut request = commit_request(id);
+            if key {
+                request = with_authorization(request, &[bearer.as_str()]);
+            }
+            if let Some(client_cert) = conn {
+                request.extensions_mut().insert(ConnInfo {
+                    client_cert,
+                    ..ConnInfo::default()
+                });
+            }
+            let answer = block_on(async { now(&mut service.call(request)).unwrap() });
+            let reached = seen.lock().unwrap().len();
+            let Some(cause) = cause else {
+                assert_eq!(answer.headers().get(GRPC_STATUS), None, "{id}: served");
+                assert_eq!(reached, 1, "{id}");
+                continue;
+            };
+            assert_eq!(answer.headers().get(GRPC_STATUS).unwrap(), "16", "{id}");
+            assert_eq!(
+                answer.headers().get(status::ERROR_CODE_KEY).unwrap(),
+                "PERSIA_UNAUTHENTICATED",
+                "{id}"
+            );
+            assert_eq!(id_of(&answer), id);
+            assert_eq!(reached, 0, "{id}: the call never reached the service");
+            let lines = crate::test_log::lines(&format!("request_id={id}}}"));
+            assert_eq!(lines.len(), 1, "{lines:#?}");
+            let expected = format!("refused: not authenticated cause=\"{cause}\"");
+            assert!(lines.first().unwrap().contains(&expected), "{lines:#?}");
+        }
+
+        // A health check needs no certificate: a probe has none (SPEC §12.2 "Health").
+        let auth = Auth::of(&Security {
+            tls: Some(tls),
+            api_keys: None,
+        });
+        let mut service = WithRequestId::new(Waits::new(false), Limits::DEFAULT)
+            .authenticated(auth)
+            .probed(Arc::new(Node::opening(1)));
+        let mut probe = Request::new(());
+        *probe.uri_mut() = "/livez".parse().unwrap();
+        let answer = block_on(async { now(&mut service.call(probe)).unwrap() });
+        assert_eq!(answer.status(), StatusCode::OK);
     }
 }

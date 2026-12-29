@@ -79,7 +79,8 @@ const SYS_CRATE: &str = "persia-storage";
 const CLOUD_CRATE: &str = "persia-cloud";
 /// Cloud I/O (ADR-0078), with the crates that may depend on each, as any kind of dependency: `object_store` and the HTTP
 /// and TLS stack Persia builds for it in `persia-cloud` only (rustls also in the binaries, for the server's TLS), tokio
-/// in `persia-cloud` and `persia-server`. The embedded stack never reaches a runtime ([`no_async`]).
+/// in `persia-cloud` and `persia-server`, and tokio-rustls in `persia-server` only, for the TLS handshake of its own
+/// listener (ADR-0080). The embedded stack never reaches a runtime ([`no_async`]).
 const CLOUD_ONLY: &[(&str, &[&str])] = &[
     ("http-body", &[CLOUD_CRATE]),
     ("object_store", &[CLOUD_CRATE]),
@@ -87,6 +88,7 @@ const CLOUD_ONLY: &[(&str, &[&str])] = &[
     ("ring", &[CLOUD_CRATE]),
     ("rustls", &[CLOUD_CRATE, "persia-server", "persia-cli"]),
     ("tokio", &[CLOUD_CRATE, "persia-server"]),
+    ("tokio-rustls", &["persia-server"]),
 ];
 
 const DEP_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -149,7 +151,7 @@ fn external_violation(
         .iter()
         .any(|(name, crates)| *name == target && !crates.contains(&krate))
     {
-        Some("cloud I/O crate used outside the crates ADR-0078 lists")
+        Some("cloud I/O crate used outside the crates ADR-0078 and ADR-0080 list")
     } else {
         None
     }
@@ -630,6 +632,7 @@ mod tests {
             "ring",
             "rustls",
             "tokio",
+            "tokio-rustls",
         ]);
         let md = metadata(
             &[
@@ -641,6 +644,7 @@ mod tests {
                 ("persia-cloud", "tokio", None),
                 ("persia-server", "tokio", None),
                 ("persia-server", "rustls", None),
+                ("persia-server", "tokio-rustls", None),
                 ("persia-cli", "rustls", None),
             ],
             &[],
@@ -655,13 +659,16 @@ mod tests {
             ("persia-blob", "ring", Some("build")),
             ("persia-storage", "rustls", None),
             ("xtask", "tokio", None),
+            // The TLS handshake is the server's alone (ADR-0080): not the cloud crate's, not the CLI's.
+            ("persia-cloud", "tokio-rustls", None),
+            ("persia-cli", "tokio-rustls", None),
         ] {
             let md = metadata(&[(krate, target, kind)], &[]);
             let kind = kind.unwrap_or("normal");
             assert_eq!(
                 violations(&md, &ext),
                 [format!(
-                    "{krate} -> {target} ({kind}): cloud I/O crate used outside the crates ADR-0078 lists"
+                    "{krate} -> {target} ({kind}): cloud I/O crate used outside the crates ADR-0078 and ADR-0080 list"
                 )]
             );
         }

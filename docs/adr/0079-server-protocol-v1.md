@@ -3,10 +3,10 @@
 - Status: proposed
 - Date: 2026-12-24
 - Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
-  13.0.1–13.0.8, 13.0.10, 13.0.12, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44,
-  11.1.2, 11.2.5, 11.3.1, 13.2, 14.1, 14.5;
+  13.0.1–13.0.8, 13.0.10–13.0.13, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44,
+  11.1.2, 11.2.5, 11.3.1, 11.4.7, 13.2, 14.1, 14.5;
   ADR-0003, ADR-0018 (item 8), ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10
-  and 13), ADR-0065
+  and 13), ADR-0065, ADR-0080
 
 ## Context
 
@@ -504,6 +504,8 @@ critic that checked their claims against the sources) laid out the options; the 
     - **The peer that never speaks: a timer of the server's own on the connection's first byte**, 10 s. hyper has a
       header-read timeout (30 s, which tonic does not let a server set) only for HTTP/1 and for the detection of the
       protocol, so only on a server that accepts HTTP/1; the server's timer does not depend on that.
+      *Amended 2026-12-29 (item 15):* under TLS the byte is the first of a request, so the same 10 s bound the
+      handshake.
     - **Concurrent requests: one semaphore over all connections, in the request-id service**, tried and never waited
       for. tonic's `concurrency_limit_per_connection` counts one connection, and its refusal (`load_shed`) is made
       around the service: `RESOURCE_EXHAUSTED` with no `persia-error-code` and no request id. The refusal is
@@ -531,6 +533,9 @@ critic that checked their claims against the sources) laid out the options; the 
       a run: a `CreateCollection` posted with `text/plain` created the collection). A browser sends such a request
       across origins with no preflight, to a server that has no authentication yet. The request-id service refuses
       every request that is neither a health check nor HTTP/2.
+      *Amended 2026-12-29 (item 15, ADR-0080 item 8):* HTTP/2 alone no longer keeps a browser out once the server
+      serves TLS, so a request over HTTP/2 that is no health check must also have gRPC's content type, or it is
+      refused 415.
     - **Before the limit on calls and with no request id.** A probe is not a call: a server at
       `--max-concurrent-requests` must still say that it is alive.
     - **The server accepts before its open ends**, or a probe during a long recovery would wait in the listen
@@ -609,6 +614,32 @@ critic that checked their claims against the sources) laid out the options; the 
       connection, which would cut the pooled connections of clients.
     - **The signal lost at the start stays** (13.0.25; owner, 2026-12-28): no new operating-system call and no
       manifest change. SPEC §14 states the loss and what ends such a server.
+
+15. **One database a process; authentication and TLS (ROADMAP 13.0.13, 13.0.11; added 2026-12-29, part 40).** No
+    message changes: a key travels as the metadata key `authorization`, and the refusal is a status (SPEC §12,
+    §12.3, §10.6, §14). The decisions about authentication and TLS themselves are ADR-0080; what follows is what
+    they change in this protocol's server.
+    - **One server process opens one database** (13.0.13; owner, 2026-12-29). The facade gives each `Db` a block
+      cache of its own and has no cache handle (ADR-0063, amended for ROADMAP 10.2.5). A process that opened
+      several databases under one budget would need such a handle, with a lifetime of its own, in the C ABI and
+      in every binding (ADR-0018). A node of a cluster is one process over one shard's database, and a router
+      that shares a process with a node reaches the other shards over the network, so nothing in the plan needs
+      several: ROADMAP 11.4.7 is `OpenOptions::block_cache_bytes` on the server's one `Db`, its counters
+      `Db::block_cache_stats`, which `Stats` already returns. No facade handle is filed.
+    - **The stream of connections does the TLS handshake** (ADR-0080 item 2). It yields a connection that is
+      either the accepted socket or a TLS stream over it; both give each request the same connection
+      information, which now says two things: whether the connection is one of the reserve (item 14), and
+      whether its peer presented a client certificate.
+    - **The order of the request-id service** for a request, each step ending it: a health check is answered; a
+      request over HTTP/1 is refused 505 (item 13); a request whose content type is not gRPC's is refused 415
+      (ADR-0080 item 8); the call gets its id and its span; a call without the key or the client certificate the
+      server asks for is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` (ADR-0080 items 4 to 6); a call
+      on a connection of the reserve is refused (item 14); a call over the limit on calls is refused (item 12);
+      then the call runs. Authentication stands before the two refusals about load so that a peer with no key
+      reads the same answer whatever the server's load, and after the id so that its refusal can be found in the
+      log.
+    - **`16 PERSIA_UNAUTHENTICATED`** is appended to the embedded codes for this one refusal (ADR-0080 item 5),
+      and the table of item 7 gets its row: gRPC `UNAUTHENTICATED`.
 
 ## Alternatives
 

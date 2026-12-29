@@ -6,6 +6,8 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::panic)] // Each test binary uses its part; inputs are fixed.
 
+pub mod tls;
+
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -18,6 +20,24 @@ use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codegen::tokio_stream::{self, Stream};
 use tonic::codegen::{Body as _, Service as _, http};
 use tonic::transport::{Channel, Endpoint};
+
+/// A TEST API key: 44 visible ASCII characters, a credential of nothing (SPEC §12.3).
+pub const TEST_KEY: &str = "TEST-KEY-A-not-a-credential-0123456789abcdef";
+/// The entry of [`TEST_KEY`] in a key file, as `printf %s "$KEY" | sha256sum` prints its digest.
+pub const TEST_KEY_ENTRY: &str =
+    "sha256:ca07550f1ef682f7437898d5b5cacd05761ae2b34b96b986117ea46a8cc16dcf";
+/// A second TEST key, for a server that holds two.
+pub const SECOND_TEST_KEY: &str = "TEST-KEY-B-not-a-credential-0123456789abcdef";
+/// A TEST key that no server of the tests holds.
+pub const UNKNOWN_TEST_KEY: &str = "TEST-KEY-C-not-a-credential-0123456789abcdef";
+
+/// `message` as a request that carries `key` as its API key: `authorization: Bearer <key>` (SPEC §12.3).
+pub fn with_key<T>(message: T, key: &str) -> tonic::Request<T> {
+    let mut request = tonic::Request::new(message);
+    let value = format!("Bearer {key}").parse().unwrap();
+    request.metadata_mut().insert("authorization", value);
+    request
+}
 
 /// How long a wait may take. Only a failure takes this long.
 pub const LIMIT: Duration = Duration::from_secs(60);
