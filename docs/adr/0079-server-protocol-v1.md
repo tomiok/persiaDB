@@ -497,7 +497,8 @@ critic that checked their claims against the sources) laid out the options; the 
       again at once when the stream yields an error, which is the spin of 13.0.24. The server's stream never yields
       one: it waits 100 ms after an accept that failed for want of descriptors or memory, and takes a permit of a
       semaphore before each accept, which the connection holds until the transport drops it. At the limit a
-      connection waits in the listen queue. The alternative, to accept and close at once, needs a descriptor for
+      connection waits in the listen queue (since 13.0.44, item 14: once the health checks' reserve is held too;
+      before that it is accepted as one of the reserve, and its calls are refused). The alternative, to accept and close at once, needs a descriptor for
       every refusal, which is what the server lacks when the limit is there to protect its descriptors; and a
       client's library reads a closed connection and a slow connect alike, as `UNAVAILABLE`.
     - **The peer that never speaks: a timer of the server's own on the connection's first byte**, 10 s. hyper has a

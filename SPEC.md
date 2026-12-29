@@ -4737,9 +4737,9 @@ flow-control windows of "Load", above. What is over a limit is refused or left w
 server queues none of it.
 
 - **Connections.** The server holds at most `--max-connections` connections (default 512). It accepts on a listener
-  of its own, one connection at a time, and only while it holds fewer than the limit: at the limit a new connection
-  waits in the operating system's listen queue until a connection of the server's ends, and is sent nothing
-  meanwhile; past that queue's length the operating system answers no connect. A connection counts from its accept
+  of its own, one connection at a time, and only while it holds fewer than the limit and its reserve for the health
+  checks, below: past both a new connection waits in the operating system's listen queue until a connection of the
+  server's ends, and is sent nothing meanwhile; past that queue's length the operating system answers no connect. A connection counts from its accept
   until the transport has dropped it. A connection whose peer has sent no byte 10 seconds after its accept is
   closed (a constant): without that, peers that connect and send nothing would hold the limit. A peer that has
   spoken may then stay idle for as long as it likes, as a client's pooled connection does, and counts. An accept

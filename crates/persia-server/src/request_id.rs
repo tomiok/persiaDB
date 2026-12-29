@@ -20,11 +20,13 @@ use std::time::Duration;
 
 use tokio::sync::Semaphore;
 use tokio::time::Sleep;
+use tonic::codegen::http::header::CONNECTION;
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tracing::Instrument as _;
 
 use crate::call::Call;
+use crate::incoming::ConnInfo;
 use crate::limits::Limits;
 use crate::service::Node;
 use crate::{health, status};
@@ -215,10 +217,23 @@ where
     fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
         // A health check first: before the limit on calls, which a probe must not count against or be refused by,
         // and with no span and no id, since a probe is not a call of the service (SPEC §12.2 "Health").
+        // A connection of the reserve serves the health checks and nothing else (SPEC §12.2 "Load limits"; ROADMAP
+        // 13.0.44): the listener marked it at its accept, and the transport gives the mark to each request.
+        let reserve = request
+            .extensions()
+            .get::<ConnInfo>()
+            .is_some_and(|conn| conn.reserve);
         if let Some(node) = &self.node {
-            if let Some(answer) =
-                health::answer(request.method(), request.uri().path(), || node.is_ready())
+            let (method, path) = (request.method(), request.uri().path());
+            if let Some(mut answer) =
+                health::answer(method, path, || node.is_alive(), || node.is_ready())
             {
+                // Over HTTP/1.1 the reserve's connection ends with its answer: the next probe makes its own.
+                if reserve && request.version() != Version::HTTP_2 {
+                    answer
+                        .headers_mut()
+                        .insert(CONNECTION, HeaderValue::from_static("close"));
+                }
                 return Box::pin(std::future::ready(Ok(answer)));
             }
             // Nothing else is served over HTTP/1: the transport accepts it for the health checks alone, and tonic
@@ -237,6 +252,15 @@ where
         let span = tracing::error_span!("rpc", method = ?request.uri().path(), request_id = %id);
         if let Some(len) = replaced {
             span.in_scope(|| tracing::debug!(len, "replaced an x-request-id that breaks the rule"));
+        }
+        // Refused before it takes a place among the calls, and before anything of it is read. Its answer has the
+        // id, as every answer of a call has.
+        if reserve {
+            span.in_scope(|| {
+                tracing::debug!("refused: the connection is one of the health checks' reserve");
+            });
+            let refusal = status::reserved(&id).into_http();
+            return Box::pin(std::future::ready(Ok(answered(refusal, self.limits, &id))));
         }
         // A place among the calls first, tried and never waited for: a call over the limit is answered here, before
         // the service reads anything of it (SPEC §12.2 "Load limits"). Its answer has the id, as every answer has.
@@ -1287,5 +1311,68 @@ mod tests {
             .build()
             .unwrap()
             .block_on(node.quiet_for(Duration::from_millis(1)));
+    }
+
+    /// SPEC §12.2 "Load limits" and "Health" (ROADMAP 13.0.44): a connection of the reserve serves the health
+    /// checks and nothing else. A check over HTTP/1.1 ends its connection (`connection: close`), so the next probe
+    /// makes its own; one over HTTP/2 or on a connection of the limit does not. A call is refused with its id,
+    /// `UNAVAILABLE` as `PERSIA_TRANSIENT`, before it takes a place among the calls, and never reaches the service.
+    #[test]
+    fn a_connection_of_the_reserve_serves_the_health_checks_and_refuses_a_call() {
+        let node = Arc::new(Node::opening(1));
+        let waits = Waits::new(false);
+        let dropped = Arc::clone(&waits.dropped);
+        let mut service = WithRequestId::new(waits, Limits::DEFAULT)
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let of_the_reserve = |mut request: Request<()>| {
+            request.extensions_mut().insert(ConnInfo { reserve: true });
+            request
+        };
+        let probe = |version: Version| {
+            let mut request = Request::new(());
+            *request.version_mut() = version;
+            *request.uri_mut() = "/livez".parse().unwrap();
+            request
+        };
+
+        block_on(async {
+            let closes = |answer: &Response<()>| {
+                assert_eq!(answer.status(), StatusCode::OK);
+                answer.headers().get(CONNECTION).cloned()
+            };
+            let answer = service
+                .call(of_the_reserve(probe(Version::HTTP_11)))
+                .await
+                .unwrap();
+            assert_eq!(closes(&answer).unwrap(), "close");
+            let answer = service
+                .call(of_the_reserve(probe(Version::HTTP_2)))
+                .await
+                .unwrap();
+            assert_eq!(closes(&answer), None, "HTTP/2 has no such header");
+            let answer = service.call(probe(Version::HTTP_11)).await.unwrap();
+            assert_eq!(closes(&answer), None, "a connection of the limit is kept");
+
+            // A call of the limit holds the one place among the calls. The call of the reserve is refused for
+            // the connections, not for the calls: before it asks for a place.
+            let mut held = service.call(commit_request("held"));
+            assert!(is_pending(&mut held));
+            let mut refused = service.call(of_the_reserve(commit_request("of-the-reserve")));
+            let refused = now(&mut refused).unwrap();
+            let header = |name: &str| refused.headers().get(name).unwrap().to_str().unwrap();
+            assert_eq!(header(GRPC_STATUS), "14", "UNAVAILABLE");
+            assert_eq!(header(status::ERROR_CODE_KEY), "PERSIA_TRANSIENT");
+            assert_eq!(id_of(&refused), "of-the-reserve");
+            assert!(
+                header("grpc-message").contains("--max-connections"),
+                "{}",
+                header("grpc-message")
+            );
+            // It did not reach the service: the only call whose future is dropped is the held one.
+            assert_eq!(dropped.load(Ordering::Relaxed), 0);
+            drop(held);
+            assert_eq!(dropped.load(Ordering::Relaxed), 1);
+        });
     }
 }

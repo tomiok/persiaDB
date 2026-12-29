@@ -73,14 +73,16 @@ It takes flags only (SPEC §14): `--db <PATH>` (required; a missing database is 
 17 MiB), `--max-response-bytes <BYTES>` (default `134217728`, 128 MiB), and `--version`. The two sizes are plain
 counts of bytes with no unit suffix, from 1 024 to 1 073 741 824 (1 GiB) for requests and from 1 024 to
 4 294 967 295 for responses; any other value is a usage error. Three more flags bound the load (13.0.12; SPEC §12.2
-"Load limits"), each a plain count: `--max-connections <COUNT>` (default `512`; at the limit a new connection waits
-to be accepted), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
+"Load limits"), each a plain count: `--max-connections <COUNT>` (default `512`; at the limit a new connection serves
+the health checks only, its calls are refused `UNAVAILABLE` with `PERSIA_TRANSIENT`, and it is closed after a
+second; 8 such connections are kept beside the limit, 13.0.44), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
 `UNAVAILABLE` with `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default
 `300`; the longest a call waits for its turn among the writes, for the next message of its `Put` stream or for the
 request of a unary call, then `DEADLINE_EXCEEDED`; a write or a read that has started is never cut by it). Two health checks are answered on the same port
-as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez` is 200 while the process serves, and `GET /readyz` is 200
-while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
-`PERSIA_POISONED`. It stops on
+as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez` is 200 while the process serves and 503 after a call was
+answered `PERSIA_POISONED` (13.0.43: the server needs a restart; where a full or broken disk is the cause, the
+restarted server is poisoned again), and `GET /readyz` is 200 while the server serves calls and 503 while the
+database opens, once the stop began, and after a call was answered `PERSIA_POISONED`. It stops on
 SIGINT or SIGTERM (Ctrl-C on Windows): it waits for its connections for at most `--shutdown-timeout <SECONDS>`
 (default `5`), answers the calls still open then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database, and
 exits with status 0 (SPEC §14). A second signal ends that wait at once. Authentication and TLS

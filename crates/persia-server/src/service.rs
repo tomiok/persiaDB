@@ -197,6 +197,13 @@ impl Node {
         self.gate.available_permits()
     }
 
+    /// Whether the process is worth keeping (SPEC §12.2 "Health"; ROADMAP 13.0.43): no call was answered
+    /// `Poisoned`. A poisoned writer needs a restart, which an orchestrator makes on a failed liveness check. What
+    /// `/livez` reports: a node that is starting or stopping is alive.
+    pub(crate) fn is_alive(&self) -> bool {
+        !self.poisoned.load(Ordering::Relaxed)
+    }
+
     /// Whether the node serves calls (SPEC §12.2 "Health"): its database is open, the stop has not begun, and no
     /// call was answered `Poisoned`. What `/readyz` reports.
     pub(crate) fn is_ready(&self) -> bool {
@@ -218,7 +225,7 @@ impl Node {
     fn note(&self, code: persia::ErrorCode) {
         if code == persia::ErrorCode::Poisoned && !self.poisoned.swap(true, Ordering::Relaxed) {
             tracing::error!(
-                "the database is poisoned: the server is not ready until it is restarted"
+                "the database is poisoned: the server is neither ready nor alive until it is restarted"
             );
         }
     }
@@ -2744,6 +2751,7 @@ mod tests {
 
         let node = Node::opening(GATE);
         assert!(!node.is_ready(), "starting");
+        assert!(node.is_alive(), "starting");
         let db = block_on(AsyncDb::open(dir.path().join("a.persia"))).unwrap();
         assert!(node.ready(db).is_none());
         assert!(node.is_ready(), "serving");
@@ -2759,21 +2767,29 @@ mod tests {
             ErrorCode::Cancelled,
         ] {
             node.note(code);
-            assert!(node.is_ready(), "{code:?}");
+            assert!(node.is_ready() && node.is_alive(), "{code:?}");
         }
+        // SPEC §12.2 "Health" (ROADMAP 13.0.43): a poisoned node is neither ready nor alive, for as long as it
+        // lives.
         node.note(ErrorCode::Poisoned);
-        assert!(!node.is_ready(), "poisoned");
+        assert!(!node.is_ready() && !node.is_alive(), "poisoned");
         node.note(ErrorCode::NotFound);
-        assert!(!node.is_ready(), "a poisoned node stays not ready");
+        assert!(
+            !node.is_ready() && !node.is_alive(),
+            "a poisoned node stays so"
+        );
         block_on(node.close()).unwrap();
-        assert!(!node.is_ready(), "closed");
+        assert!(!node.is_ready() && !node.is_alive(), "closed");
 
         let node = Node::opening(GATE);
         let db = block_on(AsyncDb::open(dir.path().join("b.persia"))).unwrap();
         assert!(node.ready(db).is_none());
         node.stop();
         assert!(!node.is_ready(), "stopping");
+        // A node that stops, or has stopped, is alive: liveness is about the poison alone.
+        assert!(node.is_alive(), "stopping");
         block_on(node.close()).unwrap();
+        assert!(node.is_alive(), "closed");
     }
 
     /// ROADMAP 13.0.9: a server accepts before its open ends, so a stop can come first, and the open's end must not

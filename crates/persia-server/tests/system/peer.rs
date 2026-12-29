@@ -394,29 +394,6 @@ impl Peer {
         }
     }
 
-    /// Whether the server sent this peer nothing for `wait`, counted from this call: no byte is waiting to be read
-    /// when it ends. Real time, for the one thing no event tells: that a connection is left unanswered.
-    #[track_caller]
-    pub(super) fn is_sent_nothing_for(&mut self, wait: Duration) -> bool {
-        self.socket.set_read_timeout(Some(wait)).unwrap();
-        let read = self.socket.peek(&mut [0_u8; 1]);
-        self.socket.set_read_timeout(Some(LIMIT)).unwrap();
-        match read {
-            Err(err) => {
-                assert!(
-                    matches!(
-                        err.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ),
-                    "{}: {err}",
-                    self.context
-                );
-                true
-            }
-            Ok(_) => false,
-        }
-    }
-
     /// One DATA frame of `bytes` on `stream`, which it ends if `end`.
     #[track_caller]
     pub(super) fn send(&mut self, stream: u32, bytes: &[u8], end: bool) {
