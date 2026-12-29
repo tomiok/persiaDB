@@ -984,3 +984,176 @@ fn a_unary_call_whose_request_never_arrives_is_ended_at_the_request_timeout() {
     drop((peer, other, runtime));
     server.stop_cleanly(context);
 }
+
+/// The open descriptors of the process `pid`: the entries of `/proc/<pid>/fd`.
+fn descriptors(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .count()
+}
+
+/// One peer that connects and calls in a loop until `stop`: each connection sends one `Stats`, reads its answer and
+/// is dropped. Every place of the limit is held, so each of its connections is one of the reserve, and its call is
+/// refused for the limit. Returns the calls refused, and the connections that ended with no answer (the reserve
+/// closes a connection a second after its accept, whatever it is doing).
+fn connecting_in_a_loop(
+    addr: SocketAddr,
+    me: usize,
+    stop: &std::sync::atomic::AtomicBool,
+    calls: &AtomicUsize,
+) -> (usize, usize) {
+    let context = format!("the peer {me} that connects in a loop");
+    let (mut refused, mut unanswered) = (0, 0);
+    while !stop.load(Ordering::SeqCst) {
+        let mut peer = Peer::connect(addr, &context);
+        let stream = peer.open("Stats", None);
+        peer.send(stream, &prefixed(&[]), true);
+        match peer.answer_or_the_end(stream) {
+            Some(answer) => {
+                assert_refused_for_the_reserve(&answer.status(&context), &context);
+                refused += 1;
+            }
+            None => unanswered += 1,
+        }
+        calls.fetch_add(1, Ordering::SeqCst);
+    }
+    (refused, unanswered)
+}
+
+/// `checks` rounds of both health checks over HTTP/1.1 at `addr`, each answered 200 within 15 s (the ceiling of
+/// the scenario that calls this), with a `Stats` served on one of the `held` connections after each round, and
+/// `sample` called after each check: the slowest check.
+fn checked_beside(
+    addr: SocketAddr,
+    held: &mut [Peer],
+    checks: usize,
+    sample: &dyn Fn(),
+    context: &str,
+) -> Duration {
+    let mut slowest = Duration::ZERO;
+    for check in 0..checks {
+        for path in ["/livez", "/readyz"] {
+            let began = Instant::now();
+            let status = health(addr, path, context);
+            let took = began.elapsed();
+            assert_eq!(status, 200, "{context}: check {check} of {path}");
+            assert!(
+                took < Duration::from_secs(15),
+                "{context}: check {check} of {path} took {took:?}"
+            );
+            slowest = slowest.max(took);
+            sample();
+        }
+        let peer = check % held.len();
+        served(held.get_mut(peer).unwrap(), context);
+    }
+    slowest
+}
+
+/// The health checks' reserve under churn, on the binary (SPEC §12.2 "Load limits" and "Health"; ROADMAP 13.0.44):
+/// `--max-connections 4` with all four places held by clients that stay, and 24 peers that connect, call and
+/// leave in a loop, so the reserve of 8 is taken again as fast as it comes free. Twenty times over, `/livez` and
+/// `/readyz` over HTTP/1.1 are each answered 200, within 15 s (this test's ceiling: a check waits in the listen
+/// queue behind the peers, for a place of the reserve); the four held connections are served between the checks;
+/// every call of the churning peers is refused for the limit, none served; and the server never holds more
+/// descriptors than it did with its four connections alone, plus the 8 of the reserve (§12.2: "the server holds
+/// at most `--max-connections` plus 8 connections"), counted in `/proc/<pid>/fd` by a thread that samples
+/// throughout and after every check.
+#[test]
+fn the_reserve_answers_the_health_checks_under_peers_that_connect_and_call_in_a_loop() {
+    const HELD: usize = 4;
+    const CHURNING: usize = 24;
+    const CHECKS: usize = 20;
+    const RESERVE: usize = 8;
+    let context = "--max-connections 4 under churn";
+    let (_dir, server) = started(&["--max-connections", "4"], context);
+    let pid = server.process.child.id();
+    let addr = server.addr;
+
+    let mut held: Vec<Peer> = (0..HELD)
+        .map(|n| Peer::connect(addr, &format!("the held connection {n}")))
+        .collect();
+    for peer in &mut held {
+        served(peer, context);
+    }
+    // At the limit, and no connection of the reserve has existed yet, so none is on its way out: the count that
+    // the ceiling is from. Then one check on the reserve, alone.
+    let at_the_limit = descriptors(pid);
+    assert_eq!(health(addr, "/livez", context), 200, "{context}");
+    let ceiling = at_the_limit + RESERVE;
+
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    let most = AtomicUsize::new(at_the_limit);
+    let sample = || {
+        most.fetch_max(descriptors(pid), Ordering::SeqCst);
+    };
+    let mut slowest = Duration::ZERO;
+    let (refused, unanswered, sampled) = std::thread::scope(|scope| {
+        let churning: Vec<_> = (0..CHURNING)
+            .map(|me| {
+                let (stop, calls) = (&stop, &calls);
+                scope.spawn(move || connecting_in_a_loop(addr, me, stop, calls))
+            })
+            .collect();
+        let counting = scope.spawn(|| {
+            let mut taken = 0_usize;
+            while !stop.load(Ordering::SeqCst) {
+                sample();
+                taken += 1;
+                // The pace of the samples, not a wait for anything.
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            taken
+        });
+        // The checks begin under churn: every peer has made a call.
+        let began = Instant::now();
+        while calls.load(Ordering::SeqCst) < 2 * CHURNING && began.elapsed() < LIMIT {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(
+                calls.load(Ordering::SeqCst) >= 2 * CHURNING,
+                "{context}: the peers made {} calls",
+                calls.load(Ordering::SeqCst)
+            );
+            slowest = checked_beside(addr, &mut held, CHECKS, &sample, context);
+        }));
+        // The peers end also when a check failed: the scope joins them.
+        stop.store(true, Ordering::SeqCst);
+        let (mut refused, mut unanswered) = (0, 0);
+        for peer in churning {
+            let (r, u) = peer
+                .join()
+                .unwrap_or_else(|_| panic!("{context}: a peer that connects in a loop failed"));
+            refused += r;
+            unanswered += u;
+        }
+        let sampled = counting.join().unwrap();
+        if let Err(panic) = checked {
+            std::panic::resume_unwind(panic);
+        }
+        (refused, unanswered, sampled)
+    });
+
+    let most = most.load(Ordering::SeqCst);
+    assert!(
+        most <= ceiling,
+        "{context}: {most} descriptors, over the {at_the_limit} of the limit's connections plus the reserve's \
+         {RESERVE}"
+    );
+    assert!(
+        refused >= CHURNING,
+        "{context}: {refused} calls refused, {unanswered} connections ended unanswered"
+    );
+    for peer in &mut held {
+        served(peer, context);
+    }
+    drop(held);
+    server.stop_cleanly(context);
+    println!(
+        "load: {context}: {CHECKS} checks of each path answered 200, the slowest in {slowest:?}; {refused} calls \
+         of {CHURNING} peers refused, {unanswered} connections ended unanswered; at most {most} descriptors in \
+         {sampled} samples, {at_the_limit} at the limit alone (ceiling {ceiling})"
+    );
+}
