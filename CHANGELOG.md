@@ -521,6 +521,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   it, such as `anyhow`'s `{:#}`, repeats the causes it holds, as it did before.
 - `scripts/dist.sh` allows `ws2_32.dll` (Windows Sockets) in a Windows release binary, for the server's TCP listener
   (ROADMAP 13.0.4).
+- `scripts/dist.sh` allows `bcrypt.dll` and `advapi32.dll` in a Windows release binary: the system's random source,
+  which the server's TLS library reads through ring (ROADMAP 13.0.11). They are the two the release dry run of the
+  server's pull request named.
 
 ### Fixed
 

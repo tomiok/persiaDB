@@ -749,12 +749,14 @@ fn a_binary_that_needs_a_newer_glibc_than_the_floor_fails() {
 // --- The C runtime of the Windows archives (ROADMAP 10.5.16) ---
 
 /// The DLLs a Windows binary of a release may import, as the script lists them: parts of Windows, lower case.
-const WINDOWS_DLLS: [&str; 5] = [
+const WINDOWS_DLLS: [&str; 7] = [
     "kernel32.dll",
     "ntdll.dll",
     "bcryptprimitives.dll",
     "api-ms-win-core-synch-l1-2-0.dll",
     "ws2_32.dll",
+    "bcrypt.dll",
+    "advapi32.dll",
 ];
 
 /// Whether `dll` (lower case) is a C or C++ runtime of Visual Studio or the Universal CRT.
@@ -896,6 +898,15 @@ fn a_windows_binary_that_imports_another_dll_fails() {
         imports(&pe_headers(&server, NONE, "\t")),
         (Some(0), format!("{sorted}ws2_32.dll\n"), String::new())
     );
+    // The server serves TLS (ROADMAP 13.0.11): ring reads the system's random source from these two. What the
+    // release dry run of the server's pull request printed: `imports advapi32.dll bcrypt.dll`.
+    server.extend(["ADVAPI32.dll", "bcrypt.dll"]);
+    let with_tls = "advapi32.dll\napi-ms-win-core-synch-l1-2-0.dll\nbcrypt.dll\nbcryptprimitives.dll\n\
+                    kernel32.dll\nntdll.dll\nws2_32.dll\n";
+    assert_eq!(
+        imports(&pe_headers(&server, NONE, "\t")),
+        (Some(0), with_tls.to_owned(), String::new())
+    );
 
     let refused = |text: &str, needle: &str| {
         let (code, stdout, stderr) = imports(text);
@@ -924,10 +935,11 @@ fn a_windows_binary_that_imports_another_dll_fails() {
             names.join(" ")
         ),
     );
-    // One DLL outside the list is enough, a part of Windows or not.
+    // One DLL outside the list is enough, a part of Windows or not. `crypt32.dll` and `bcryptp.dll` beside the
+    // listed `bcrypt.dll` and `bcryptprimitives.dll` guard a match by a part of a name.
     for other in [
-        "ADVAPI32.dll",
-        "bcrypt.dll",
+        "CRYPT32.dll",
+        "bcryptp.dll",
         "IPHLPAPI.DLL",
         "USERENV.dll",
         "vcruntime140_1.dll",
