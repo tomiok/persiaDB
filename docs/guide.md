@@ -31,7 +31,7 @@ allowed libraries.
 
 ### What works today
 
-M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked (see [Roadmap](#roadmap)). What exists, by crate:
+M0 to M7 and M9 are done; M8 and M10 to M15 are in progress (see [Roadmap](#roadmap)). What exists, by crate:
 
 - `persia-format` (M1): bounds-checked encodings, varints, integer and block codecs, CRC32C and xxh3, block
   framing, the container header and superblock, frames and the frame scanner, the memory-mapped reader, golden
@@ -842,13 +842,13 @@ not here.
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
-| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | Blocked, 0/9 |
+| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 0/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 27/84 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 27/87 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
-M0 to M7 and M9 are done; M8, M10 and M12 to M15 are in progress; M11 is blocked. The generated ready-next
+M0 to M7 and M9 are done; M8 and M10 to M15 are in progress. The generated ready-next
 list is in [`PROGRESS.md`](../PROGRESS.md).
 
 ### M0 — Project bootstrap
@@ -982,7 +982,7 @@ See [Embedded API](#embedded-api).
 
 ### M11 — Server
 
-Blocked on M10. The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
+In progress (0 of 9). The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
 optional TOML file), metrics and tracing, and a `docker-compose.yml` example. The gRPC service the query nodes run,
 with its protocol, collection admin calls, health checks, authentication, TLS, limits and container image, is 13.0
 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
@@ -995,7 +995,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (27 of 84). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (27 of 87). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.
