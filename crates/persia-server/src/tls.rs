@@ -55,8 +55,9 @@ pub const MAX_PEM_FILE_BYTES: usize = 1 << 20;
 
 /// The most certificates a client may send beside its own, the intermediates of its chain (SPEC §12.3 "Client
 /// certificates"): a constant. Verifying a chain costs signatures before the peer has authenticated anything, and
-/// the library alone bounds them at 100 a handshake (ROADMAP 13.0.53, which has the costs measured).
-const MAX_INTERMEDIATES: usize = 3;
+/// the library alone bounds them at 100 a handshake. It tries every order of intermediates that carry one name, 5 of
+/// them for 2 intermediates and 16 for 3 (ROADMAP 13.0.53, 13.0.56, which have the costs measured).
+const MAX_INTERMEDIATES: usize = 2;
 
 /// The ring provider, named: a configuration built with it does not depend on the process's default. It has these key
 /// exchange groups.
@@ -392,6 +393,10 @@ mod tests {
     const CLIENT_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-client.key");
     const CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-ca.pem");
     const OTHER_CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-other-ca.pem");
+    /// The worst chain [`MAX_INTERMEDIATES`] admits, the two CAs it names, and its key (`generate.sh`, `worst`).
+    const WORST_CA: &[u8] = include_bytes!("../tests/fixtures/tls/test-worst-ca.pem");
+    const WORST_CHAIN: &[u8] = include_bytes!("../tests/fixtures/tls/test-worst-chain.pem");
+    const WORST_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-worst-chain.key");
 
     #[test]
     fn a_certificate_and_its_key_make_a_configuration_that_offers_h2_and_http1() {
@@ -436,6 +441,18 @@ mod tests {
         tls: &Tls,
         client: rustls::ClientConfig,
     ) -> std::io::Result<rustls::ServerConnection> {
+        // The client's own end is not asked: over TLS 1.3 it finishes before the server has verified it.
+        both_ends(tls, client).0
+    }
+
+    /// [`handshake`], and what the client reads after it: the end of the stream, or the error, which names the
+    /// server's alert.
+    fn both_ends(
+        tls: &Tls,
+        client: rustls::ClientConfig,
+    ) -> (std::io::Result<rustls::ServerConnection>, String) {
+        use tokio::io::AsyncReadExt as _;
+
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -443,10 +460,14 @@ mod tests {
             let (ours, theirs) = tokio::io::duplex(1 << 16);
             let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
             let name = "localhost".try_into().unwrap();
-            // The client's own end is not asked: over TLS 1.3 it finishes before the server has verified it.
-            let (served, _connected) =
+            let (served, connected) =
                 tokio::join!(tls.accept(ours), connector.connect(name, theirs));
-            served.map(|stream| stream.into_inner().1)
+            let served = served.map(|stream| stream.into_inner().1);
+            let read = match connected {
+                Ok(mut stream) => stream.read(&mut [0; 1]).await.map(|_| ()),
+                Err(err) => Err(err),
+            };
+            (served, format!("{read:?}"))
         })
     }
 
@@ -477,26 +498,85 @@ mod tests {
         }
     }
 
-    /// SPEC §12.3 "Client certificates": a client's certificate comes with at most three others. One more fails
-    /// the handshake, although the certificate itself is one of the CA's; a peer with none finishes it.
+    /// SPEC §12.3 "Client certificates": a client's certificate comes with at most two others. One more fails the
+    /// handshake, although the certificate itself is one of the CA's, and the client reads the alert
+    /// `certificate_unknown`; a peer with none finishes it.
     #[test]
-    fn a_client_chain_of_more_than_three_intermediates_is_refused() {
+    fn a_client_chain_of_more_than_two_intermediates_is_refused() {
         let tls = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, CA_CERT).unwrap();
         for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
             let made = |intermediates: Option<usize>| {
                 handshake(&tls, client(version, &GROUPS, intermediates))
             };
             assert!(made(None).unwrap().peer_certificates().is_none());
-            for intermediates in 0..=3 {
+            for intermediates in 0..=2 {
                 let server = made(Some(intermediates)).unwrap();
                 assert_eq!(server.peer_certificates().unwrap().len(), 1 + intermediates);
             }
-            for intermediates in [4, 20] {
-                let err = made(Some(intermediates)).unwrap_err();
+            for intermediates in [3, 20] {
+                let (served, read) = both_ends(&tls, client(version, &GROUPS, Some(intermediates)));
+                let err = served.unwrap_err();
                 let why = format!("ChainTooLong({intermediates})");
                 assert!(err.to_string().contains(&why), "{version:?}: {err}");
+                assert!(
+                    read.contains("CertificateUnknown"),
+                    "{version:?}: the client read {read}"
+                );
             }
         }
+    }
+
+    /// The worst chain the limit admits (SPEC §12.3 "What authentication does not bound"; ROADMAP 13.0.56): a client's
+    /// certificate and two intermediates with keys of their own, all issued in the name of the server's client CAs
+    /// and by none of them. The library is asked about it and refuses it, after every order of the certificates
+    /// under every CA of that name; with one more intermediate it is not asked. The times are printed and not
+    /// asserted: the SPEC states them from a measurement.
+    #[test]
+    fn the_worst_chain_the_limit_admits_is_verified_and_refused() {
+        let cas = certificates(WORST_CA).unwrap();
+        assert_eq!(cas.len(), 2);
+        let mut chain = certificates(WORST_CHAIN).unwrap();
+        assert_eq!(chain.len(), 1 + MAX_INTERMEDIATES);
+        let private = private_key(WORST_KEY).unwrap();
+        let one = WORST_CA.split_inclusive(|&byte| byte == b'\n');
+        let end = one
+            .clone()
+            .position(|line| line.starts_with(b"-----END"))
+            .unwrap();
+        let one = one.take(end + 1).collect::<Vec<_>>().concat();
+        for (cas, pem) in [(1, &one[..]), (2, WORST_CA)] {
+            let verifier = client_verifier(pem).unwrap();
+            let refusal = |chain: &[CertificateDer<'_>]| {
+                let (own, intermediates) = chain.split_first().unwrap();
+                let began = std::time::Instant::now();
+                let refused = verifier.verify_client_cert(own, intermediates, UnixTime::now());
+                (refused.unwrap_err(), began.elapsed())
+            };
+            let (err, took) = refusal(&chain);
+            println!("the worst chain under {cas} CAs of one name: {took:?}");
+            assert_eq!(err, CertificateError::BadSignature.into(), "{cas} CAs");
+
+            chain.push(chain.last().unwrap().clone());
+            let (err, took) = refusal(&chain);
+            println!("one intermediate more: {took:?}");
+            assert!(
+                err.to_string().contains("ChainTooLong(3)"),
+                "{cas} CAs: {err}"
+            );
+            chain.pop();
+        }
+        // And through a handshake, whose failure is the library's.
+        let tls = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, WORST_CA).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificates(CA_CERT).unwrap().remove(0)).unwrap();
+        let client = rustls::ClientConfig::builder_with_provider(provider(&GROUPS))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_client_auth_cert(chain, private)
+            .unwrap();
+        let err = handshake(&tls, client).unwrap_err();
+        assert!(err.to_string().contains("BadSignature"), "{err}");
     }
 
     #[test]

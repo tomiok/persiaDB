@@ -5177,10 +5177,11 @@ the header out of the request before the call's handler sees it. The digests are
 **Client certificates (mTLS).** `--tls-client-ca <PATH>`, with the two TLS flags: a PEM file of one or more CA
 certificates. The handshake then asks the peer for a certificate and does not require one, so a probe that has
 none still reads the health checks. A peer that presents a certificate which does not chain to one of those CAs,
-or is not valid at that time, fails its handshake. So does a peer that sends more than 3 certificates beside its own
-(a constant; ROADMAP 13.0.53): a chain of clients has one or two intermediates, and each one the server verifies
-costs it before the peer has authenticated anything. A call on a connection whose peer presented no certificate is
-refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
+or is not valid at that time, fails its handshake. So does a peer that sends more than 2 certificates beside its own
+(a constant; ROADMAP 13.0.53, 13.0.56), a root it sends along included, and it reads the TLS alert
+`certificate_unknown`: a chain of clients has one or two intermediates, a root is the server's to have, and each
+certificate the server verifies costs it before the peer has authenticated anything. A call on a connection whose
+peer presented no certificate is refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
 too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
 of those CAs that is one for clients may call everything (the library refuses one whose extended key usage does
 not include client authentication, a server's certificate for one), and its names are not read. No revocation
@@ -5237,12 +5238,13 @@ its private key, and with a client CA the verification of the chain the peer pre
 authenticated anything. That work runs on the threads that serve the calls, and the server does not bound how many
 handshakes it makes at a time beyond its connections. Measured on 2026-12-30 (one core of a desktop x86-64, a
 release build; processor time of the server per handshake): 0.39 ms with a P-256 certificate, 1.2 ms with an
-RSA-2048 one; a client that offers no X25519 makes the server take P-384, 1 ms more. The worst chain found, 3
-intermediates with keys of their own that all carry the CA's name, costs 19.5 ms under a CA with a P-384 key, since
-the library tries every order of them, and 39 ms when the file holds two CAs of that name (ROADMAP 13.0.56). A
+RSA-2048 one; a client that offers no X25519 makes the server take P-384, 1 ms more. The worst chain found, 2
+intermediates with keys of their own that carry the CA's name as the client's issuer does, costs 6.0 ms under a CA
+with a P-384 key, since the library tries every order of them, and 12.0 ms when the file holds two CAs of that name,
+as during a rotation: as much again for each CA of one name (ROADMAP 13.0.56; the chain is a test's fixture). A
 client's `Stats`, 0.17 ms at the 99th percentile alone, took 4.4 ms beside a peer that made 64 plain handshakes at a
-time without a pause, and 11 and 24 ms beside 16 at a time with those two chains. The memory of a
-connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
+time without a pause, and 4.0 and 5.5 ms beside 16 at a time with that chain, under one such CA and two. The
+memory of a connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
 that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server
 keeps no count of an address and refuses none: failed attempts slow the connection they come on, and a failed
 handshake is counted nowhere. A call whose content type is not gRPC's

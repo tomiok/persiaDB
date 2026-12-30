@@ -134,14 +134,18 @@ Three facts shaped it.
     other. Dropping P-384 would be simpler, and would refuse the clients whose policy allows nothing else. A client that guesses P-384, as
     rustls's own does on the ring provider, now makes one more round trip on its first connection. A client chain of some 125 certificates
     that verifies nothing cost 16 ms under a CA with a P-256 key and 132 ms under one with P-384: the library stops
-    at 100 signatures. The limit is a verifier around the library's, which is asked about no chain of more than 3 intermediates. The
-    worst chain within it is not a cut of the long one, as the first measurement had it (3.6 ms, three copies of
+    at 100 signatures. The limit is a verifier around the library's, which is asked about no chain of more than 2 intermediates (3
+    in part 41; 2 since part 42). The worst chain within a limit is not a cut of the long one, as the first
+    measurement had it (3.6 ms, three copies of
     one certificate; found in the review): three intermediates with keys of their own that all carry the CA's name,
     which the server sends to every peer, are tried in every order, 16 signatures and 19.5 ms under a CA with a
-    P-384 key, and 39 ms when the file holds two CAs of one name, as during a rotation. A limit of 2 would cost
-    5.9 ms, and refuse the clients whose chain has 3; which of the two is the owner's to say (ROADMAP 13.0.56).
-    Handshakes stay on the threads that serve calls: a flood of 16 hostile handshakes at a time left a client's
-    99th percentile at 11 ms (24 ms with the two CAs), where it was 86 ms, and a second pool of threads would add a
+    P-384 key, and 39 ms when the file holds two CAs of one name, as during a rotation. So the limit is 2
+    (owner, 2026-12-30; ROADMAP 13.0.56): 5 orders, 6.0 ms, and 12.0 ms with two CAs of one name. It refuses the
+    clients that send 3 certificates beside their own, a root sent along included, which a server never needs. The
+    alternatives: refusing a chain in which two intermediates carry one name (refuses a CA sent with its
+    cross-signed twin), and threads of their own for the handshakes (the next lines).
+    Handshakes stay on the threads that serve calls: a flood of 16 hostile handshakes at a time leaves a client's
+    99th percentile at 4.0 ms (5.5 ms with the two CAs), where it was 86 ms without a limit, and a second pool of threads would add a
     queue whose length needs a bound of its own.
 
 12. **At the limit a new connection replaces one that has authenticated nothing** (owner, 2026-12-30; ROADMAP
