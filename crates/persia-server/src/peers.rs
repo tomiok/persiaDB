@@ -4,7 +4,7 @@
 //!
 //! The listener gives every connection a [`Peer`] at its accept, and [`Strangers`] holds the ones of the limit until
 //! they authenticate or end. When `--max-connections` is held, the listener makes room for a new connection by
-//! ending one of those ([`Strangers::replace_one`]). So a table holds no more than the open connections, and nothing
+//! ending one of those ([`Strangers::make_room`]). So a table holds no more than the open connections, and nothing
 //! is kept of a peer that has gone.
 
 use std::collections::{BTreeMap, HashMap};
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 /// The calls in a row that one connection may have refused for its credentials before each further refusal on it
 /// waits (SPEC §12.3): a client whose key was just replaced fails a few calls that were already on their way.
@@ -53,6 +53,17 @@ struct Table {
     open: BTreeMap<u64, Stranger>,
 }
 
+/// What a new connection finds at the limit.
+#[derive(Debug)]
+pub(crate) enum Room {
+    /// A place that has come free meanwhile.
+    Free(OwnedSemaphorePermit),
+    /// A connection was ended: its place comes free with it.
+    Coming,
+    /// Every connection has authenticated.
+    Full,
+}
+
 /// The open connections of the limit that have authenticated nothing.
 #[derive(Debug, Default)]
 pub(crate) struct Strangers(Mutex<Table>);
@@ -76,12 +87,20 @@ impl Strangers {
         (Arc::new(peer), ended)
     }
 
-    /// Ends one connection that has authenticated nothing, and says whether there was one: of the origin that holds
+    /// A free place of `gate`, or else ends one connection that has authenticated nothing: of the origin that holds
     /// the most of them, the oldest. Of two origins that hold as many, the one with the oldest connection.
     ///
-    /// It looks at every such connection, under the lock: at most `--max-connections` of them.
-    pub(crate) fn replace_one(&self) -> bool {
+    /// The gate is asked under the lock, where every place is also given back ([`Seat`]). Asked before it, a flood
+    /// whose peers leave by themselves had given back most of its places by the time the table was read, and a client
+    /// alone on its address held as many as the flood (12 to 14 places of 16 were free: found by the tests of part
+    /// 41).
+    ///
+    /// It looks at every such connection: at most `--max-connections` of them.
+    pub(crate) fn make_room(&self, gate: &Arc<Semaphore>) -> Room {
         let mut table = self.table();
+        if let Ok(place) = Arc::clone(gate).try_acquire_owned() {
+            return Room::Free(place);
+        }
         loop {
             // How many each origin holds, and its oldest: the first that is met.
             let mut held: HashMap<Origin, (usize, u64)> = HashMap::new();
@@ -92,14 +111,14 @@ impl Strangers {
                 .values()
                 .max_by_key(|(count, oldest)| (*count, std::cmp::Reverse(*oldest)));
             let Some((_, oldest)) = most else {
-                return false;
+                return Room::Full;
             };
             // A send that fails is a connection that is ending by itself, whose place comes free all the same: the
             // next one is asked.
             if let Some(stranger) = table.open.remove(oldest)
                 && stranger.end.send(()).is_ok()
             {
-                return true;
+                return Room::Coming;
             }
         }
     }
@@ -155,22 +174,38 @@ impl Peer {
         self.refused.fetch_add(1, Ordering::Relaxed) >= REFUSALS_AT_ONCE
     }
 
-    /// The connection ended: its place is given back.
-    fn leave(&self) {
+    /// The connection ended: it leaves the strangers and gives back its place of the limit, `permit`, at once for
+    /// whoever holds the table's lock.
+    fn leave(&self, permit: Option<OwnedSemaphorePermit>) {
         if let Some((place, strangers)) = &self.place {
-            strangers.table().open.remove(place);
+            let mut table = strangers.table();
+            table.open.remove(place);
+            drop(permit);
         }
     }
 }
 
-/// The connection's own hold of its [`Peer`]: dropped with the connection, whatever ended it, and with it the
-/// peer's place, also when a call still holds the peer.
+/// The connection's own hold of its [`Peer`] and of its place of the limit: dropped with the connection, whatever
+/// ended it, also when a call still holds the peer.
 #[derive(Debug)]
-pub(crate) struct Seat(pub(crate) Arc<Peer>);
+pub(crate) struct Seat {
+    peer: Arc<Peer>,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Seat {
+    pub(crate) fn new(peer: Arc<Peer>, permit: Option<OwnedSemaphorePermit>) -> Self {
+        Self { peer, permit }
+    }
+
+    pub(crate) fn peer(&self) -> &Arc<Peer> {
+        &self.peer
+    }
+}
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.0.leave();
+        self.peer.leave(self.permit.take());
     }
 }
 
@@ -184,7 +219,17 @@ mod tests {
 
     fn admitted(strangers: &Arc<Strangers>, address: &str) -> Admitted {
         let (peer, ended) = strangers.admit(address.parse().unwrap());
-        (Seat(peer), ended)
+        (Seat::new(peer, None), ended)
+    }
+
+    /// Whether a new connection at the limit has one of the strangers ended.
+    fn replaced(strangers: &Strangers) -> bool {
+        let held = Arc::new(Semaphore::new(0));
+        match strangers.make_room(&held) {
+            Room::Coming => true,
+            Room::Full => false,
+            Room::Free(_) => panic!("no place is free"),
+        }
     }
 
     /// Which of `peers` were told to end, by their index.
@@ -210,13 +255,57 @@ mod tests {
         .map(|address| admitted(&strangers, address))
         .into();
         let mut order = Vec::new();
-        while strangers.replace_one() {
+        while replaced(&strangers) {
             order.extend(ended(&mut peers));
         }
         // 1 and 2 of the three, then of three origins with one each the oldest: 0, 3, 4.
         assert_eq!(order, [1, 2, 0, 3, 4]);
         assert_eq!(strangers.count(), 0);
-        assert!(!strangers.replace_one(), "nobody is left");
+        assert!(!replaced(&strangers), "nobody is left");
+    }
+
+    /// A place that came free is taken before anyone is ended, and a connection gives its place back in one step with
+    /// its leaving the table: whoever reads the table finds the place free or the connection counted.
+    #[test]
+    fn a_free_place_is_taken_before_anyone_is_ended() {
+        let gate = Arc::new(Semaphore::new(2));
+        let strangers = Arc::new(Strangers::default());
+        let mut open = Vec::new();
+        for address in ["192.0.2.1", "192.0.2.2"] {
+            let place = Arc::clone(&gate).try_acquire_owned().unwrap();
+            let (peer, ended) = strangers.admit(address.parse().unwrap());
+            open.push((Seat::new(peer, Some(place)), ended));
+        }
+        // Another thread's drop of the second waits for the table, and has given nothing back until it has it.
+        let table = strangers.table();
+        let (seat, _) = open.pop().unwrap();
+        let (starts, started) = std::sync::mpsc::channel();
+        let leaving = std::thread::spawn(move || {
+            starts.send(()).unwrap();
+            drop(seat);
+        });
+        started.recv().unwrap();
+        // Time for a drop that would not wait: a slow machine makes this check weaker, never wrong.
+        let began = std::time::Instant::now();
+        while began.elapsed() < Duration::from_millis(50) {
+            assert_eq!((table.open.len(), gate.available_permits()), (2, 0));
+            std::thread::yield_now();
+        }
+        drop(table);
+        leaving.join().unwrap();
+        assert_eq!((strangers.count(), gate.available_permits()), (1, 1));
+
+        let Room::Free(place) = strangers.make_room(&gate) else {
+            panic!("a place is free");
+        };
+        assert!(
+            ended(&mut open).is_empty(),
+            "one was ended beside a free place"
+        );
+        assert!(matches!(strangers.make_room(&gate), Room::Coming));
+        assert_eq!(ended(&mut open), [0]);
+        drop((place, open));
+        assert_eq!((strangers.count(), gate.available_permits()), (0, 2));
     }
 
     /// An origin is an IPv4 address, the same one mapped into IPv6, or a /64 of IPv6.
@@ -242,17 +331,17 @@ mod tests {
             admitted(&strangers, "192.0.2.1"),
             admitted(&strangers, "192.0.2.1"),
         ];
-        assert!(peers[0].0.0.prove());
-        assert!(peers[0].0.0.prove(), "every call after the first");
+        assert!(peers[0].0.peer.prove());
+        assert!(peers[0].0.peer.prove(), "every call after the first");
         assert_eq!(strangers.count(), 1);
-        assert!(strangers.replace_one());
+        assert!(replaced(&strangers));
         assert_eq!(ended(&mut peers), [1]);
         assert!(
-            !strangers.replace_one(),
+            !replaced(&strangers),
             "only the one that authenticated is left"
         );
-        assert!(!peers[1].0.0.prove(), "it authenticated too late");
-        assert!(peers[0].0.0.prove());
+        assert!(!peers[1].0.peer.prove(), "it authenticated too late");
+        assert!(peers[0].0.peer.prove());
         // One of the reserve has no place, and authenticates.
         assert!(Peer::default().prove());
     }
@@ -263,7 +352,7 @@ mod tests {
     fn a_connection_that_ended_holds_no_place() {
         let strangers = Arc::new(Strangers::default());
         let (seat, _ended) = admitted(&strangers, "192.0.2.1");
-        let of_a_call = Arc::clone(&seat.0);
+        let of_a_call = Arc::clone(&seat.peer);
         assert_eq!(strangers.count(), 1);
         drop(seat);
         assert_eq!(strangers.count(), 0);
@@ -273,7 +362,7 @@ mod tests {
         let (_leaving, told) = admitted(&strangers, "192.0.2.1");
         drop(told);
         let mut peers = [admitted(&strangers, "192.0.2.1")];
-        assert!(strangers.replace_one());
+        assert!(replaced(&strangers));
         assert_eq!(ended(&mut peers), [0]);
     }
 

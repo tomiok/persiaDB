@@ -103,7 +103,7 @@ const POST: u8 = 0x83;
 /// The `:status` of a health check over HTTP/2 on `peer`: a `GET` of `path` on a new stream, answered by a header
 /// block that ends the stream, or by one and an empty DATA frame.
 #[track_caller]
-fn health_over_http2(peer: &mut Peer, path: &str, context: &str) -> String {
+pub(super) fn health_over_http2(peer: &mut Peer, path: &str, context: &str) -> String {
     let stream = peer.request(&block(GET, path, &[]), true);
     let answer = peer.answer(stream);
     assert!(answer.data.is_empty(), "{context}: a body: {answer:?}");
@@ -996,7 +996,7 @@ fn a_unary_call_whose_request_never_arrives_is_ended_at_the_request_timeout() {
 }
 
 /// The open descriptors of the process `pid`: the entries of `/proc/<pid>/fd`.
-fn descriptors(pid: u32) -> usize {
+pub(super) fn descriptors(pid: u32) -> usize {
     std::fs::read_dir(format!("/proc/{pid}/fd"))
         .unwrap()
         .count()

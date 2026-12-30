@@ -4582,8 +4582,8 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows.
     The charge of a small frame is given back when a call reads the frame, and no call reads the message of a call
     that was refused at its headers ("Load limits" below, and a call refused for its key or its certificate, §12.3).
-    So the server reads that message itself, after it has sent the refusal, and drops it (ROADMAP 13.0.54): at most
-    64 KiB of the call's request, for at most 1 second after the refusal, and no longer than until the stop begins.
+    So the server reads that message itself, without making the refusal wait for it, and drops it (ROADMAP 13.0.54):
+    at most 64 KiB of the call's request, until 1 second after the refusal, and no longer than until the stop begins.
     Until then, or until its client ends it, the refused call's stream is open and is one of those its connection may
     have ("Load limits", below); a gRPC client ends it when it reads the status.
     A client whose message comes later than that, or never ends, still leaves the charge of what comes then on its
@@ -5207,19 +5207,22 @@ takes its place: of the address that has the most such connections, the oldest; 
 the one whose oldest connection is older. An address is an IPv4 address, also one mapped into IPv6, or the first 64
 bits of an IPv6 address. A connection has authenticated once one of its calls has been admitted (its key, and its
 certificate where one is asked for); where a certificate is all the server asks for, once its handshake has verified
-one. From then on it is never ended for another, for as long as it lives. So peers with no credentials keep no client
-out, however many connections they open, as long as the client makes its first call before `--max-connections` newer
-connections have come from as many addresses. The connection that is ended is closed with no word, whatever it was
+one. From then on it is never ended for another, for as long as it lives. So peers with no credentials keep out no
+client of another address, however many connections they open. Of an address with several connections that have
+authenticated nothing, its own oldest goes first: a client that opens many at once, or one behind the same proxy,
+NAT or load balancer as such peers, may lose its connection before its first call, and connects again; under a
+steady flood from its own address it may lose that one too (measured: 10 of 40 calls, 256 handshakes at a time
+against `--max-connections 64`). The connection that is ended is closed with no word, whatever it was
 doing: a handshake, a health check. When every connection has authenticated, a new one is of the health checks'
 reserve, as on a server that authenticates nobody, where nothing changes (§12.2 "Load limits"). It is also of the
-reserve when the place does not come free within 100 ms. Behind a proxy every connection has the proxy's address, so
-the oldest goes.
+reserve when the place does not come free within 100 ms.
 
 A connection that keeps failing is slowed (ROADMAP 13.0.52): after 16 calls in a row on it that were refused for
-their credentials, each further such refusal on it is sent 1 second after the call (both are constants). A call that
-is admitted is never delayed, also while others of its connection wait, and it starts the count again. A refusal that
+their credentials, each further such refusal on it is sent 1 second after the call (both are constants). The server
+delays no call that is admitted, also while refusals of its connection wait, and such a call starts the count again. A refusal that
 waits takes no place among the calls, holds its stream, and is sent at once when the stop begins. So one connection
-reads at most `--max-concurrent-requests` such refusals a second, its limit of open streams. The count is a
+reads at most `--max-concurrent-requests` such refusals a second, its limit of open streams; while they hold all of
+them, a client's next call on that connection waits in the client. The count is a
 connection's and not an address's: many clients may share one address, and a peer that connects again starts with 16
 free attempts, at the price of a connection and its handshake. What bounds guessing is still the key's 128 bits.
 
@@ -5234,9 +5237,11 @@ its private key, and with a client CA the verification of the chain the peer pre
 authenticated anything. That work runs on the threads that serve the calls, and the server does not bound how many
 handshakes it makes at a time beyond its connections. Measured on 2026-12-30 (one core of a desktop x86-64, a
 release build; processor time of the server per handshake): 0.39 ms with a P-256 certificate, 1.2 ms with an
-RSA-2048 one, and 3.6 ms for a chain of 3 intermediates that verifies nothing, under a CA with a P-384 key; a client
-that offers no X25519 makes the server take P-384, 1 ms more. A client's `Stats` beside a peer that made 64
-handshakes at a time without a pause had a 99th percentile of 4.4 ms, against 0.17 ms alone. The memory of a
+RSA-2048 one; a client that offers no X25519 makes the server take P-384, 1 ms more. The worst chain found, 3
+intermediates with keys of their own that all carry the CA's name, costs 19.5 ms under a CA with a P-384 key, since
+the library tries every order of them, and 39 ms when the file holds two CAs of that name (ROADMAP 13.0.56). A
+client's `Stats`, 0.17 ms at the 99th percentile alone, took 4.4 ms beside a peer that made 64 plain handshakes at a
+time without a pause, and 11 and 24 ms beside 16 at a time with those two chains. The memory of a
 connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
 that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server
 keeps no count of an address and refuses none: failed attempts slow the connection they come on, and a failed

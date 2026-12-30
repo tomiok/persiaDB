@@ -963,10 +963,18 @@ fn a_connection_with_a_certificate_is_kept_at_the_limit_before_its_first_call() 
             assert_eq!(tls::get(&mut kept, "/livez").await, 200);
             let mut others = Vec::new();
             for _ in 0..5 {
-                let mut other = Peer::default().connect(addr).await.unwrap();
-                // Of the limit: an answer on a connection of the reserve ends it.
-                assert_eq!(tls::get(&mut other, "/livez").await, 200);
-                assert_eq!(tls::get(&mut other, "/livez").await, 200);
+                let mut attempts = 0..5;
+                let other = loop {
+                    let mut other = Peer::default().connect(addr).await.unwrap();
+                    assert_eq!(tls::get(&mut other, "/livez").await, 200);
+                    // An answer on a connection of the reserve ends it, which is what this one is when a machine
+                    // stalls for the 100 ms it waits for its place.
+                    let ended = tls::until_closed(&mut other);
+                    if timeout(Duration::from_millis(100), ended).await.is_err() {
+                        break other;
+                    }
+                    attempts.next().expect("no connection was replaced");
+                };
                 others.push(other);
             }
             // Two are open at the end: the certified one and the last, or the last two.

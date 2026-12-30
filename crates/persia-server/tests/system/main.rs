@@ -24,6 +24,8 @@
 //! - `security`: TLS, API keys and client certificates under the binary's flags (ROADMAP 13.0.11): valid and refused
 //!   clients under load, a stop and a kill under TLS writes, and handshakes that never finish against the connection
 //!   limit and the reserve.
+//! - `strangers`: peers with no credentials that come without a pause, slowed refusals, a stream and a download that
+//!   outlive them, a first call that races a replacement, and a stop under all of it (ROADMAP 13.0.52 to 13.0.54).
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
 //!   tests of the ones fixed since, which run.
 //!
@@ -66,6 +68,7 @@ mod security;
 mod signals;
 mod soak;
 mod stop;
+mod strangers;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader};

@@ -21,6 +21,7 @@ use super::stop::{ACK, END_HEADERS, GOAWAY, HEADERS, PING, PREFACE, RST_STREAM, 
 use super::*;
 
 const DATA: u8 = 0;
+const WINDOW_UPDATE: u8 = 8;
 /// `END_STREAM` on DATA and HEADERS.
 const END_STREAM: u8 = 0x1;
 /// `PADDED` and `PRIORITY` on HEADERS: the server sets neither, and this peer reads neither.
@@ -292,7 +293,11 @@ impl Peer {
     /// Connects and shakes hands: the preface and an empty SETTINGS frame. The server's SETTINGS is acknowledged
     /// when it is read, with the first answer.
     pub(super) fn connect(addr: SocketAddr, context: &str) -> Self {
-        let socket = TcpStream::connect(addr).unwrap();
+        Self::over(TcpStream::connect(addr).unwrap(), context)
+    }
+
+    /// [`Peer::connect`] over a socket the test connected: from an address of its choice (`strangers`).
+    pub(super) fn over(socket: TcpStream, context: &str) -> Self {
         socket.set_nodelay(true).unwrap();
         socket.set_read_timeout(Some(LIMIT)).unwrap();
         socket.set_write_timeout(Some(LIMIT)).unwrap();
@@ -411,6 +416,38 @@ impl Peer {
                 }
                 Err(err) => panic!("{}: the connection did not end: {err}", self.context),
             }
+        }
+    }
+
+    /// Resets `stream`, as a client that gives a call up does: `CANCEL`.
+    #[track_caller]
+    pub(super) fn cancel(&mut self, stream: u32) {
+        self.write(&frame(RST_STREAM, 0, stream, &[0, 0, 0, 8]));
+    }
+
+    /// Whether the server ended `stream`, by what was read so far.
+    pub(super) fn has_answered(&self, stream: u32) -> bool {
+        self.answers.get(&stream).is_some_and(|answer| answer.ended)
+    }
+
+    /// Lets the server send `bytes` more on `stream` and on the connection: a `WINDOW_UPDATE` of each. A peer that
+    /// never calls it reads one window of a response, 65 535 bytes, and the rest waits at the server.
+    #[track_caller]
+    pub(super) fn widen(&mut self, stream: u32, bytes: u32) {
+        for of in [0, stream] {
+            self.write(&frame(WINDOW_UPDATE, 0, of, &bytes.to_be_bytes()));
+        }
+    }
+
+    /// Reads until the server has sent at least `bytes` of DATA on `stream`.
+    #[track_caller]
+    pub(super) fn until_data(&mut self, stream: u32, bytes: usize) {
+        while self
+            .answers
+            .get(&stream)
+            .is_none_or(|answer| answer.data.len() < bytes)
+        {
+            self.read();
         }
     }
 
@@ -581,6 +618,18 @@ pub(super) fn of_a_collection_and_an_id(collection: &str, id: &str) -> Vec<u8> {
     let mut encoded = field(1, collection.as_bytes());
     encoded.extend(field(2, id.as_bytes()));
     encoded
+}
+
+/// A `GetBlobRequest` of `reference`, which has no annotation, as bytes.
+pub(super) fn get_blob_request(reference: &proto::BlobRef) -> Vec<u8> {
+    assert!(reference.user_meta.is_empty(), "{reference:?}");
+    let mut encoded = field(1, reference.blob_id.as_bytes());
+    encoded.push(2 << 3);
+    encoded.extend(varint(usize::try_from(reference.size).unwrap()));
+    encoded.extend(field(3, reference.mime.as_bytes()));
+    encoded.push(4 << 3);
+    encoded.extend(varint(usize::try_from(reference.chunk_size).unwrap()));
+    field(1, &encoded)
 }
 
 /// The five bytes before a gRPC message: not compressed, and a length of `declared` bytes.

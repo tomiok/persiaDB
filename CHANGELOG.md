@@ -329,7 +329,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   message of it is read and without a place among `--max-concurrent-requests`. Every call needs a key, `Stats`
   included; `/livez` and `/readyz` need none. Every key may call everything. The file is read once, before the
   server binds; one the server refuses ends the start with exit status 1 and a line that names the flag, the path
-  and the line's number, never what the line holds. A key is written to no log, status or span. Replacing the keys needs a restart (ROADMAP 13.0.51).
+  and the line's number, never what the line holds. A key is written to no log, status or span. Replacing the keys needs a restart
+  (ROADMAP 13.0.51).
 - `persia-server` no longer loses a connection after some 4 178 calls that it refused at their headers, for a key or
   at `--max-concurrent-requests` (ROADMAP 13.0.54; SPEC §12.2 "Load"): the message of a refused call is read and
   dropped after its answer, at most 64 KiB of it and for at most 1 second. The transport charged the connection for
@@ -345,10 +346,12 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` slows a connection whose calls keep failing to authenticate (ROADMAP 13.0.52; SPEC §12.3 "What
   authentication bounds"): after 16 such refusals in a row on one connection each further one is sent after 1 second.
   A call with valid credentials is never delayed, and starts the count again.
-- Peers with no credentials no longer keep clients out of a `persia-server` that authenticates (ROADMAP 13.0.53;
+- Peers with no credentials no longer keep the clients of other addresses out of a `persia-server` that authenticates (ROADMAP 13.0.53;
   SPEC §12.3 "What authentication bounds"): at `--max-connections` a new connection takes the place of one that has
   authenticated nothing, the oldest of the address that holds the most. A connection on which a call was admitted is
-  never replaced; a client that connects and makes no call may find its connection closed at the limit.
+  never replaced; a client that connects and makes no call may find its connection closed at the limit. This holds
+  against peers of other addresses: behind the same proxy, NAT or load balancer as such peers, a client may lose its
+  connection before its first call, and connects again.
 - A handshake with `persia-server` costs it less (ROADMAP 13.0.53; SPEC §12.3): it takes X25519 for the key exchange
   from a client that offers it, before P-256 and P-384 (0.39 ms of processor time a handshake with a P-256
   certificate, where it was 1.34 ms), and a client that sends more than 3 certificates beside its own fails its

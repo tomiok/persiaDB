@@ -134,10 +134,15 @@ Three facts shaped it.
     other. Dropping P-384 would be simpler, and would refuse the clients whose policy allows nothing else. A client that guesses P-384, as
     rustls's own does on the ring provider, now makes one more round trip on its first connection. A client chain of some 125 certificates
     that verifies nothing cost 16 ms under a CA with a P-256 key and 132 ms under one with P-384: the library stops
-    at 100 signatures. With at most 3 intermediates the same peer costs 3.6 ms under the second. The limit is a verifier around the
-    library's, which is asked about no longer chain. Handshakes stay on the threads that serve calls: with these
-    two changes a flood of 16 hostile handshakes at a time left a client's 99th percentile at 3.7 ms, where it was
-    86 ms, and a second pool of threads would add a queue whose length needs a bound of its own.
+    at 100 signatures. The limit is a verifier around the library's, which is asked about no chain of more than 3 intermediates. The
+    worst chain within it is not a cut of the long one, as the first measurement had it (3.6 ms, three copies of
+    one certificate; found in the review): three intermediates with keys of their own that all carry the CA's name,
+    which the server sends to every peer, are tried in every order, 16 signatures and 19.5 ms under a CA with a
+    P-384 key, and 39 ms when the file holds two CAs of one name, as during a rotation. A limit of 2 would cost
+    5.9 ms, and refuse the clients whose chain has 3; which of the two is the owner's to say (ROADMAP 13.0.56).
+    Handshakes stay on the threads that serve calls: a flood of 16 hostile handshakes at a time left a client's
+    99th percentile at 11 ms (24 ms with the two CAs), where it was 86 ms, and a second pool of threads would add a
+    queue whose length needs a bound of its own.
 
 12. **At the limit a new connection replaces one that has authenticated nothing** (owner, 2026-12-30; ROADMAP
     13.0.53). `--max-connections` was one limit for every peer, so whoever opened that many connections and sent one
@@ -146,9 +151,17 @@ Three facts shaped it.
     - Which one goes: the oldest of the address that holds the most. Oldest first alone would let one address with
       many connections push out a client that has just connected from another. The addresses are those of the open
       connections, so the table has the size of the limit and nothing is kept of a peer that has gone. An IPv6
-      address counts by its /64, which one host usually has whole.
+      address counts by its /64, which one host usually has whole. It protects a client from peers of other
+      addresses only: behind one proxy or NAT they are all one address, whose oldest goes.
+    - The choice looks at every connection that has authenticated nothing, at each accept past the limit: 33 us at
+      512 of them, 0.5 ms at 4 096, 10.6 ms at 65 536, the flag's maximum (measured in the review, each of another
+      address). An index by address would make it constant, and is not worth its code at the default.
     - What authenticates a connection: a call that was admitted, or the certificate where that is all the server
       asks for. A call on a connection that was ended a moment before is refused, so no write starts there.
+    - A place that came free is taken before anyone is ended, and is looked for under the lock of the table, where a
+      connection also gives its place back. Looked for before it, a flood whose peers leave by themselves had given
+      back 12 to 14 of 16 places by the time the table was read, and a client alone on its address was ended (found
+      by the tests of part 41, in some 1 of 5 runs; none in 60 since).
     - The new connection waits for the place of the ended one, at most 100 ms, so the server never holds more than
       the limit and its reserve.
     - Rejected: a share of the limit for connections that have not authenticated (a number to choose, and the peers

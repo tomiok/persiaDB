@@ -33,14 +33,14 @@ use super::in_flight::{
     CLOSING, WRITERS, Written, carrying, endings, held_to_what_was_told, started_with, told,
     wait_for_answers, wait_for_the_signal, writing,
 };
-use super::load::assert_refused_for_the_reserve;
+use super::load::{ATTEMPTS, assert_refused_for_the_reserve};
 use super::stop::{endless_stream, texted};
 use super::*;
 
 /// What a server of these scenarios asks of a peer (SPEC §12.3). Each serves TLS with the TEST server's
 /// certificate and asks every call for the TEST key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asked {
+pub(super) enum Asked {
     /// A key: `--tls-cert`, `--tls-key`, `--api-keys-file`.
     Keys,
     /// A key and a client certificate of the TEST CA: `--tls-client-ca` beside them.
@@ -49,7 +49,7 @@ enum Asked {
 
 impl Asked {
     /// What a client presents in its handshake to be served: the TEST client's certificate where one is asked.
-    fn identity(self) -> Option<(&'static str, &'static str)> {
+    pub(super) fn identity(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Keys => None,
             Self::Both => Some(tls::CLIENT),
@@ -79,7 +79,7 @@ pub(super) fn key_file(dir: &Path) -> std::path::PathBuf {
 
 /// A server over the database at `path` that asks for `asked`, with the flags `more` after those. Its key file is
 /// written beside the database; a restart writes the same file again.
-fn secured(path: &Path, asked: Asked, more: &[&str], context: &str) -> Server {
+pub(super) fn secured(path: &Path, asked: Asked, more: &[&str], context: &str) -> Server {
     let keys = key_file(path.parent().unwrap());
     let (cert, key, ca) = (
         tls::fixture_path(tls::SERVER.0),
@@ -156,7 +156,11 @@ impl Reach {
 
 /// `future` on `runtime`, which must end within [`LIMIT`]: a wait that would hang a test fails it instead.
 #[track_caller]
-fn bounded<F: Future>(runtime: &tokio::runtime::Runtime, future: F, context: &str) -> F::Output {
+pub(super) fn bounded<F: Future>(
+    runtime: &tokio::runtime::Runtime,
+    future: F,
+    context: &str,
+) -> F::Output {
     let ended = runtime.block_on(async { tokio::time::timeout(LIMIT, future).await });
     // Not a closure: it would report this line instead of the caller's.
     let Ok(output) = ended else {
@@ -182,7 +186,7 @@ fn joined<T>(
 /// A status of a call that was refused for its credentials (SPEC §12.3): the service's own, `UNAUTHENTICATED` as
 /// `PERSIA_UNAUTHENTICATED`, with a request id the server made, and nothing of a key.
 #[track_caller]
-fn assert_unauthenticated(status: &Status, context: &str) {
+pub(super) fn assert_unauthenticated(status: &Status, context: &str) {
     assert!(answered(status), "{context}: {status:?}");
     assert_eq!(
         status.code(),
@@ -205,7 +209,7 @@ fn assert_unauthenticated(status: &Status, context: &str) {
 /// The clean stop of SPEC §14, read from an exit status and a whole log: status 0, the stop's two lines, no panic,
 /// and every connection ended before the bound.
 #[track_caller]
-fn assert_clean_stop(exit: ExitStatus, log: &str, context: &str) {
+pub(super) fn assert_clean_stop(exit: ExitStatus, log: &str, context: &str) {
     assert_eq!(exit.code(), Some(0), "{context}: {log}");
     assert!(
         log.contains("SIGTERM") && log.contains("stopped"),
@@ -218,7 +222,7 @@ fn assert_clean_stop(exit: ExitStatus, log: &str, context: &str) {
 /// SPEC §12.3: the server never writes a key, at any level, nor a digest of its key file, and the TLS library's
 /// own records are not written. Every key and every header these scenarios send holds `TEST-KEY`.
 #[track_caller]
-fn assert_no_secret_in(log: &str, context: &str) {
+pub(super) fn assert_no_secret_in(log: &str, context: &str) {
     let digest = TEST_KEY_ENTRY.strip_prefix("sha256:").unwrap();
     for held in ["TEST-KEY", digest, "rustls"] {
         let lines: Vec<&str> = log
@@ -582,7 +586,7 @@ const REFUSALS: u64 = 42;
 
 /// The calls in a row that one connection may have refused for its credentials before each further one waits a
 /// second (SPEC §12.3 "What authentication bounds").
-const REFUSED_AT_ONCE: u64 = 16;
+pub(super) const REFUSED_AT_ONCE: u64 = 16;
 
 /// A client that must be refused, on connections that present `identity`: its calls in a loop until `done`, and at
 /// least [`REFUSALS`] of them. Each is refused by the service for its credentials. Returns how many. It connects
@@ -1241,7 +1245,7 @@ fn a_stop_under_tls_answers_the_calls_in_flight_and_keeps_what_was_answered() {
 
 /// A raw peer in the middle of its TLS handshake: it connects and sends `sent`, the first bytes of a
 /// `ClientHello`, or nothing. Its reads wait at most [`LIMIT`].
-fn in_its_handshake(addr: SocketAddr, sent: &[u8]) -> TcpStream {
+pub(super) fn in_its_handshake(addr: SocketAddr, sent: &[u8]) -> TcpStream {
     let mut peer = TcpStream::connect(addr).unwrap();
     peer.set_read_timeout(Some(LIMIT)).unwrap();
     peer.write_all(sent).unwrap();
@@ -1250,7 +1254,7 @@ fn in_its_handshake(addr: SocketAddr, sent: &[u8]) -> TcpStream {
 
 /// Reads a raw peer's connection to its end, which the server must make: how it ended, and how many bytes the
 /// server sent before. A connection still open after [`LIMIT`] fails the test.
-fn read_to_its_end(peer: &mut TcpStream, context: &str) -> (&'static str, usize) {
+pub(super) fn read_to_its_end(peer: &mut TcpStream, context: &str) -> (&'static str, usize) {
     let mut sent = Vec::new();
     match peer.read_to_end(&mut sent) {
         Ok(_) => ("the end of its stream", sent.len()),
@@ -1468,7 +1472,6 @@ fn a_stop_held_by_readers(runtime: &tokio::runtime::Runtime, context: &str) -> O
 #[test]
 fn a_stop_drops_the_handshakes_in_progress_when_it_begins_and_a_peer_that_never_spoke_when_it_ends()
 {
-    const ATTEMPTS: usize = 5;
     let runtime = clients_runtime();
     for attempt in 0..ATTEMPTS {
         let context = format!("handshakes in progress at a stop, attempt {attempt}");
@@ -1604,7 +1607,7 @@ fn served_on_a_new_connection(
         let request = with_key(proto::StatsRequest {}, TEST_KEY);
         match runtime.within(LIMIT, client.stats(request)) {
             Ok(_) => return client,
-            Err(status) => assert_refused_for_the_reserve(&status, context),
+            Err(refused) => assert_refused_for_the_reserve(&refused, context),
         }
         assert!(
             began.elapsed() < LIMIT,
@@ -1779,10 +1782,25 @@ fn a_client_with_a_key_is_served_beside_peers_that_hold_every_connection() {
         let server = secured(&path, asked, &["--max-connections", "8"], context);
         let addr = server.addr;
         let runtime = support::Runtime::new();
+        // A place that does not come free within 100 ms, on a machine that stalls for so long, leaves the client one of
+        // the reserve, which is refused and connects again. A server that ended nobody would refuse every attempt.
         let connected = |n: usize| {
-            let channel = tls::channel(&runtime, addr, asked.identity())
-                .unwrap_or_else(|err| panic!("{context}: the handshake of client {n}: {err:?}"));
-            Client::new(channel)
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                let channel =
+                    tls::channel(&runtime, addr, asked.identity()).unwrap_or_else(|err| {
+                        panic!("{context}: the handshake of client {n}: {err:?}")
+                    });
+                let mut client = Client::new(channel);
+                let answer = client.stats(with_key(proto::StatsRequest {}, TEST_KEY));
+                match runtime.within(LIMIT, answer) {
+                    Ok(_) => return client,
+                    Err(status) => assert_refused_for_the_reserve(&status, context),
+                }
+                assert!(attempt < ATTEMPTS, "{context}: client {n} was never served");
+                println!("security: {context}: client {n} got no place in time, attempt {attempt}");
+            }
         };
         let serve = |client: &mut Client, when: &str| {
             let stats = with_key(proto::StatsRequest {}, TEST_KEY);
@@ -1794,7 +1812,6 @@ fn a_client_with_a_key_is_served_beside_peers_that_hold_every_connection() {
         let mut strangers = eight_strangers(&runtime, addr);
         let began = Instant::now();
         let mut client = connected(0);
-        serve(&mut client, "beside eight peers");
         let served_after = began.elapsed();
         runtime
             .within(
@@ -1815,7 +1832,6 @@ fn a_client_with_a_key_is_served_beside_peers_that_hold_every_connection() {
         let mut clients = vec![client];
         for n in 1..8 {
             clients.push(connected(n));
-            serve(&mut clients[n], &format!("client {n}"));
         }
         let ended = strangers.len();
         for mut stranger in strangers {

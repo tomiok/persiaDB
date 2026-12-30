@@ -200,6 +200,10 @@ impl ClientCertVerifier for ShortChains {
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.supported_verify_schemes()
     }
+
+    fn requires_raw_public_keys(&self) -> bool {
+        self.0.requires_raw_public_keys()
+    }
 }
 
 /// What verifies a client's certificate (SPEC §12.3 "Client certificates"): it comes with at most

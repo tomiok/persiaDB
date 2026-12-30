@@ -37,7 +37,7 @@ use tokio_rustls::server::TlsStream;
 use tonic::codegen::tokio_stream::Stream;
 use tonic::transport::server::Connected;
 
-use crate::peers::{Peer, Seat, Strangers};
+use crate::peers::{Peer, Room, Seat, Strangers};
 use crate::security::Security;
 use crate::tls::Tls;
 
@@ -85,8 +85,9 @@ pub(crate) struct Conn {
     peer: Option<Seat>,
     /// Whether another connection takes this one's place.
     replaced: Replaced,
-    /// Given back when the transport drops the connection, whatever ended it.
-    _permit: OwnedSemaphorePermit,
+    /// Given back when the transport drops the connection, whatever ended it. On a server that authenticates the
+    /// [`Seat`] has it.
+    permit: Option<OwnedSemaphorePermit>,
 }
 
 /// What a connection knows of being replaced (SPEC §12.3 "What authentication bounds").
@@ -114,7 +115,7 @@ impl Conn {
             reserve: reserve.map(|lifetime| Box::pin(tokio::time::sleep(lifetime))),
             peer: None,
             replaced: Replaced::Never,
-            _permit: permit,
+            permit: Some(permit),
         }
     }
 
@@ -128,13 +129,13 @@ impl Conn {
             self.replaced = Replaced::When(ended);
             peer
         };
-        self.peer = Some(Seat(peer));
+        self.peer = Some(Seat::new(peer, self.permit.take()));
         self
     }
 
     /// The connection's peer, on a server that authenticates.
     fn peer(&self) -> Option<&Arc<Peer>> {
-        self.peer.as_ref().map(|seat| &seat.0)
+        self.peer.as_ref().map(Seat::peer)
     }
 
     /// When the silent-peer bound passes for a peer that has sent nothing yet: the time the listener gives a TLS
@@ -437,13 +438,18 @@ struct Places {
     strangers: Option<Arc<Strangers>>,
 }
 
-/// A place of the limit, which is held, for a new connection on a server that authenticates (SPEC §12.3 "What
-/// authentication bounds"; ROADMAP 13.0.53): a connection that has authenticated nothing is ended, and its place
-/// waited for, so the server never holds more than the limit. `None` when every connection has authenticated, and
-/// always on a server that authenticates nobody.
+/// A place of the limit for a new connection, when there was none before its accept: one that came free meanwhile, or
+/// on a server that authenticates (SPEC §12.3 "What authentication bounds"; ROADMAP 13.0.53) the place of a connection
+/// that has authenticated nothing, which is ended, and its place waited for, so the server never holds more than the
+/// limit. `None` when every connection has authenticated or the server authenticates nobody.
 async fn make_room(places: &Places) -> Option<OwnedSemaphorePermit> {
-    if !places.strangers.as_ref()?.replace_one() {
-        return None;
+    let Some(strangers) = &places.strangers else {
+        return Arc::clone(&places.gate).try_acquire_owned().ok();
+    };
+    match strangers.make_room(&places.gate) {
+        Room::Free(place) => return Some(place),
+        Room::Coming => {}
+        Room::Full => return None,
     }
     let place = Arc::clone(&places.gate).acquire_owned();
     let place = tokio::time::timeout(ROOM_WAIT, place).await.ok()?.ok();
@@ -475,16 +481,9 @@ async fn next_conn(listener: Arc<TcpListener>, places: Places) -> Conn {
                 // Which kind it is, is decided here, at the accept: a place of the limit that came free while
                 // this accept waited is taken, and the reserve's given back.
                 // With none free, a connection that has authenticated nothing may have to give it one.
-                if reserved {
-                    let free = Arc::clone(&places.gate).try_acquire_owned().ok();
-                    let place = match free {
-                        Some(place) => Some(place),
-                        None => make_room(&places).await,
-                    };
-                    if let Some(place) = place {
-                        permit = place;
-                        reserved = false;
-                    }
+                if reserved && let Some(place) = make_room(&places).await {
+                    permit = place;
+                    reserved = false;
                 }
                 let lifetime = reserved.then_some(places.reserve_lifetime);
                 let conn = Conn::new(stream, permit, places.silent_bound, lifetime);

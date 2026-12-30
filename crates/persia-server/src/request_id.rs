@@ -260,7 +260,9 @@ impl<S> WithRequestId<S> {
         let node = self.node.clone();
         Box::pin(async move {
             if !ended {
-                tokio::spawn(take_in(body, node.clone()));
+                // While the refusal waits too: a message left unread holds the connection's window from its other calls.
+                let time = wait.unwrap_or_default().saturating_add(REFUSED_TIME);
+                tokio::spawn(take_in(body, time, node.clone()));
             }
             if let Some(wait) = wait {
                 tokio::select! {
@@ -482,7 +484,8 @@ where
 }
 
 /// Reads the request of a call that was refused at its headers and drops what it reads: at most [`REFUSED_BYTES`],
-/// for at most [`REFUSED_TIME`], and never past the start of the stop, which waits for the call's stream.
+/// for at most `time`, which ends [`REFUSED_TIME`] after the refusal, and never past the start of the stop, which waits
+/// for the call's stream.
 ///
 /// The transport charges a connection for every small DATA frame, and gives the charge back when the frame is read.
 /// The message of a refused call often arrives after the refusal, when nothing would read it: h2 (0.4.21) then keeps
@@ -490,8 +493,8 @@ where
 /// calls (SPEC §12.2 "Load"; ADR-0079 item 8). It is fixed in h2 and in no release of it yet: this goes when one
 /// holds the fix (ROADMAP 13.0.55).
 ///
-/// In a task of its own, after the answer: the client reads its refusal without sending its message first.
-async fn take_in<B: Body<Data = Bytes>>(body: B, node: Option<Arc<Node>>) {
+/// In a task of its own, beside the answer: the client reads its refusal without sending its message first.
+async fn take_in<B: Body<Data = Bytes>>(body: B, time: Duration, node: Option<Arc<Node>>) {
     let mut body = std::pin::pin!(body);
     let read = async {
         let mut left = REFUSED_BYTES;
@@ -505,7 +508,7 @@ async fn take_in<B: Body<Data = Bytes>>(body: B, node: Option<Arc<Node>>) {
     };
     tokio::select! {
         () = read => {}
-        () = tokio::time::sleep(REFUSED_TIME) => {}
+        () = tokio::time::sleep(time) => {}
         () = stopping(node.as_ref()) => {}
     }
 }
@@ -1783,7 +1786,13 @@ mod tests {
                 Empty, sent, None, None,
             ))
         } else {
-            let sent = sent.chain(tokio_stream::pending());
+            // The part that never comes holds the count too, so the count says how long the body is kept.
+            let held = Arc::clone(&read);
+            let never = tokio_stream::pending().map(move |message| {
+                held.fetch_add(1, Ordering::Relaxed);
+                message
+            });
+            let sent = sent.chain(never);
             Body::new(tonic::codec::EncodeBody::new_client(
                 Empty, sent, None, None,
             ))
@@ -1802,20 +1811,20 @@ mod tests {
         );
         with_a_clock(async {
             let (body, read) = request_of(3, true);
-            now(&mut Box::pin(take_in(body, None)));
+            now(&mut Box::pin(take_in(body, REFUSED_TIME, None)));
             assert_eq!(read.load(Ordering::Relaxed), 3);
 
             // More than the bound, all of it there: the reading ends with the frame that passes 64 KiB, and a
             // frame of these is at most some 40 KiB.
             let (body, read) = request_of(1 << 20, true);
-            now(&mut Box::pin(take_in(body, None)));
+            now(&mut Box::pin(take_in(body, REFUSED_TIME, None)));
             let read = read.load(Ordering::Relaxed) * 5;
             assert!((65_536..2 * 65_536).contains(&read), "{read} bytes");
 
             // A request that never ends: until the stop, and until the time.
             let node = Arc::new(Node::opening(1));
             let (body, read) = request_of(1, false);
-            let mut unfinished = Box::pin(take_in(body, Some(Arc::clone(&node))));
+            let mut unfinished = Box::pin(take_in(body, REFUSED_TIME, Some(Arc::clone(&node))));
             assert!(is_pending(&mut unfinished));
             assert_eq!(read.load(Ordering::Relaxed), 1);
             node.stop();
@@ -1823,7 +1832,7 @@ mod tests {
 
             let (body, _) = request_of(1, false);
             let began = std::time::Instant::now();
-            tokio::time::timeout(Duration::from_secs(10), take_in(body, None))
+            tokio::time::timeout(Duration::from_secs(10), take_in(body, REFUSED_TIME, None))
                 .await
                 .expect("the request of a refused call is read for ever");
             assert!(began.elapsed() >= REFUSED_TIME);
@@ -2050,7 +2059,11 @@ mod tests {
             assert_eq!(seen.0.lock().unwrap().len(), 2);
 
             let (replaced, _ended) = strangers.admit([192, 0, 2, 1].into());
-            assert!(strangers.replace_one());
+            let held = Arc::new(Semaphore::new(0));
+            assert!(matches!(
+                strangers.make_room(&held),
+                crate::peers::Room::Coming
+            ));
             let refused = service.call(on(&replaced, keyed())).await.unwrap();
             assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "14");
             assert_eq!(seen.0.lock().unwrap().len(), 2, "it reached the service");
@@ -2105,6 +2118,42 @@ mod tests {
             assert!(is_pending(&mut waiting));
             node.stop();
             assert_eq!(code(now(&mut waiting)).unwrap(), "16", "it held the stop");
+        });
+    }
+
+    /// SPEC §12.2 "Load", §12.3: what a slowed call sends is read while its refusal waits, so that it holds no window
+    /// from the other calls of its connection, and for a second after the refusal, as of every refused call.
+    #[test]
+    fn the_message_of_a_slowed_call_is_read_during_the_wait_and_after_the_refusal() {
+        let mut service = WithRequestId::new(SeesHeaders::default(), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key());
+        let peer = Arc::new(crate::peers::Peer::default());
+        with_a_clock(async {
+            while !peer.refuse() {}
+            let (body, read) = request_of(7, false);
+            let (mut parts, _) = commit_request("slowed").into_parts();
+            parts.extensions.insert(ConnInfo {
+                peer: Some(peer),
+                ..ConnInfo::default()
+            });
+            let began = std::time::Instant::now();
+            let mut call = service.call(Request::from_parts(parts, body));
+            assert!(is_pending(&mut call));
+            tokio::task::yield_now().await;
+            assert_eq!(read.load(Ordering::Relaxed), 7, "read during the wait");
+            call.await.unwrap();
+            // The body holds the other count: it is still being read, until a second after the refusal.
+            tokio::time::sleep(REFUSED_TIME / 4).await;
+            assert_eq!(Arc::strong_count(&read), 2, "the reading ended too early");
+            let ended = async {
+                while Arc::strong_count(&read) == 2 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), ended)
+                .await
+                .expect("the reading never ends");
+            assert!(began.elapsed() >= REFUSAL_WAIT + REFUSED_TIME);
         });
     }
 

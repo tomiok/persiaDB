@@ -75,7 +75,8 @@ counts of bytes with no unit suffix, from 1 024 to 1 073 741 824 (1 GiB) for req
 4 294 967 295 for responses; any other value is a usage error. Three more flags bound the load (13.0.12; SPEC §12.2
 "Load limits"), each a plain count: `--max-connections <COUNT>` (default `512`; at the limit a new connection serves
 the health checks only, its calls are refused `UNAVAILABLE` with `PERSIA_TRANSIENT`, and it is closed after a
-second; 8 such connections are kept beside the limit, 13.0.44), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
+second; 8 such connections are kept beside the limit, 13.0.44; with authentication it first takes the place of a
+connection that has authenticated nothing, below), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
 `UNAVAILABLE` with `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default
 `300`; the longest a call waits for its turn among the writes, for the next message of its `Put` stream or for the
 request of a unary call, then `DEADLINE_EXCEEDED`; a write or a read that has started is never cut by it). Two health checks are answered on the same port
