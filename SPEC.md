@@ -5030,8 +5030,7 @@ of each is the
 service's own text, since no embedded call refused the request. A client meets a
 starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to a call that is still
-open at the stop bound unless it has queued a write, to a call that reaches the service after the bound and cannot be
-answered at once, to any call once the database is closed, and to a
+open at the stop bound unless it has queued a write, to every call that reaches the service after the bound, and to a
 read whose job was still queued when the database closed. A unary write that is answered `PERSIA_CLOSED` was not
 applied: one that was is answered with its result, also during the stop (§14; ROADMAP 13.0.50). During a stop a client can also read the transport's
 refusals, which carry none of the service's keys and whose code is the client library's (observed with a tonic 0.14
@@ -5343,12 +5342,10 @@ discarded. One kind of call is not answered so, a call that has queued a write: 
 result (ROADMAP 13.0.50): a unary write (`Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) is
 answered as at any other time, with the `manifest_seq` read after its job, and a `Put` stream with `PERSIA_CLOSED`
 and the count of what it put, which the bound's answer would lack. A call that reaches the service after the bound
-is answered `PERSIA_CLOSED` at once, unless its handler can answer at once itself: the service asks the call
-before it looks at the bound. Once the database is closed every handler answers `PERSIA_CLOSED`. Until then the
-node is still stopping, which lasts for as long as the close waits for a write in flight (below; ROADMAP 13.0.50):
-a call that reaches the service in that time on a connection that is still open, and that needs no job, or a read
-whose job runs at once, is answered as during the stop, a read served and a write refused. Its answer is truthful,
-and no client is told to count on it. A stop that reached its bound logs one warning.
+is answered `PERSIA_CLOSED` at its headers, whatever it asks, and is not started: also while the node is still
+stopping because the close waits for a write in flight (below; ROADMAP 13.0.50), on a connection that is still open.
+Only a call that was in flight when the bound passed is asked first, so an answer it has at that moment is sent
+instead of the bound's. A stop that reached its bound logs one warning.
 
 At the bound, or earlier once every connection has ended, the server closes the database, and first it waits for
 the writes in flight (ROADMAP 13.0.50). A write holds its place among the writes (§12.2 "Load") from before its job

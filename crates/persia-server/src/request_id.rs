@@ -266,6 +266,30 @@ impl<S> WithRequestId<S> {
         let refusal = status::unauthenticated(id).into_http();
         Some(answered(refusal, self.limits, id))
     }
+
+    /// The answer of a call that nothing serves, whatever it asks, with its id: before it takes a place among the
+    /// calls, and before anything of it is read. `reserve` says that its connection is one of the reserve.
+    fn not_served<ResBody: Default>(
+        &self,
+        reserve: bool,
+        span: &tracing::Span,
+        id: &RequestId,
+    ) -> Option<Response<ResBody>> {
+        // After the stop bound nothing starts (SPEC §14): the database may still be open, for as long as its close
+        // waits for a write in flight, and a call that arrives in that time reads what one a moment later would.
+        let refusal = if self.node.as_ref().is_some_and(|node| node.is_past_bound()) {
+            span.in_scope(|| tracing::debug!("refused: the stop bound has passed"));
+            status::not_serving("stopping", id)
+        } else if reserve {
+            span.in_scope(|| {
+                tracing::debug!("refused: the connection is one of the health checks' reserve");
+            });
+            status::reserved(id)
+        } else {
+            return None;
+        };
+        Some(answered(refusal.into_http(), self.limits, id))
+    }
 }
 
 impl<S, ReqBody, ResBody> Service<Request<ReqBody>> for WithRequestId<S>
@@ -334,14 +358,8 @@ where
         if let Some(refusal) = self.unauthenticated(&mut request, &span, &id) {
             return self.refused(request, refusal);
         }
-        // Refused before it takes a place among the calls, and before anything of it is read. Its answer has the
-        // id, as every answer of a call has.
-        if reserve {
-            span.in_scope(|| {
-                tracing::debug!("refused: the connection is one of the health checks' reserve");
-            });
-            let refusal = status::reserved(&id).into_http();
-            return self.refused(request, answered(refusal, self.limits, &id));
+        if let Some(refusal) = self.not_served(reserve, &span, &id) {
+            return self.refused(request, refusal);
         }
         // A place among the calls first, tried and never waited for: a call over the limit is answered here, before
         // the service reads anything of it (SPEC §12.2 "Load limits"). Its answer has the id, as every answer has.
@@ -374,7 +392,7 @@ where
                 // first, and need none.
                 let timeout = node.request_timeout();
                 let mut arrival: Option<Pin<Box<Sleep>>> = None;
-                // The call first: one that can answer does, also when the bound has passed.
+                // The call first: one that can answer does, also when the bound passed since it arrived.
                 let ended = poll_fn(|cx| {
                     if let Poll::Ready(response) = call.as_mut().poll(cx) {
                         return Poll::Ready(Ended::Answered(response));
@@ -1261,8 +1279,8 @@ mod tests {
 
     /// SPEC §14 (ROADMAP 13.0.10): at the stop bound, and not at the stop, the service answers a call that is still
     /// open and queued no write: `UNAVAILABLE` as `PERSIA_CLOSED` with the call's id. The call's future is dropped,
-    /// which is what cancels a read that is running. A call that arrives after the bound and cannot answer at once
-    /// is answered the same way.
+    /// which is what cancels a read that is running. A call that arrives after the bound is answered the same way, and
+    /// never reaches the service.
     #[test]
     fn a_call_left_at_the_bound_is_answered_closed_and_dropped() {
         let node = Arc::new(Node::opening(1));
@@ -1290,8 +1308,8 @@ mod tests {
             }
             assert_eq!(
                 dropped.load(Ordering::Relaxed),
-                2,
-                "each call's future was dropped"
+                1,
+                "the call in flight was dropped, and the late one never began"
             );
         });
     }
@@ -1323,21 +1341,58 @@ mod tests {
         });
     }
 
-    /// A call that can answer does, also past the bound: the service polls the call before it looks at the bound,
-    /// so the handler's own answer (a refusal with a `Put` stream's count, a read served from memory) is the one
-    /// that is sent.
+    /// A call in flight that can answer when the bound passes does: the service polls the call before it looks at
+    /// the bound, so the handler's own answer (a refusal with a `Put` stream's count, a read served from memory) is
+    /// the one that is sent.
     #[test]
     fn a_call_that_can_answer_is_not_cut_at_the_bound() {
-        let node = Arc::new(Node::opening(1));
-        node.stop();
-        node.pass_bound();
-        let mut service =
-            WithRequestId::new(Logs { failing: false }, Limits::DEFAULT).probed(Arc::clone(&node));
         for _ in 0..100 {
-            let answered = block_on(service.call(commit_request("answers"))).unwrap();
+            let node = Arc::new(Node::opening(1));
+            let mut service = WithRequestId::new(Logs { failing: false }, Limits::DEFAULT)
+                .probed(Arc::clone(&node));
+            let call = service.call(commit_request("answers"));
+            node.stop();
+            node.pass_bound();
+            let answered = block_on(call).unwrap();
             assert!(answered.headers().get(GRPC_STATUS).is_none());
             assert_eq!(id_of(&answered), "answers");
         }
+    }
+
+    /// SPEC §14: a call that arrives after the bound is refused at its headers, also one its handler could answer
+    /// at once and also at the limit on calls. The stop alone refuses none here: that is the handlers' part.
+    #[test]
+    fn a_call_that_arrives_after_the_bound_never_reaches_the_service() {
+        let node = Arc::new(Node::opening(1));
+        let stub = SeesHeaders::default();
+        let seen = Arc::clone(&stub.0);
+        let mut service = WithRequestId::new(stub, Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let bearer = format!("Bearer {TEST_KEY}");
+        let mut answer = |id: &'static str, values: &[&str]| {
+            let request = with_authorization(commit_request(id), values);
+            let answer = block_on(service.call(request)).unwrap();
+            assert_eq!(id_of(&answer), id);
+            let code = answer.headers().get(status::ERROR_CODE_KEY)?;
+            Some(code.to_str().unwrap().to_owned())
+        };
+        node.stop();
+        assert_eq!(answer("during-the-stop", &[&bearer]), None, "served");
+        node.pass_bound();
+        for _ in 0..3 {
+            let code = answer("after-the-bound", &[&bearer]);
+            assert_eq!(code.as_deref(), Some("PERSIA_CLOSED"));
+        }
+        // A peer with no key is told of the key, as at any other time.
+        let code = answer("after-with-no-key", &[]);
+        assert_eq!(code.as_deref(), Some("PERSIA_UNAUTHENTICATED"));
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            1,
+            "one call reached the service"
+        );
     }
 
     /// The request timeout of the tests that need a clock: short, and several of it is still short.

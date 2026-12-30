@@ -613,7 +613,7 @@ fn transport(
 /// 5. The close, outside every race: the bound covers the waits only. A close that is cut finishes on a detached
 ///    thread, which the process's exit would kill in its final commit.
 /// 6. After a bound that cut the wait, the connections are served for `options.flush_wait` more, or until the last has
-///    ended: a call that arrives then is answered, and an answer that was not written yet is.
+///    ended: a call that arrives then is refused, and an answer that was not written yet is.
 async fn serve_node<F, H>(
     node: Arc<Node>,
     listener: TcpListener,
@@ -910,7 +910,7 @@ mod tests {
     async fn connection_with_an_open_call(addr: std::net::SocketAddr) -> TcpStream {
         use tokio::io::AsyncWriteExt as _;
         let mut bytes = PREFACE_AND_SETTINGS.to_vec();
-        bytes.extend_from_slice(&headers_of_a_commit());
+        bytes.extend_from_slice(&headers_of("Commit"));
         let mut peer = TcpStream::connect(addr).await.unwrap();
         peer.write_all(&bytes).await.unwrap();
         peer
@@ -919,17 +919,20 @@ mod tests {
     /// What opens HTTP/2: the client's preface and an empty SETTINGS frame.
     const PREFACE_AND_SETTINGS: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
 
-    /// The HEADERS frame that starts a `Commit` on stream 1 and does not end it. The header block is HPACK by hand
+    /// The HEADERS frame that starts a call of `method` on stream 1 and does not end it. The header block is HPACK by hand
     /// (RFC 7541), with no Huffman coding and nothing for the dynamic table: `:method POST` and `:scheme http` from
     /// the static table, then `:path`, `:authority`, `content-type` and `te` as literals.
-    fn headers_of_a_commit() -> Vec<u8> {
+    fn headers_of(method: &str) -> Vec<u8> {
         let mut block = vec![0x83, 0x86];
         let text = |block: &mut Vec<u8>, text: &[u8]| {
             block.push(u8::try_from(text.len()).unwrap());
             block.extend_from_slice(text);
         };
         block.push(0x04);
-        text(&mut block, b"/persia.v1.PersiaService/Commit");
+        text(
+            &mut block,
+            format!("/persia.v1.PersiaService/{method}").as_bytes(),
+        );
         block.push(0x01);
         text(&mut block, b"localhost");
         block.extend_from_slice(&[0x0f, 0x10]);
@@ -1192,6 +1195,70 @@ mod tests {
         });
     }
 
+    /// SPEC §14: after the bound a call that arrives is refused, also a read, and also while the database is still
+    /// open because its close waits for a write in flight. The node itself would answer the read then.
+    #[test]
+    fn a_read_that_arrives_after_the_bound_is_refused_while_the_close_waits_for_a_write() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        block_on(async {
+            // One thread runs the database's jobs, and the held job has it: the commit waits behind it.
+            let (db, notes) = database(&path, 1).await;
+            let node = Arc::new(Node::opening(GATE));
+            node.ready(db);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = oneshot::channel::<()>();
+            let serving = tokio::spawn(serve_node(
+                Arc::clone(&node),
+                listener,
+                async move {
+                    stopped.await.ok();
+                },
+                never(),
+                AT_ONCE,
+            ));
+            // It never acknowledges the shutdown, so the server still takes calls on it after its `GOAWAY`.
+            let mut peer = TcpStream::connect(addr).await.unwrap();
+            peer.write_all(PREFACE_AND_SETTINGS).await.unwrap();
+            assert_eq!(read_frame(&mut peer).await.0, 4, "SETTINGS");
+            let hold = Hold::start(&notes);
+            let writing = Arc::clone(&node);
+            let write = tokio::spawn(async move {
+                let commit = tonic::Request::new(proto::CommitRequest {});
+                writing.commit(commit).await
+            });
+            // An event, not a time: the write holds its permit from before its job is queued.
+            while node.free_write_permits() == GATE {
+                tokio::task::yield_now().await;
+            }
+
+            stop.send(()).unwrap();
+            // An event, not a time: the close has begun, which is after the bound, once it holds every permit of
+            // the gate but the write's.
+            while node.free_write_permits() > 0 {
+                tokio::task::yield_now().await;
+            }
+            node.stats(stats()).await.unwrap();
+
+            // A `Stats` with its message, which is empty: five bytes in a DATA frame that ends the stream.
+            let mut call = headers_of("Stats");
+            call.extend_from_slice(&[0, 0, 5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+            peer.write_all(&call).await.unwrap();
+            // A status with no message: a read that is served has one.
+            read_the_answer(&mut peer).await;
+            assert!(!write.is_finished() && !serving.is_finished());
+
+            let put = hold.release();
+            write.await.unwrap().unwrap();
+            put.await.unwrap();
+            serving.await.unwrap().unwrap();
+            drop(peer);
+        });
+    }
+
     /// The client of a write that is queued when the bound passes reads its handler's answer before the server's
     /// runtime ends (SPEC §14; ROADMAP 13.0.50): the close waits for the write, so its job runs, and the answer
     /// says so. Here a `Put` stream: its one message is put and counted, and the stream, which reads no further
@@ -1433,7 +1500,7 @@ mod tests {
                 }
                 tokio::task::yield_now().await;
             }
-            peer.write_all(&headers_of_a_commit()).await.unwrap();
+            peer.write_all(&headers_of("Commit")).await.unwrap();
             read_the_answer(&mut peer).await;
             // The last connection ends, and the serving with it.
             drop(peer);

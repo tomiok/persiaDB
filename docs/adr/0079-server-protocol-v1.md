@@ -588,8 +588,12 @@ critic that checked their claims against the sources) laid out the options; the 
       (found in the review; ROADMAP 13.0.50). Amended in part 40 (13.0.50): the stop waits for the write gate,
       all of its permits, before it closes the database, and a write reads its seq while it holds its permit, so
       a unary write that was applied is answered with its result; a write queued before the stop runs, and
-      holds the stop for as long. While the stop waits there the node is still stopping, so a call that reaches
-      the service after the bound and can answer at once is answered as during the stop (SPEC §14).
+      holds the stop for as long. While the stop waits there the node is still stopping, so a call that reached
+      the service after the bound and could answer at once was answered as during the stop. Amended in part 41:
+      such a call is refused `PERSIA_CLOSED` at its headers, always. Whether a late read was served depended on
+      whether a write held the close and on whether the read needed a job, which no client can know or use, and
+      one check at the headers is simpler than either answer. Calls in flight at the bound keep their order: the
+      call is asked before the bound.
       Rejected: closing the database first and letting its `Closed` errors answer (the order of 13.0.20: the
       answer then raced the exit, and a running search held the close), and tonic's `Server::timeout` (item 12).
     - **The transport is told late, the listener closed at once.** Telling it at the signal is what makes a
@@ -605,7 +609,7 @@ critic that checked their claims against the sources) laid out the options; the 
       race that is left, a call started as its connection is told, has no cure in the server (ROADMAP 13.0.45).
     - **One second of serving after a cut.** The transport's tasks write the answers, so the server keeps driving
       them after the close: for 1 s, a constant, or until the last connection has ended. What it changes, by a
-      test: a call that a peer starts after the close is answered by the service, where a server that ends at
+      test: a call that a peer starts after the close is refused by the service, where a server that ends at
       the end of its close leaves a closed connection. The answers made at the bound were written
       without it in every run, since the close takes longer than their write (no run had a client that reads
       slowly). No linger on the sockets: the answer of a `Put` stream whose client is still sending was read
