@@ -29,10 +29,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::Sleep;
-use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tonic::codegen::tokio_stream::Stream;
 use tonic::transport::server::Connected;
+
+use crate::tls::Tls;
 
 /// How long the listener waits after an accept that the operating system refused (SPEC §12.2): long enough that a
 /// process out of file descriptors is idle, short enough that a freed descriptor is used at once to a person.
@@ -314,10 +315,10 @@ impl Connected for Io {
 /// handshake failed. It has the time that is left of the silent-peer bound, which then also bounds the first byte
 /// of a request. A connection of the reserve fails its reads and writes at its own time, so its handshake ends
 /// there too.
-async fn handshake(acceptor: TlsAcceptor, conn: Conn) -> io::Result<Io> {
+async fn handshake(tls: Tls, conn: Conn) -> io::Result<Io> {
     let deadline = conn.silent_deadline();
     let stream = match deadline {
-        Some(deadline) => tokio::time::timeout_at(deadline, acceptor.accept(conn))
+        Some(deadline) => tokio::time::timeout_at(deadline, tls.accept(conn))
             .await
             .map_err(|_| {
                 io::Error::new(
@@ -325,7 +326,7 @@ async fn handshake(acceptor: TlsAcceptor, conn: Conn) -> io::Result<Io> {
                     "the TLS handshake did not finish in time",
                 )
             })??,
-        None => acceptor.accept(conn).await?,
+        None => tls.accept(conn).await?,
     };
     Ok(Io::Tls {
         stream: Box::new(stream),
@@ -416,7 +417,7 @@ pub(crate) struct Incoming {
     /// Completes when the stop begins (SPEC §14), until it has.
     stopped: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
     /// What makes a connection's TLS handshake; `None` serves cleartext (SPEC §12.3).
-    tls: Option<TlsAcceptor>,
+    tls: Option<Tls>,
     /// The handshakes in progress, one task a connection, so that a slow peer delays no other. At most the limit
     /// and the reserve together: each holds its connection, and with it the connection's place. Dropped at the
     /// stop, with their connections.
@@ -457,8 +458,8 @@ impl Incoming {
 
     /// The same stream, whose connections are TLS when `tls` is given (SPEC §12.3): each is yielded once its
     /// handshake has finished, and a connection whose handshake fails is dropped and logged at `debug`.
-    pub(crate) fn secured(mut self, tls: Option<&crate::tls::Tls>) -> Self {
-        self.tls = tls.map(|tls| tls.acceptor().clone());
+    pub(crate) fn secured(mut self, tls: Option<&Tls>) -> Self {
+        self.tls = tls.cloned();
         self
     }
 
@@ -522,11 +523,11 @@ impl Stream for Incoming {
             }
             let conn = ready!(self.next.as_mut().poll(cx));
             self.next = Box::pin(next_conn(Arc::clone(&listener), self.places.clone()));
-            let Some(acceptor) = self.tls.clone() else {
+            let Some(tls) = self.tls.clone() else {
                 return Poll::Ready(Some(Ok(Io::Plain(conn))));
             };
             // Polled at the top of the loop, which also registers this task for the handshake's end.
-            self.handshakes.spawn(handshake(acceptor, conn));
+            self.handshakes.spawn(handshake(tls, conn));
         }
     }
 }

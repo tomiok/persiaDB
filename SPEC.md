@@ -5123,8 +5123,10 @@ certificate followed by the rest of its chain, the second a PEM file of that cer
 encrypted (PKCS#8, PKCS#1 or SEC1). With them the port serves TLS only, versions 1.2 and 1.3: a peer that speaks
 cleartext to it fails its handshake and is served nothing. Without them the port serves cleartext only. The library
 is rustls on the ring provider, which the server installs as the process's default at its start (ADR-0078 bans the
-others); the cipher suites and key exchange groups are that provider's defaults, which include no post-quantum key
-exchange. One certificate answers every name: the server does not use the name a client asks for (SNI). The library
+others); the cipher suites are that provider's defaults. The key exchange groups are X25519, P-256 and P-384. The
+server takes X25519 from every client that offers it; from any other, P-384 before P-256 (the library's own choice,
+which would also take P-384 before X25519, at more than the rest of a handshake costs the server). A client whose
+first guess is another group makes one more round trip. None is post-quantum. One certificate answers every name: the server does not use the name a client asks for (SNI). The library
 reads it all the same, and fails the handshake of a peer whose name is not a host name.
 
 The server offers two protocols in the handshake (ALPN), `h2` and `http/1.1`, and a peer that names neither of them
@@ -5174,7 +5176,9 @@ the header out of the request before the call's handler sees it. The digests are
 **Client certificates (mTLS).** `--tls-client-ca <PATH>`, with the two TLS flags: a PEM file of one or more CA
 certificates. The handshake then asks the peer for a certificate and does not require one, so a probe that has
 none still reads the health checks. A peer that presents a certificate which does not chain to one of those CAs,
-or is not valid at that time, fails its handshake. A call on a connection whose peer presented no certificate is
+or is not valid at that time, fails its handshake. So does a peer that sends more than 3 certificates beside its own
+(a constant; ROADMAP 13.0.53): a chain of clients has one or two intermediates, and each one the server verifies
+costs it before the peer has authenticated anything. A call on a connection whose peer presented no certificate is
 refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
 too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
 of those CAs that is one for clients may call everything (the library refuses one whose extended key usage does
@@ -5203,11 +5207,15 @@ message the server reads and drops at most 64 KiB (§12.2 "Load"). The
 connections are one limit for every peer, so a peer with no credentials that holds `--max-connections` of them
 keeps every client with a key out, until one of its connections ends; a client CA does not prevent it, as the
 handshake admits a peer with no certificate (ROADMAP 13.0.53). Each handshake costs the server a signature with
-its private key, and with a client CA the verification of whatever chain the peer presents, within the library's
-limit on a handshake message,
-before the peer has authenticated anything; that work runs on the threads that serve the calls, and its cost is
-not measured (ROADMAP 13.0.53). The memory of a connection in its handshake, the library's buffers, is not in the
-sum of §12.2 "Load limits" and not measured either. The server counts no failed attempts and slows no peer down
+its private key, and with a client CA the verification of the chain the peer presents, before the peer has
+authenticated anything. That work runs on the threads that serve the calls, and the server does not bound how many
+handshakes it makes at a time beyond its connections. Measured on 2026-12-30 (one core of a desktop x86-64, a
+release build; processor time of the server per handshake): 0.39 ms with a P-256 certificate, 1.2 ms with an
+RSA-2048 one, and 3.6 ms for a chain of 3 intermediates that verifies nothing, under a CA with a P-384 key; a client
+that offers no X25519 makes the server take P-384, 1 ms more. A client's `Stats` beside a peer that made 64
+handshakes at a time without a pause had a 99th percentile of 4.4 ms, against 0.17 ms alone. The memory of a
+connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
+that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server counts no failed attempts and slows no peer down
 for them (ROADMAP 13.0.52): the bound on guessing is the key's 128 bits. A call whose content type is not gRPC's
 is refused before any of this (§12.2 "Health"), so a web page cannot post a call to a server that serves TLS.
 

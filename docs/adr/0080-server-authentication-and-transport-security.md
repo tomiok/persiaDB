@@ -125,6 +125,20 @@ Three facts shaped it.
     private key, the client CAs and the key file. A flag that names a device that never ends is refused for its
     length and does not grow the process.
 
+11. **What a handshake may cost** (part 41; ROADMAP 13.0.53). Measured before it was decided, on a release build, as
+    processor time of the server for one handshake: 1.34 ms with a P-256 certificate, of which 1 ms was the key
+    exchange, because the library's server takes P-384 from any client that offers it; 0.39 ms with X25519. The
+    order of the provider's list changes nothing (a fixed rank decides, read in rustls 0.23.49 and seen in a test),
+    so the server reads the client's first message before it chooses its configuration (tokio-rustls's
+    `LazyConfigAcceptor`): one with X25519 alone for a client that offers it, one with all three groups for any
+    other. Dropping P-384 would be simpler, and would refuse the clients whose policy allows nothing else. A client that guesses P-384, as
+    rustls's own does on the ring provider, now makes one more round trip on its first connection. A client chain of some 125 certificates
+    that verifies nothing cost 16 ms under a CA with a P-256 key and 132 ms under one with P-384: the library stops
+    at 100 signatures. With at most 3 intermediates the same peer costs 3.6 ms under the second. The limit is a verifier around the
+    library's, which is asked about no longer chain. Handshakes stay on the threads that serve calls: with these
+    two changes a flood of 16 hostile handshakes at a time left a client's 99th percentile at 3.7 ms, where it was
+    86 ms, and a second pool of threads would add a queue whose length needs a bound of its own.
+
 ## Alternatives
 
 - **tonic's own TLS** (`tls-ring`): less code, but `h2` only, a second handshake bound beside the server's, and

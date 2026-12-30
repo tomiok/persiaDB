@@ -890,14 +890,13 @@ fn every_certificate_of_the_client_ca_file_is_a_trust_anchor() {
 
 /// How the second of two connections of one client was made: a full handshake, or a resumed session. The first
 /// asks a health check and reads its answer, so the client has read the session tickets a server sends after a
-/// TLS 1.3 handshake.
+/// TLS 1.3 handshake. The first may take a second round trip: this client offers a key share of P-384, its library's
+/// first group, and the server takes X25519; the client remembers that for the second.
 async fn second_handshake(addr: SocketAddr, peer: &Peer) -> rustls::HandshakeKind {
     let connector = peer.connector();
     let mut first = Peer::connect_by(&connector, addr).await.unwrap();
-    assert_eq!(
-        first.get_ref().1.handshake_kind(),
-        Some(rustls::HandshakeKind::Full)
-    );
+    let kind = first.get_ref().1.handshake_kind().unwrap();
+    assert_ne!(kind, rustls::HandshakeKind::Resumed);
     assert_eq!(tls::get(&mut first, "/livez").await, 200);
     drop(first);
     let mut second = Peer::connect_by(&connector, addr).await.unwrap();
