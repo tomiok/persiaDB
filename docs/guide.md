@@ -674,7 +674,8 @@ is given), `--listen <IP:PORT>` (default `127.0.0.1:7878`), `--log-level`, `--ma
 requests and to 4 294 967 295 for responses), three limits on load (13.0.12; SPEC §12.2 "Load limits"), each a plain
 count: `--max-connections <COUNT>` (default 512; at the limit a new connection serves the health checks only, its
 calls are refused `UNAVAILABLE` with `PERSIA_TRANSIENT`, and it is closed after a second; 8 such connections are
-kept beside the limit, 13.0.44),
+kept beside the limit, 13.0.44; with authentication it first takes the place of a connection that has authenticated
+nothing, below),
 `--max-concurrent-requests <COUNT>` (default 128; a call over it is refused at once, `UNAVAILABLE` with
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
 waits for its turn among the writes, for the next message of its `Put` stream or for the request of a unary call,
@@ -706,7 +707,9 @@ them is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` before any of it
 is refused the same way, and with a key file too a call needs both. `/livez` and `/readyz` need neither. The server
 does not start on an address that is not loopback with neither keys nor a client CA, unless
 `--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
-cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
+cleartext, and the server warns of that start beyond loopback. At `--max-connections`
+a new connection takes the place of one that has authenticated nothing (13.0.53). After 16
+refusals for credentials in a row on one connection, each further one is sent after 1 second (13.0.52).
 
 The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
@@ -846,7 +849,7 @@ not here.
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 1/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 33/88 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 37/90 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
@@ -997,7 +1000,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (33 of 88). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (37 of 90). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

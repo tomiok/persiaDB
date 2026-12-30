@@ -7,7 +7,7 @@ use tonic::Status;
 
 use super::errors::{ERROR_CODE, request_id, text};
 use super::put::{PUT_COUNT, bare, batch, put, put_count, seen};
-use super::support::fed;
+use super::support::{fed, on_the_reserve};
 use super::*;
 
 /// A status of the service's own: its code, its name, and a request id.
@@ -131,19 +131,23 @@ fn a_connection_over_the_limit_is_refused_its_calls_until_one_ends() {
     let mut first = served.client();
     served.commit(&mut first);
 
-    let mut second = served.client();
-    let refused = rt
-        .within(LIMIT, second.stats(proto::StatsRequest {}))
-        .unwrap_err();
-    assert_refused(&refused, Code::Unavailable, "PERSIA_TRANSIENT", "Stats");
+    let (mut second, refused) = on_the_reserve(|| {
+        let mut second = served.client();
+        let refused = rt
+            .within(LIMIT, second.stats(proto::StatsRequest {}))
+            .unwrap_err();
+        assert_refused(&refused, Code::Unavailable, "PERSIA_TRANSIENT", "Stats");
+        (second, refused)
+    });
     assert!(
         refused.message().contains("(--max-connections)"),
         "{refused:?}"
     );
     // The health checks are answered at the limit, each on a connection of the reserve, and the first connection
     // is served meanwhile.
-    assert_eq!(rt.within(LIMIT, probe(served.addr, "/livez")), 200);
-    assert_eq!(rt.within(LIMIT, probe(served.addr, "/readyz")), 200);
+    for path in ["/livez", "/readyz"] {
+        on_the_reserve(|| assert_eq!(rt.within(LIMIT, probe(served.addr, path)), 200, "{path}"));
+    }
     served.commit(&mut first);
 
     // The place comes free when the transport has dropped the first connection, and the second client connects

@@ -8,10 +8,14 @@
 //! The same service turns the transport's refusal of a request message over the request limit into the service's
 //! own (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): [`rewrite_oversize`].
 //!
+//! It takes in and drops the message of a call it refused at its headers (SPEC §12.2 "Load"; ROADMAP 13.0.54):
+//! [`take_in`].
+//!
 //! It also holds the limit on the calls served at a time (SPEC §12.2 "Load limits") and answers the health checks
 //! (SPEC §12.2 "Health"), since it is the one place every request of every connection passes.
 
 use std::fmt;
+use std::future::poll_fn;
 use std::hash::{BuildHasher as _, RandomState};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,18 +26,25 @@ use tokio::sync::Semaphore;
 use tokio::time::Sleep;
 use tonic::codegen::http::header::{AUTHORIZATION, CONNECTION, CONTENT_TYPE};
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
-use tonic::codegen::{BoxFuture, Context, Poll, Service};
+use tonic::codegen::{Body, BoxFuture, Bytes, Context, Poll, Service};
 use tracing::Instrument as _;
 
 use crate::call::Call;
 use crate::incoming::ConnInfo;
 use crate::limits::Limits;
+use crate::peers::REFUSAL_WAIT;
 use crate::security::Auth;
 use crate::service::Node;
 use crate::{health, status};
 
 /// The metadata key of a request id, on a request and on its response.
 pub(crate) const KEY: &str = "x-request-id";
+
+/// The most of a refused call's request that is taken in and dropped, in bytes ([`take_in`]).
+const REFUSED_BYTES: usize = 64 << 10;
+
+/// How long the request of a refused call may take to arrive before the rest of it is left ([`take_in`]).
+const REFUSED_TIME: Duration = Duration::from_secs(1);
 
 /// The longest id a client may send, in bytes.
 const MAX_LEN: usize = 128;
@@ -211,25 +222,118 @@ impl<S> WithRequestId<S> {
 }
 
 impl<S> WithRequestId<S> {
+    /// The future of a call that is refused at its headers: `refusal`, at once, and what the call still sends is
+    /// taken in behind it ([`take_in`]) until the server stops.
+    fn refused<ReqBody, ResBody, E>(
+        &self,
+        request: Request<ReqBody>,
+        refusal: Response<ResBody>,
+    ) -> BoxFuture<Response<ResBody>, E>
+    where
+        ReqBody: Body<Data = Bytes> + Send + 'static,
+        ReqBody::Error: Send,
+        ResBody: Send + 'static,
+        E: Send + 'static,
+    {
+        self.refused_after(None, request, refusal)
+    }
+
+    /// The same with `refusal` sent after `wait`, or when the stop begins: a refusal holds no stop (SPEC §14).
+    fn refused_after<ReqBody, ResBody, E>(
+        &self,
+        wait: Option<Duration>,
+        request: Request<ReqBody>,
+        refusal: Response<ResBody>,
+    ) -> BoxFuture<Response<ResBody>, E>
+    where
+        ReqBody: Body<Data = Bytes> + Send + 'static,
+        ReqBody::Error: Send,
+        ResBody: Send + 'static,
+        E: Send + 'static,
+    {
+        let body = request.into_body();
+        // With nothing more to come, the call ended with its headers.
+        let ended = body.is_end_stream();
+        if ended && wait.is_none() {
+            return Box::pin(std::future::ready(Ok(refusal)));
+        }
+        let node = self.node.clone();
+        Box::pin(async move {
+            if !ended {
+                // While the refusal waits too: a message left unread holds the connection's window from its other calls.
+                let time = wait.unwrap_or_default().saturating_add(REFUSED_TIME);
+                tokio::spawn(take_in(body, time, node.clone()));
+            }
+            if let Some(wait) = wait {
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    () = stopping(node.as_ref()) => {}
+                }
+            }
+            Ok(refusal)
+        })
+    }
+
     /// Authentication (SPEC §12.3; ADR-0080 item 4): the answer of a call that is refused for its credentials,
-    /// with its id, and nothing for a call that may run. The `authorization` header leaves the request here,
-    /// whatever it held: no handler and nothing after this sees a key. The cause is logged by its kind.
+    /// with its id, and nothing for a call that may run. A call that may run proves its connection's peer, so
+    /// nothing replaces the connection from here on (ADR-0080 item 12); on one that was replaced a moment before, the
+    /// call is refused as one at the limit on connections is, rather than started on a connection that is ending.
+    /// With the answer comes how long it waits: a refusal after many in a row on its connection does (ROADMAP
+    /// 13.0.52; ADR-0080 item 13).
+    /// The `authorization` header leaves the request here, whatever it held: no handler and nothing after this sees
+    /// a key. The cause is logged by its kind.
     fn unauthenticated<ReqBody, ResBody: Default>(
         &self,
         request: &mut Request<ReqBody>,
         span: &tracing::Span,
         id: &RequestId,
-    ) -> Option<Response<ResBody>> {
-        let certified = request
-            .extensions()
-            .get::<ConnInfo>()
-            .is_some_and(|conn| conn.client_cert);
+    ) -> Option<(Response<ResBody>, Option<Duration>)> {
+        let conn = request.extensions().get::<ConnInfo>();
+        let certified = conn.is_some_and(|conn| conn.client_cert);
+        let peer = conn.and_then(|conn| conn.peer.clone());
         let checked = self.auth.check(request.headers(), certified);
         request.headers_mut().remove(AUTHORIZATION);
-        let refused = checked.err()?;
+        let Err(refused) = checked else {
+            if peer.as_ref().is_none_or(|peer| peer.prove()) {
+                return None;
+            }
+            span.in_scope(|| {
+                tracing::debug!("refused: the connection gave its place to a new one");
+            });
+            let refusal = status::reserved(id).into_http();
+            return Some((answered(refusal, self.limits, id), None));
+        };
         span.in_scope(|| tracing::debug!(cause = refused.kind(), "refused: not authenticated"));
         let refusal = status::unauthenticated(id).into_http();
-        Some(answered(refusal, self.limits, id))
+        let waits = peer.is_some_and(|peer| peer.refuse());
+        Some((
+            answered(refusal, self.limits, id),
+            waits.then_some(REFUSAL_WAIT),
+        ))
+    }
+
+    /// The answer of a call that nothing serves, whatever it asks, with its id: before it takes a place among the
+    /// calls, and before anything of it is read. `reserve` says that its connection is one of the reserve.
+    fn not_served<ResBody: Default>(
+        &self,
+        reserve: bool,
+        span: &tracing::Span,
+        id: &RequestId,
+    ) -> Option<Response<ResBody>> {
+        // After the stop bound nothing starts (SPEC §14): the database may still be open, for as long as its close
+        // waits for a write in flight, and a call that arrives in that time reads what one a moment later would.
+        let refusal = if self.node.as_ref().is_some_and(|node| node.is_past_bound()) {
+            span.in_scope(|| tracing::debug!("refused: the stop bound has passed"));
+            status::not_serving("stopping", id)
+        } else if reserve {
+            span.in_scope(|| {
+                tracing::debug!("refused: the connection is one of the health checks' reserve");
+            });
+            status::reserved(id)
+        } else {
+            return None;
+        };
+        Some(answered(refusal.into_http(), self.limits, id))
     }
 }
 
@@ -238,6 +342,8 @@ where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     S::Future: Send + 'static,
     S::Error: Send + 'static,
+    ReqBody: Body<Data = Bytes> + Send + 'static,
+    ReqBody::Error: Send,
     ResBody: Default + Send + 'static,
 {
     type Response = S::Response;
@@ -281,7 +387,7 @@ where
             if !is_grpc(request.headers()) {
                 let mut refused = Response::new(ResBody::default());
                 *refused.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
-                return Box::pin(std::future::ready(Ok(refused)));
+                return self.refused(request, refused);
             }
         }
         let (id, replaced) = RequestId::read(request.headers());
@@ -294,17 +400,11 @@ where
         }
         // Authentication (SPEC §12.3; ADR-0080 item 4): before the two refusals about load below, so that a peer
         // with no key reads the same answer whatever the server's load, and before anything of the call is read.
-        if let Some(refusal) = self.unauthenticated(&mut request, &span, &id) {
-            return Box::pin(std::future::ready(Ok(refusal)));
+        if let Some((refusal, wait)) = self.unauthenticated(&mut request, &span, &id) {
+            return self.refused_after(wait, request, refusal);
         }
-        // Refused before it takes a place among the calls, and before anything of it is read. Its answer has the
-        // id, as every answer of a call has.
-        if reserve {
-            span.in_scope(|| {
-                tracing::debug!("refused: the connection is one of the health checks' reserve");
-            });
-            let refusal = status::reserved(&id).into_http();
-            return Box::pin(std::future::ready(Ok(answered(refusal, self.limits, &id))));
+        if let Some(refusal) = self.not_served(reserve, &span, &id) {
+            return self.refused(request, refusal);
         }
         // A place among the calls first, tried and never waited for: a call over the limit is answered here, before
         // the service reads anything of it (SPEC §12.2 "Load limits"). Its answer has the id, as every answer has.
@@ -312,7 +412,7 @@ where
             let refusal = status::overloaded(self.max_calls, &id);
             span.in_scope(|| tracing::debug!("refused: the server is at its limit of calls"));
             let refusal = answered(refusal.into_http(), self.limits, &id);
-            return Box::pin(std::future::ready(Ok(refusal)));
+            return self.refused(request, refusal);
         };
         request.extensions_mut().insert(id.clone());
         let call = self.inner.call(request);
@@ -337,8 +437,8 @@ where
                 // first, and need none.
                 let timeout = node.request_timeout();
                 let mut arrival: Option<Pin<Box<Sleep>>> = None;
-                // The call first: one that can answer does, also when the bound has passed.
-                let ended = std::future::poll_fn(|cx| {
+                // The call first: one that can answer does, also when the bound passed since it arrived.
+                let ended = poll_fn(|cx| {
                     if let Poll::Ready(response) = call.as_mut().poll(cx) {
                         return Poll::Ready(Ended::Answered(response));
                     }
@@ -380,6 +480,44 @@ where
             }
             .instrument(span),
         )
+    }
+}
+
+/// Reads the request of a call that was refused at its headers and drops what it reads: at most [`REFUSED_BYTES`],
+/// for at most `time`, which ends [`REFUSED_TIME`] after the refusal, and never past the start of the stop, which waits
+/// for the call's stream.
+///
+/// The transport charges a connection for every small DATA frame, and gives the charge back when the frame is read.
+/// The message of a refused call often arrives after the refusal, when nothing would read it: h2 (0.4.21) then keeps
+/// its charge for as long as the connection lives, and ends the connection at its budget, after some 4 178 refused
+/// calls (SPEC §12.2 "Load"; ADR-0079 item 8). It is fixed in h2 and in no release of it yet: this goes when one
+/// holds the fix (ROADMAP 13.0.55).
+///
+/// In a task of its own, beside the answer: the client reads its refusal without sending its message first.
+async fn take_in<B: Body<Data = Bytes>>(body: B, time: Duration, node: Option<Arc<Node>>) {
+    let mut body = std::pin::pin!(body);
+    let read = async {
+        let mut left = REFUSED_BYTES;
+        // Trailers are the end of a request, and a failure is the end of its stream or of its connection.
+        while let Some(Ok(frame)) = poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+            let Some(rest) = left.checked_sub(frame.data_ref().map_or(0, Bytes::len)) else {
+                break;
+            };
+            left = rest;
+        }
+    };
+    tokio::select! {
+        () = read => {}
+        () = tokio::time::sleep(time) => {}
+        () = stopping(node.as_ref()) => {}
+    }
+}
+
+/// Completes once the stop of `node` began; never without a node, which has no stop.
+async fn stopping(node: Option<&Arc<Node>>) {
+    match node {
+        Some(node) => node.stopping().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -441,6 +579,8 @@ mod tests {
 
     use std::collections::HashSet;
     use std::future::Future;
+
+    use tonic::body::Body;
 
     use super::*;
     use crate::api_keys::ApiKeys;
@@ -593,7 +733,7 @@ mod tests {
         failing: bool,
     }
 
-    impl Service<Request<()>> for Logs {
+    impl Service<Request<Body>> for Logs {
         type Response = Response<()>;
         type Error = std::convert::Infallible;
         type Future = BoxFuture<Self::Response, Self::Error>;
@@ -602,7 +742,7 @@ mod tests {
             Poll::Ready(Ok(()))
         }
 
-        fn call(&mut self, request: Request<()>) -> Self::Future {
+        fn call(&mut self, request: Request<Body>) -> Self::Future {
             let seen = request.extensions().get::<RequestId>().cloned();
             let failing = self.failing;
             Box::pin(async move {
@@ -621,7 +761,7 @@ mod tests {
     }
 
     fn called_on(service: Logs, path: &str, id: Option<&[u8]>) -> Response<()> {
-        let mut request = Request::new(());
+        let mut request = Request::new(Body::default());
         *request.uri_mut() = path.parse().unwrap();
         if let Some(id) = id {
             request
@@ -749,11 +889,11 @@ mod tests {
                 .uri(path)
                 .header("content-type", "application/grpc")
                 .header(KEY, id)
-                .body(tonic::body::Body::default())
+                .body(Body::default())
                 .unwrap();
             block_on(service.clone().call(request)).unwrap()
         };
-        let status = |response: &Response<tonic::body::Body>| {
+        let status = |response: &Response<Body>| {
             response
                 .headers()
                 .get("grpc-status")
@@ -795,7 +935,7 @@ mod tests {
             .uri("/persia.v1.PersiaService/Put")
             .header("content-type", "application/grpc")
             .header(KEY, "kept-put")
-            .body(tonic::body::Body::default())
+            .body(Body::default())
             .unwrap();
         let response = block_on(service.clone().call(request)).unwrap();
         let header = |name: &str| {
@@ -977,7 +1117,7 @@ mod tests {
         #[derive(Clone)]
         struct Oversize;
 
-        impl Service<Request<()>> for Oversize {
+        impl Service<Request<Body>> for Oversize {
             type Response = Response<()>;
             type Error = std::convert::Infallible;
             type Future = BoxFuture<Self::Response, Self::Error>;
@@ -986,12 +1126,12 @@ mod tests {
                 Poll::Ready(Ok(()))
             }
 
-            fn call(&mut self, _: Request<()>) -> Self::Future {
+            fn call(&mut self, _: Request<Body>) -> Self::Future {
                 Box::pin(async { Ok(tonic::Status::out_of_range(TONICS).into_http::<()>()) })
             }
         }
 
-        let mut request = Request::new(());
+        let mut request = Request::new(Body::default());
         request
             .headers_mut()
             .insert(KEY, HeaderValue::from_static("oversize-7"));
@@ -1022,7 +1162,7 @@ mod tests {
         #[derive(Clone)]
         struct Never(Arc<AtomicU64>);
 
-        impl Service<Request<()>> for Never {
+        impl Service<Request<Body>> for Never {
             type Response = Response<()>;
             type Error = std::convert::Infallible;
             type Future = BoxFuture<Self::Response, Self::Error>;
@@ -1031,7 +1171,7 @@ mod tests {
                 Poll::Ready(Ok(()))
             }
 
-            fn call(&mut self, _: Request<()>) -> Self::Future {
+            fn call(&mut self, _: Request<Body>) -> Self::Future {
                 self.0.fetch_add(1, Ordering::Relaxed);
                 Box::pin(std::future::pending())
             }
@@ -1042,7 +1182,7 @@ mod tests {
             WithRequestId::new(Never(Arc::clone(&reached)), Limits::DEFAULT).at_most(2);
         let mut another_connection = service.clone();
         let request = |id: &'static str| {
-            let mut request = Request::new(());
+            let mut request = Request::new(Body::default());
             *request.uri_mut() = "/persia.v1.PersiaService/Commit".parse().unwrap();
             request
                 .headers_mut()
@@ -1119,7 +1259,7 @@ mod tests {
         }
     }
 
-    impl Service<Request<()>> for Waits {
+    impl Service<Request<Body>> for Waits {
         type Response = Response<()>;
         type Error = std::convert::Infallible;
         type Future = BoxFuture<Self::Response, Self::Error>;
@@ -1128,7 +1268,7 @@ mod tests {
             Poll::Ready(Ok(()))
         }
 
-        fn call(&mut self, _: Request<()>) -> Self::Future {
+        fn call(&mut self, _: Request<Body>) -> Self::Future {
             let (writes, released) = (self.writes, Arc::clone(&self.released));
             let enters = self.enters.clone();
             let dropped = CountsItsDrop(Arc::clone(&self.dropped));
@@ -1151,8 +1291,8 @@ mod tests {
         }
     }
 
-    fn commit_request(id: &'static str) -> Request<()> {
-        let mut request = Request::new(());
+    fn commit_request(id: &'static str) -> Request<Body> {
+        let mut request = Request::new(Body::default());
         // A call is HTTP/2: the service refuses any other version before it is one (SPEC §12.2 "Health").
         *request.version_mut() = Version::HTTP_2;
         *request.uri_mut() = "/persia.v1.PersiaService/Commit".parse().unwrap();
@@ -1187,8 +1327,8 @@ mod tests {
 
     /// SPEC §14 (ROADMAP 13.0.10): at the stop bound, and not at the stop, the service answers a call that is still
     /// open and queued no write: `UNAVAILABLE` as `PERSIA_CLOSED` with the call's id. The call's future is dropped,
-    /// which is what cancels a read that is running. A call that arrives after the bound and cannot answer at once
-    /// is answered the same way.
+    /// which is what cancels a read that is running. A call that arrives after the bound is answered the same way, and
+    /// never reaches the service.
     #[test]
     fn a_call_left_at_the_bound_is_answered_closed_and_dropped() {
         let node = Arc::new(Node::opening(1));
@@ -1216,8 +1356,8 @@ mod tests {
             }
             assert_eq!(
                 dropped.load(Ordering::Relaxed),
-                2,
-                "each call's future was dropped"
+                1,
+                "the call in flight was dropped, and the late one never began"
             );
         });
     }
@@ -1249,21 +1389,58 @@ mod tests {
         });
     }
 
-    /// A call that can answer does, also past the bound: the service polls the call before it looks at the bound,
-    /// so the handler's own answer (a refusal with a `Put` stream's count, a read served from memory) is the one
-    /// that is sent.
+    /// A call in flight that can answer when the bound passes does: the service polls the call before it looks at
+    /// the bound, so the handler's own answer (a refusal with a `Put` stream's count, a read served from memory) is
+    /// the one that is sent.
     #[test]
     fn a_call_that_can_answer_is_not_cut_at_the_bound() {
-        let node = Arc::new(Node::opening(1));
-        node.stop();
-        node.pass_bound();
-        let mut service =
-            WithRequestId::new(Logs { failing: false }, Limits::DEFAULT).probed(Arc::clone(&node));
         for _ in 0..100 {
-            let answered = block_on(service.call(commit_request("answers"))).unwrap();
+            let node = Arc::new(Node::opening(1));
+            let mut service = WithRequestId::new(Logs { failing: false }, Limits::DEFAULT)
+                .probed(Arc::clone(&node));
+            let call = service.call(commit_request("answers"));
+            node.stop();
+            node.pass_bound();
+            let answered = block_on(call).unwrap();
             assert!(answered.headers().get(GRPC_STATUS).is_none());
             assert_eq!(id_of(&answered), "answers");
         }
+    }
+
+    /// SPEC §14: a call that arrives after the bound is refused at its headers, also one its handler could answer
+    /// at once and also at the limit on calls. The stop alone refuses none here: that is the handlers' part.
+    #[test]
+    fn a_call_that_arrives_after_the_bound_never_reaches_the_service() {
+        let node = Arc::new(Node::opening(1));
+        let stub = SeesHeaders::default();
+        let seen = Arc::clone(&stub.0);
+        let mut service = WithRequestId::new(stub, Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let bearer = format!("Bearer {TEST_KEY}");
+        let mut answer = |id: &'static str, values: &[&str]| {
+            let request = with_authorization(commit_request(id), values);
+            let answer = block_on(service.call(request)).unwrap();
+            assert_eq!(id_of(&answer), id);
+            let code = answer.headers().get(status::ERROR_CODE_KEY)?;
+            Some(code.to_str().unwrap().to_owned())
+        };
+        node.stop();
+        assert_eq!(answer("during-the-stop", &[&bearer]), None, "served");
+        node.pass_bound();
+        for _ in 0..3 {
+            let code = answer("after-the-bound", &[&bearer]);
+            assert_eq!(code.as_deref(), Some("PERSIA_CLOSED"));
+        }
+        // A peer with no key is told of the key, as at any other time.
+        let code = answer("after-with-no-key", &[]);
+        assert_eq!(code.as_deref(), Some("PERSIA_UNAUTHENTICATED"));
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            1,
+            "one call reached the service"
+        );
     }
 
     /// The request timeout of the tests that need a clock: short, and several of it is still short.
@@ -1369,7 +1546,7 @@ mod tests {
             let mut dropped = service.call(commit_request("dropped"));
             assert!(is_pending(&mut answered) && is_pending(&mut dropped));
             assert_eq!(node.calls_in_flight(), 2);
-            let mut probe = Request::new(());
+            let mut probe = Request::new(Body::default());
             *probe.uri_mut() = "/livez".parse().unwrap();
             let mut probed = service.call(probe);
             assert_eq!(node.calls_in_flight(), 2, "a health check is no call");
@@ -1399,7 +1576,7 @@ mod tests {
     }
 
     /// `request`, as one that arrived on a connection of the health checks' reserve.
-    fn of_the_reserve(mut request: Request<()>) -> Request<()> {
+    fn of_the_reserve(mut request: Request<Body>) -> Request<Body> {
         request.extensions_mut().insert(ConnInfo {
             reserve: true,
             ..ConnInfo::default()
@@ -1420,7 +1597,7 @@ mod tests {
             .probed(Arc::clone(&node))
             .at_most(1);
         let probe = |version: Version| {
-            let mut request = Request::new(());
+            let mut request = Request::new(Body::default());
             *request.version_mut() = version;
             *request.uri_mut() = "/livez".parse().unwrap();
             request
@@ -1445,7 +1622,7 @@ mod tests {
             assert_eq!(closes(&answer), None, "a connection of the limit is kept");
             // Any other request over HTTP/1.1 is refused as on every connection, and ends this one too.
             let other = |reserve: bool| {
-                let mut request = Request::new(());
+                let mut request = Request::new(Body::default());
                 *request.uri_mut() = "/x".parse().unwrap();
                 if reserve {
                     of_the_reserve(request)
@@ -1569,7 +1746,7 @@ mod tests {
             drop(held);
             assert_eq!(dropped.load(Ordering::Relaxed), 1);
             // A health check has no content type, and is answered.
-            let mut probe = Request::new(());
+            let mut probe = Request::new(Body::default());
             *probe.version_mut() = Version::HTTP_2;
             *probe.uri_mut() = "/livez".parse().unwrap();
             let answer = now(&mut service.call(probe)).unwrap();
@@ -1577,11 +1754,142 @@ mod tests {
         });
     }
 
+    /// Writes nothing for a message, which leaves its prefix: five bytes a message.
+    struct Empty;
+
+    impl tonic::codec::Encoder for Empty {
+        type Item = ();
+        type Error = tonic::Status;
+
+        fn encode(
+            &mut self,
+            (): (),
+            _: &mut tonic::codec::EncodeBuf<'_>,
+        ) -> Result<(), tonic::Status> {
+            Ok(())
+        }
+    }
+
+    /// A request of `messages` empty messages and then its end, or nothing more for ever; and how many of them
+    /// have been read.
+    fn request_of(messages: usize, ends: bool) -> (Body, Arc<std::sync::atomic::AtomicUsize>) {
+        use tonic::codegen::tokio_stream::{self, StreamExt as _};
+
+        let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&read);
+        let sent = tokio_stream::iter(0..messages).map(move |_| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let body = if ends {
+            Body::new(tonic::codec::EncodeBody::new_client(
+                Empty, sent, None, None,
+            ))
+        } else {
+            // The part that never comes holds the count too, so the count says how long the body is kept.
+            let held = Arc::clone(&read);
+            let never = tokio_stream::pending().map(move |message| {
+                held.fetch_add(1, Ordering::Relaxed);
+                message
+            });
+            let sent = sent.chain(never);
+            Body::new(tonic::codec::EncodeBody::new_client(
+                Empty, sent, None, None,
+            ))
+        };
+        (body, read)
+    }
+
+    /// SPEC §12.2 "Load" (ROADMAP 13.0.54): what is read of a refused call's request ends at its end, at 64 KiB,
+    /// at one second, or when the stop begins, whichever is first.
+    #[test]
+    fn what_a_refused_call_still_sends_is_read_within_its_bounds() {
+        // The two constants the SPEC states.
+        assert_eq!(
+            (REFUSED_BYTES, REFUSED_TIME),
+            (65_536, Duration::from_secs(1))
+        );
+        with_a_clock(async {
+            let (body, read) = request_of(3, true);
+            now(&mut Box::pin(take_in(body, REFUSED_TIME, None)));
+            assert_eq!(read.load(Ordering::Relaxed), 3);
+
+            // More than the bound, all of it there: the reading ends with the frame that passes 64 KiB, and a
+            // frame of these is at most some 40 KiB.
+            let (body, read) = request_of(1 << 20, true);
+            now(&mut Box::pin(take_in(body, REFUSED_TIME, None)));
+            let read = read.load(Ordering::Relaxed) * 5;
+            assert!((65_536..2 * 65_536).contains(&read), "{read} bytes");
+
+            // A request that never ends: until the stop, and until the time.
+            let node = Arc::new(Node::opening(1));
+            let (body, read) = request_of(1, false);
+            let mut unfinished = Box::pin(take_in(body, REFUSED_TIME, Some(Arc::clone(&node))));
+            assert!(is_pending(&mut unfinished));
+            assert_eq!(read.load(Ordering::Relaxed), 1);
+            node.stop();
+            now(&mut unfinished);
+
+            let (body, _) = request_of(1, false);
+            let began = std::time::Instant::now();
+            tokio::time::timeout(Duration::from_secs(10), take_in(body, REFUSED_TIME, None))
+                .await
+                .expect("the request of a refused call is read for ever");
+            assert!(began.elapsed() >= REFUSED_TIME);
+        });
+    }
+
+    /// A call that is refused at its headers is answered before its request has come, whichever refusal it is, and
+    /// what it sends is read behind the answer.
+    #[test]
+    fn a_refusal_waits_for_no_message_and_reads_what_comes() {
+        let node = Arc::new(Node::opening(1));
+        let mut service = WithRequestId::new(Waits::new(false), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::clone(&node))
+            .at_most(1);
+        let bearer = format!("Bearer {TEST_KEY}");
+        with_a_clock(async {
+            let mut held = service.call(with_authorization(
+                commit_request("held"),
+                &[bearer.as_str()],
+            ));
+            assert!(is_pending(&mut held));
+            let mut untyped = commit_request("untyped");
+            untyped.headers_mut().remove(CONTENT_TYPE);
+            for refused in [
+                untyped,
+                commit_request("no-key"),
+                of_the_reserve(with_authorization(commit_request("reserve"), &[&bearer])),
+                with_authorization(commit_request("limit"), &[&bearer]),
+            ] {
+                let (body, read) = request_of(7, false);
+                let (parts, _) = refused.into_parts();
+                let mut call = service.call(Request::from_parts(parts, body));
+                now(&mut call).unwrap();
+                assert_eq!(
+                    read.load(Ordering::Relaxed),
+                    0,
+                    "it was read before the answer"
+                );
+                let came = async {
+                    while read.load(Ordering::Relaxed) < 7 {
+                        tokio::task::yield_now().await;
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(10), came)
+                    .await
+                    .expect("what the refused call sent was never read");
+            }
+            node.stop();
+        });
+    }
+
     /// A TEST key, a credential of nothing, and one no file holds.
     const TEST_KEY: &str = "TEST-KEY-unit-not-a-credential-0123456789";
     const OTHER_TEST_KEY: &str = "TEST-KEY-other-not-a-credential-012345678";
 
-    fn with_authorization(mut request: Request<()>, values: &[&str]) -> Request<()> {
+    fn with_authorization(mut request: Request<Body>, values: &[&str]) -> Request<Body> {
         for value in values {
             request
                 .headers_mut()
@@ -1714,6 +2022,141 @@ mod tests {
         }
     }
 
+    /// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53): a call that is admitted proves its connection's
+    /// peer, so nothing replaces the connection from then on; a refused call and a health check do not. A call with
+    /// the key on a connection that was replaced a moment before is refused as at the limit, and never reaches the
+    /// service.
+    #[test]
+    fn an_admitted_call_keeps_its_connection_and_one_on_a_replaced_connection_is_refused() {
+        let seen = SeesHeaders::default();
+        let mut service = WithRequestId::new(seen.clone(), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::new(Node::opening(1)));
+        let strangers = Arc::new(crate::peers::Strangers::default());
+        let bearer = format!("Bearer {TEST_KEY}");
+        let on = |peer: &Arc<crate::peers::Peer>, mut request: Request<Body>| {
+            request.extensions_mut().insert(ConnInfo {
+                peer: Some(Arc::clone(peer)),
+                ..ConnInfo::default()
+            });
+            request
+        };
+        let keyed = || with_authorization(commit_request("a"), &[&bearer]);
+        block_on(async {
+            let (kept, _ended) = strangers.admit([192, 0, 2, 1].into());
+            let mut probe = Request::new(Body::default());
+            *probe.uri_mut() = "/livez".parse().unwrap();
+            let answer = service.call(on(&kept, probe)).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            let refused = service.call(on(&kept, commit_request("a"))).await.unwrap();
+            assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "16");
+            assert_eq!(strangers.count(), 1, "nothing of it authenticated the peer");
+            for _ in 0..2 {
+                let served = service.call(on(&kept, keyed())).await.unwrap();
+                assert_eq!(served.headers().get(GRPC_STATUS), None);
+                assert_eq!(strangers.count(), 0);
+            }
+            assert_eq!(seen.0.lock().unwrap().len(), 2);
+
+            let (replaced, _ended) = strangers.admit([192, 0, 2, 1].into());
+            let held = Arc::new(Semaphore::new(0));
+            assert!(matches!(
+                strangers.make_room(&held),
+                crate::peers::Room::Coming
+            ));
+            let refused = service.call(on(&replaced, keyed())).await.unwrap();
+            assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "14");
+            assert_eq!(seen.0.lock().unwrap().len(), 2, "it reached the service");
+        });
+    }
+
+    /// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.52): after sixteen calls in a row refused for their
+    /// credentials on one connection, each further refusal on it waits. A call with the key is served at once
+    /// meanwhile, and the refusals after it are again. Another connection's are not counted with these. The stop
+    /// ends the wait.
+    #[test]
+    fn a_connection_refused_sixteen_times_in_a_row_waits_for_each_further_refusal() {
+        let node = Arc::new(Node::opening(1));
+        let mut service = WithRequestId::new(SeesHeaders::default(), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::clone(&node));
+        let bearer = format!("Bearer {TEST_KEY}");
+        let of = |peer: &Arc<crate::peers::Peer>, values: &[&str]| {
+            let mut request = with_authorization(commit_request("waits"), values);
+            request.extensions_mut().insert(ConnInfo {
+                peer: Some(Arc::clone(peer)),
+                ..ConnInfo::default()
+            });
+            request
+        };
+        let code = |answer: Result<Response<()>, _>| {
+            let answer: Response<()> =
+                answer.unwrap_or_else(|never: std::convert::Infallible| match never {});
+            answer.headers().get(GRPC_STATUS).cloned()
+        };
+        let (peer, other) = (Arc::default(), Arc::default());
+        with_a_clock(async {
+            for _ in 0..2 {
+                for _ in 0..16 {
+                    let refused = now(&mut service.call(of(&peer, &[])));
+                    assert_eq!(code(refused).unwrap(), "16");
+                }
+                let began = std::time::Instant::now();
+                let mut waiting = service.call(of(&peer, &[]));
+                assert!(is_pending(&mut waiting));
+                assert_eq!(code(now(&mut service.call(of(&other, &[])))).unwrap(), "16");
+                // The key is served beside the call that waits, and ends the row.
+                assert_eq!(code(now(&mut service.call(of(&peer, &[&bearer])))), None);
+                assert!(is_pending(&mut waiting));
+                assert_eq!(code(waiting.await).unwrap(), "16");
+                assert!(began.elapsed() >= REFUSAL_WAIT);
+            }
+            for _ in 0..16 {
+                now(&mut service.call(of(&peer, &[]))).unwrap();
+            }
+            let mut waiting = service.call(of(&peer, &[]));
+            assert!(is_pending(&mut waiting));
+            node.stop();
+            assert_eq!(code(now(&mut waiting)).unwrap(), "16", "it held the stop");
+        });
+    }
+
+    /// SPEC §12.2 "Load", §12.3: what a slowed call sends is read while its refusal waits, so that it holds no window
+    /// from the other calls of its connection, and for a second after the refusal, as of every refused call.
+    #[test]
+    fn the_message_of_a_slowed_call_is_read_during_the_wait_and_after_the_refusal() {
+        let mut service = WithRequestId::new(SeesHeaders::default(), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key());
+        let peer = Arc::new(crate::peers::Peer::default());
+        with_a_clock(async {
+            while !peer.refuse() {}
+            let (body, read) = request_of(7, false);
+            let (mut parts, _) = commit_request("slowed").into_parts();
+            parts.extensions.insert(ConnInfo {
+                peer: Some(peer),
+                ..ConnInfo::default()
+            });
+            let began = std::time::Instant::now();
+            let mut call = service.call(Request::from_parts(parts, body));
+            assert!(is_pending(&mut call));
+            tokio::task::yield_now().await;
+            assert_eq!(read.load(Ordering::Relaxed), 7, "read during the wait");
+            call.await.unwrap();
+            // The body holds the other count: it is still being read, until a second after the refusal.
+            tokio::time::sleep(REFUSED_TIME / 4).await;
+            assert_eq!(Arc::strong_count(&read), 2, "the reading ended too early");
+            let ended = async {
+                while Arc::strong_count(&read) == 2 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), ended)
+                .await
+                .expect("the reading never ends");
+            assert!(began.elapsed() >= REFUSAL_WAIT + REFUSED_TIME);
+        });
+    }
+
     /// SPEC §12.2 "Health", §12.3: a health check needs no key, over either version of HTTP. It is not a call.
     #[test]
     fn a_health_check_needs_no_key() {
@@ -1725,7 +2168,7 @@ mod tests {
                 ("/livez", StatusCode::OK),
                 ("/readyz", StatusCode::SERVICE_UNAVAILABLE),
             ] {
-                let mut probe = Request::new(());
+                let mut probe = Request::new(Body::default());
                 *probe.version_mut() = version;
                 *probe.uri_mut() = path.parse().unwrap();
                 let answer = block_on(async { now(&mut service.call(probe)).unwrap() });
@@ -1739,7 +2182,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct SeesHeaders(Arc<std::sync::Mutex<Vec<Vec<String>>>>);
 
-    impl Service<Request<()>> for SeesHeaders {
+    impl Service<Request<Body>> for SeesHeaders {
         type Response = Response<()>;
         type Error = std::convert::Infallible;
         type Future = BoxFuture<Self::Response, Self::Error>;
@@ -1748,7 +2191,7 @@ mod tests {
             Poll::Ready(Ok(()))
         }
 
-        fn call(&mut self, request: Request<()>) -> Self::Future {
+        fn call(&mut self, request: Request<Body>) -> Self::Future {
             let names = request.headers().keys().map(ToString::to_string).collect();
             self.0.lock().unwrap().push(names);
             Box::pin(std::future::ready(Ok(Response::new(()))))
@@ -1898,7 +2341,7 @@ mod tests {
         let mut service = WithRequestId::new(Waits::new(false), Limits::DEFAULT)
             .authenticated(auth)
             .probed(Arc::new(Node::opening(1)));
-        let mut probe = Request::new(());
+        let mut probe = Request::new(Body::default());
         *probe.uri_mut() = "/livez".parse().unwrap();
         let answer = block_on(async { now(&mut service.call(probe)).unwrap() });
         assert_eq!(answer.status(), StatusCode::OK);

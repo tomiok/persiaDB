@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-29
 - Related: SPEC §12.2 ("Load limits", "Health", "Errors"), §12.3, §14, §17; ROADMAP 13.0.11, 13.0.27, 13.0.51,
-  13.0.52, 11.4.1, 11.4.10–11.4.12; ADR-0001, ADR-0002, ADR-0063, ADR-0078, ADR-0079 (items 12, 13, 14, 15)
+  13.0.52, 13.0.53, 11.4.1, 11.4.10–11.4.12; ADR-0001, ADR-0002, ADR-0063, ADR-0078, ADR-0079 (items 12, 13, 14, 15)
 
 ## Context
 
@@ -125,6 +125,58 @@ Three facts shaped it.
     private key, the client CAs and the key file. A flag that names a device that never ends is refused for its
     length and does not grow the process.
 
+11. **What a handshake may cost** (part 41; ROADMAP 13.0.53). Measured before it was decided, on a release build, as
+    processor time of the server for one handshake: 1.34 ms with a P-256 certificate, of which 1 ms was the key
+    exchange, because the library's server takes P-384 from any client that offers it; 0.39 ms with X25519. The
+    order of the provider's list changes nothing (a fixed rank decides, read in rustls 0.23.49 and seen in a test),
+    so the server reads the client's first message before it chooses its configuration (tokio-rustls's
+    `LazyConfigAcceptor`): one with X25519 alone for a client that offers it, one with all three groups for any
+    other. Dropping P-384 would be simpler, and would refuse the clients whose policy allows nothing else. A client that guesses P-384, as
+    rustls's own does on the ring provider, now makes one more round trip on its first connection. A client chain of some 125 certificates
+    that verifies nothing cost 16 ms under a CA with a P-256 key and 132 ms under one with P-384: the library stops
+    at 100 signatures. The limit is a verifier around the library's, which is asked about no chain of more than 3 intermediates. The
+    worst chain within it is not a cut of the long one, as the first measurement had it (3.6 ms, three copies of
+    one certificate; found in the review): three intermediates with keys of their own that all carry the CA's name,
+    which the server sends to every peer, are tried in every order, 16 signatures and 19.5 ms under a CA with a
+    P-384 key, and 39 ms when the file holds two CAs of one name, as during a rotation. A limit of 2 would cost
+    5.9 ms, and refuse the clients whose chain has 3; which of the two is the owner's to say (ROADMAP 13.0.56).
+    Handshakes stay on the threads that serve calls: a flood of 16 hostile handshakes at a time left a client's
+    99th percentile at 11 ms (24 ms with the two CAs), where it was 86 ms, and a second pool of threads would add a
+    queue whose length needs a bound of its own.
+
+12. **At the limit a new connection replaces one that has authenticated nothing** (owner, 2026-12-30; ROADMAP
+    13.0.53). `--max-connections` was one limit for every peer, so whoever opened that many connections and sent one
+    byte on each kept every client out for as long as they liked. This narrows ADR-0079 item 14, "refused at the
+    limit": it still holds on a server that authenticates nobody, and where every connection has authenticated.
+    - Which one goes: the oldest of the address that holds the most. Oldest first alone would let one address with
+      many connections push out a client that has just connected from another. The addresses are those of the open
+      connections, so the table has the size of the limit and nothing is kept of a peer that has gone. An IPv6
+      address counts by its /64, which one host usually has whole. It protects a client from peers of other
+      addresses only: behind one proxy or NAT they are all one address, whose oldest goes.
+    - The choice looks at every connection that has authenticated nothing, at each accept past the limit: 33 us at
+      512 of them, 0.5 ms at 4 096, 10.6 ms at 65 536, the flag's maximum (measured in the review, each of another
+      address). An index by address would make it constant, and is not worth its code at the default.
+    - What authenticates a connection: a call that was admitted, or the certificate where that is all the server
+      asks for. A call on a connection that was ended a moment before is refused, so no write starts there.
+    - A place that came free is taken before anyone is ended, and is looked for under the lock of the table, where a
+      connection also gives its place back. Looked for before it, a flood whose peers leave by themselves had given
+      back 12 to 14 of 16 places by the time the table was read, and a client alone on its address was ended (found
+      by the tests of part 41, in some 1 of 5 runs; none in 60 since).
+    - The new connection waits for the place of the ended one, at most 100 ms, so the server never holds more than
+      the limit and its reserve.
+    - Rejected: a share of the limit for connections that have not authenticated (a number to choose, and the peers
+      fill the share, which keeps new clients out as before); a time in which a connection must authenticate (it
+      ends clients that connect early and call late, also when there is room, and 512 connections every few seconds
+      cost a peer little).
+
+13. **Failed attempts slow their connection** (owner, 2026-12-30; ROADMAP 13.0.52): from the 17th refusal for
+    credentials in a row on, each waits a second. The peer is the connection: an address is a proxy's or a NAT's
+    for many clients at once, so a count by address would let one client with an old key slow the others, and a
+    table of addresses needs a bound that a peer with a /64 fills. Slowed and not cut: a cut costs the peer a
+    handshake and the server one too, and it ends the other calls of a connection that several users of a gateway
+    share. The aim is the server's log and processor time under a client that retries without backoff, not
+    guessing, which the key's 128 bits bound.
+
 ## Alternatives
 
 - **tonic's own TLS** (`tls-ring`): less code, but `h2` only, a second handshake bound beside the server's, and
@@ -134,8 +186,7 @@ Three facts shaped it.
 - **Requiring a client certificate in the handshake**, with the probes on another port: a flag, a socket and a
   second thing to secure.
 - **Refusing keys without TLS on a public address.** It would refuse the deployments that end TLS in front.
-- **A limit on failed attempts now.** It needs a table of peers with a bound of its own and a decision on what a
-  peer is behind a proxy: ROADMAP 13.0.52.
+- **A limit on failed attempts by address.** Item 13 says why the connection was taken instead.
 
 ## Consequences
 
@@ -147,9 +198,9 @@ Three facts shaped it.
 - The server parses three new inputs: the key file, the `authorization` header, and PEM files (the last by
   rustls). The first two are added to the fuzz targets ROADMAP 13.0.27 asks for.
 - Certificates and keys are read once: replacing them needs a restart until ROADMAP 13.0.51.
-- A peer with no key still holds a connection, and failed attempts are not counted (ROADMAP 13.0.52; SPEC §12.3
-  "What authentication does not bound"). The connections are one limit for every peer, and a handshake's cost is
-  paid before a peer has authenticated anything (ROADMAP 13.0.53).
+- A peer with no key still holds a connection while there is room, and may connect again for 16 more attempts at
+  full speed (SPEC §12.3 "What authentication does not bound"). A handshake's cost is paid before a peer has
+  authenticated anything.
 - A client certificate is verified at the handshake only: a connection that stays open is served after its
   certificate expired.
 - `ErrorCode` has 16 codes. It is `#[non_exhaustive]`, so the new one breaks no caller.

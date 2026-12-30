@@ -24,6 +24,8 @@
 //! - `security`: TLS, API keys and client certificates under the binary's flags (ROADMAP 13.0.11): valid and refused
 //!   clients under load, a stop and a kill under TLS writes, and handshakes that never finish against the connection
 //!   limit and the reserve.
+//! - `strangers`: peers with no credentials that come without a pause, slowed refusals, a stream and a download that
+//!   outlive them, a first call that races a replacement, and a stop under all of it (ROADMAP 13.0.52 to 13.0.54).
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
 //!   tests of the ones fixed since, which run.
 //!
@@ -66,6 +68,7 @@ mod security;
 mod signals;
 mod soak;
 mod stop;
+mod strangers;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader};
@@ -85,8 +88,14 @@ use tonic::{Code, Status};
 
 use support::{Client, Rng, parsed, seed};
 
-/// How long a wait may take. Only a failure takes this long.
-const LIMIT: Duration = Duration::from_secs(40);
+/// How long a wait may take. Only a failure takes this long, so it is far above what a loaded machine needs: at 40 s
+/// a disk that stalled for seconds a sync failed a test whose stream takes 3 000 of them (ROADMAP 13.0.49).
+const LIMIT: Duration = Duration::from_secs(180);
+
+/// How long a stop may take that a test ends by a bound of seconds. A ceiling for a machine under load, not a
+/// measurement: the close and its final commit wait for the disk (16 s of one stop, in a run with stalled syncs).
+/// The bound itself is held by the warning in the log, which prints it.
+const STOP_CEILING: Duration = Duration::from_secs(60);
 
 const REQUEST_ID: &str = "x-request-id";
 const ERROR_CODE: &str = "persia-error-code";

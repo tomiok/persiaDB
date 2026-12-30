@@ -75,7 +75,8 @@ counts of bytes with no unit suffix, from 1 024 to 1 073 741 824 (1 GiB) for req
 4 294 967 295 for responses; any other value is a usage error. Three more flags bound the load (13.0.12; SPEC §12.2
 "Load limits"), each a plain count: `--max-connections <COUNT>` (default `512`; at the limit a new connection serves
 the health checks only, its calls are refused `UNAVAILABLE` with `PERSIA_TRANSIENT`, and it is closed after a
-second; 8 such connections are kept beside the limit, 13.0.44), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
+second; 8 such connections are kept beside the limit, 13.0.44; with authentication it first takes the place of a
+connection that has authenticated nothing, below), `--max-concurrent-requests <COUNT>` (default `128`; a call over it is refused at once,
 `UNAVAILABLE` with `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default
 `300`; the longest a call waits for its turn among the writes, for the next message of its `Put` stream or for the
 request of a unary call, then `DEADLINE_EXCEEDED`; a write or a read that has started is never cut by it). Two health checks are answered on the same port
@@ -105,7 +106,9 @@ them is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` before any of it
 none is refused the same way, and with a key file too a call needs both. `/livez` and `/readyz` need neither. The
 server does not start on an address that is not loopback with neither keys nor a client CA, unless
 `--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
-cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
+cleartext, and the server warns of that start beyond loopback. At `--max-connections`
+a new connection takes the place of one that has authenticated nothing (13.0.53). After 16 refusals for credentials
+in a row on one connection, each further one is sent after 1 second (13.0.52).
 
 A published container image (13.0.15), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there yet.
 The paragraph below on observability is the design; the `Dockerfile` it is followed by exists.

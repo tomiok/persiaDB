@@ -617,25 +617,28 @@ fn a_call_without_a_key_is_refused_at_its_headers_and_takes_no_place() {
     drop(silent);
 
     for n in 0..1_500 {
+        // With a key the call is refused for the load: the place is held. It authenticated all the same, so the
+        // connection is not slowed, as one is after sixteen refusals for credentials in a row (SPEC §12.3).
+        if n % 16 == 0 {
+            let refused = rt
+                .within(
+                    LIMIT,
+                    other.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+                )
+                .unwrap_err();
+            assert_eq!(refused.code(), Code::Unavailable, "{refused}");
+            assert_eq!(
+                text(refused.metadata(), ERROR_CODE),
+                Some("PERSIA_TRANSIENT")
+            );
+        }
         let refused = rt
             .within(LIMIT, other.stats(proto::StatsRequest {}))
             .unwrap_err();
         assert_unauthenticated(&refused, &format!("call {n}"));
     }
-    // With a key the call is refused for the load: the place is held.
-    let refused = rt
-        .within(
-            LIMIT,
-            other.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
-        )
-        .unwrap_err();
-    assert_eq!(refused.code(), Code::Unavailable, "{refused}");
-    assert_eq!(
-        text(refused.metadata(), ERROR_CODE),
-        Some("PERSIA_TRANSIENT")
-    );
 
-    // The stream ends: the place is free, and the connection that was refused 1 501 times is served.
+    // The stream ends: the place is free, and the connection that was refused 1 501 times for its key is served.
     drop(sender);
     rt.within(LIMIT, held).unwrap().unwrap();
     rt.within(
@@ -890,14 +893,13 @@ fn every_certificate_of_the_client_ca_file_is_a_trust_anchor() {
 
 /// How the second of two connections of one client was made: a full handshake, or a resumed session. The first
 /// asks a health check and reads its answer, so the client has read the session tickets a server sends after a
-/// TLS 1.3 handshake.
+/// TLS 1.3 handshake. The first may take a second round trip: this client offers a key share of P-384, its library's
+/// first group, and the server takes X25519; the client remembers that for the second.
 async fn second_handshake(addr: SocketAddr, peer: &Peer) -> rustls::HandshakeKind {
     let connector = peer.connector();
     let mut first = Peer::connect_by(&connector, addr).await.unwrap();
-    assert_eq!(
-        first.get_ref().1.handshake_kind(),
-        Some(rustls::HandshakeKind::Full)
-    );
+    let kind = first.get_ref().1.handshake_kind().unwrap();
+    assert_ne!(kind, rustls::HandshakeKind::Resumed);
     assert_eq!(tls::get(&mut first, "/livez").await, 200);
     drop(first);
     let mut second = Peer::connect_by(&connector, addr).await.unwrap();
@@ -929,6 +931,69 @@ fn with_a_client_ca_no_session_is_resumed() {
                 .within(LIMIT, second_handshake(served.addr, &peer));
             assert_eq!(second, expected, "{identity:?} under {version:?}");
         }
+        served.stop();
+    }
+}
+
+/// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53): where a client certificate is all the server asks for,
+/// a peer has authenticated once its handshake has verified one, before any call. Its connection is kept at the
+/// limit, idle as it is; one with no certificate gives its place to the next. Where a key is asked for too, the
+/// certificate alone keeps nothing.
+#[test]
+fn a_connection_with_a_certificate_is_kept_at_the_limit_before_its_first_call() {
+    use tokio::time::timeout;
+
+    const REPLACED: Duration = Duration::from_secs(10);
+
+    for keys in [false, true] {
+        let served = Served::start_loaded(Load {
+            max_connections: 2,
+            security: mtls(keys),
+            ..Load::DEFAULT
+        });
+        let rt = &served.runtime;
+        let addr = served.addr;
+        let certified = Peer {
+            identity: Some(tls::CLIENT),
+            ..Peer::default()
+        };
+        rt.block_on(async {
+            let mut kept = certified.connect(addr).await.unwrap();
+            // The answer shows that the server has verified the certificate: a TLS 1.3 client ends its own side first.
+            assert_eq!(tls::get(&mut kept, "/livez").await, 200);
+            let mut others = Vec::new();
+            for _ in 0..5 {
+                let mut attempts = 0..5;
+                let other = loop {
+                    let mut other = Peer::default().connect(addr).await.unwrap();
+                    assert_eq!(tls::get(&mut other, "/livez").await, 200);
+                    // An answer on a connection of the reserve ends it, which is what this one is when a machine
+                    // stalls for the 100 ms it waits for its place.
+                    let ended = tls::until_closed(&mut other);
+                    if timeout(Duration::from_millis(100), ended).await.is_err() {
+                        break other;
+                    }
+                    attempts.next().expect("no connection was replaced");
+                };
+                others.push(other);
+            }
+            // Two are open at the end: the certified one and the last, or the last two.
+            let open = others.split_off(if keys { 3 } else { 4 });
+            // The transport ends an idle HTTP/1.1 connection by itself after 30 seconds: that is not this.
+            for mut other in others {
+                timeout(REPLACED, tls::until_closed(&mut other))
+                    .await
+                    .expect("replaced");
+            }
+            if keys {
+                timeout(REPLACED, tls::until_closed(&mut kept))
+                    .await
+                    .expect("replaced: it sent no key");
+            } else {
+                assert_eq!(tls::get(&mut kept, "/livez").await, 200);
+            }
+            drop((kept, open));
+        });
         served.stop();
     }
 }

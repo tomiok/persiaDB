@@ -146,7 +146,7 @@ async fn searching_in_a_loop(mut client: Client, me: usize, answers: Arc<AtomicU
 }
 
 /// A stop that its bound of one second cut: status 0, no sooner than the bound and within this scenario's ceiling
-/// of 15 s, and the one warning of the bound, which prints the bound the server used.
+/// of 60 s, and the one warning of the bound, which prints the bound the server used.
 fn assert_cut_at_one_second(exit: ExitStatus, took: Duration, log: &str, context: &str) {
     assert_eq!(exit.code(), Some(0), "{context}: {log}");
     assert!(
@@ -154,7 +154,7 @@ fn assert_cut_at_one_second(exit: ExitStatus, took: Duration, log: &str, context
         "{context}: the stop took {took:?}, less than the bound: {log}"
     );
     assert!(
-        took < Duration::from_secs(15),
+        took < STOP_CEILING,
         "{context}: the stop took {took:?}: {log}"
     );
     assert!(
@@ -203,7 +203,7 @@ fn assert_the_put_is_kept(path: &Path, documents: usize, context: &str) {
 /// cannot seem early); at least one loop reads `UNAVAILABLE` with `PERSIA_CLOSED` and a request id: the bound's
 /// answer, which a running search is cancelled for and a queued one dropped for, or the same status from the
 /// closing server for a search that reached it after the bound, which this test cannot tell apart; the server logs its one warning with
-/// the bound it used, and exits 0 at least 1 s and less than 15 s after the signal (the ceiling is this test's, for
+/// the bound it used, and exits 0 at least 1 s and less than 60 s after the signal (the ceiling is this test's, for
 /// the close, the second the server still serves its connections after a cut, and a loaded machine); and the file
 /// opens again with every document of the answered `Put`. A loop whose call raced the shutdown may read a status
 /// its own transport made (§12.2 "Errors"): told apart, counted, printed.
@@ -539,7 +539,7 @@ fn a_second_signal_with_writes_in_flight_exits_at_once_and_loses_nothing_answere
         assert!(!log.contains(CUT_AT_THE_BOUND), "{context}: {log}");
         assert!(!log.contains("panicked"), "{context}: {log}");
         assert!(
-            took < Duration::from_secs(15),
+            took < Duration::from_secs(30),
             "{context}: the stop took {took:?}, with a bound of 30 s: {log}"
         );
 
@@ -653,7 +653,10 @@ struct CommitAtTheBound {
 }
 
 /// One server with `--shutdown-timeout 1` over `documents` documents that no call committed; a `Commit`, which
-/// has all of them to write; and SIGTERM 30 ms after the commit was sent.
+/// has all of them to write; and SIGTERM once the server has started it. `Stats` queues no job, so three of them
+/// answered on the commit's connection, one after the other, show that the server has read what the connection sent
+/// before them (the way of `tests/grpc/stop.rs`), on a machine of any pace. 30 ms after the commit was sent, as it
+/// was before, a starved machine had not queued it (ROADMAP 13.0.49).
 fn a_commit_under_a_stop(path: &Path, documents: usize, context: &str) -> CommitAtTheBound {
     let mut server = started_with(path, &["--shutdown-timeout", "1"], context);
     a_collection_to_search(&server, documents, context);
@@ -664,12 +667,17 @@ fn a_commit_under_a_stop(path: &Path, documents: usize, context: &str) -> Commit
         .unwrap_or_else(|status| panic!("{context}: {status:?}"))
         .into_inner()
         .manifest_seq;
+    let mut asking = client.clone();
+    // The runtime has one thread, this one: the spawned call is sent while the calls after it are driven.
     let commit = runtime.spawn(async move {
         let answer = client.commit(proto::CommitRequest {}).await;
         (answer, Instant::now())
     });
-    // The runtime has one thread, this one: the spawned call is sent only while it is driven.
-    runtime.block_on(async { tokio::time::sleep(Duration::from_millis(30)).await });
+    for _ in 0..3 {
+        runtime
+            .within(LIMIT, asking.stats(proto::StatsRequest {}))
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    }
     let signalled = Instant::now();
     server.signal("-TERM");
     let (answer, read) = runtime.within(LIMIT, commit).unwrap();
@@ -760,20 +768,24 @@ fn searched_at_length() -> String {
 /// request-id service, and this test shows the answer at the bound and the exit.
 ///
 /// No hook makes the search long: it walks 1 008 lists over a corpus that no call committed (measured in part 40:
-/// 2.9 s over 20 000 documents on the machine that wrote this, against a bound of 1 s). The corpus grows until
-/// the search outlasts the bound on this machine: a search that was answered before the bound says nothing, and
-/// the round is run again with twice the documents. A search answered OK after the bound was not cut, and fails.
+/// 2.9 s over 20 000 documents on the machine that wrote this, against a bound of 1 s). So the search is first run
+/// to its end with no stop, and timed: the corpus grows until it lasts twice the bound on this machine, at its
+/// pace of the moment (ROADMAP 13.0.49).
 ///
-/// The stated times: the answer comes no sooner than the bound and within 2 s of it (measured: 3 ms), and the
-/// server exits within 15 s of the signal, its final commit of the corpus included.
+/// The stated times: the answer comes no sooner than the bound (measured: 3 ms after it), and before the middle of
+/// the time between the bound and the search's own end. A search that is not cut is answered `PERSIA_CLOSED` too,
+/// at its end, by a node that is closing by then: only the time tells the two apart (found by a mutation in part
+/// 41: a bound that cuts nothing passed this test). An answer later than that, or OK, is a machine that stalled or
+/// a search that was not cut, and the round is run again: three such rounds fail.
 ///
-/// More than a second of real time, by design: the bound is a timer.
+/// Some seconds of real time, by design: the bound is a timer.
 #[test]
 fn a_search_running_at_the_bound_is_cut_there() {
     let bound = Duration::from_secs(1);
     let mut documents = 20_000;
-    for attempt in 0..3 {
-        let context = format!("a search at the bound, {documents} documents");
+    let mut seen = Vec::new();
+    for round in 0..3 {
+        let context = format!("a search at the bound, round {round}, {documents} documents");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let mut server = started_with(&path, &["--shutdown-timeout", "1"], &context);
@@ -785,6 +797,17 @@ fn a_search_running_at_the_bound_is_cut_there() {
             request_json: searched_at_length(),
             min_seq: 0,
         };
+        let began = Instant::now();
+        runtime
+            .within(LIMIT, client.search(request.clone()))
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        let alone = began.elapsed();
+        if alone < bound * 2 {
+            seen.push(format!("{documents} documents: {alone:?} alone"));
+            documents *= 2;
+            continue;
+        }
+        let cut_before = bound + alone.saturating_sub(bound) / 2;
         let search = runtime.spawn(async move {
             let answer = client.search(request).await;
             (answer.map(|_| ()), Instant::now())
@@ -799,25 +822,22 @@ fn a_search_running_at_the_bound_is_cut_there() {
         let exited_after = signalled.elapsed();
         let log = server.log();
         println!(
-            "in flight: {context}: the search read {:?} {read_after:?} after the signal; exit {:?} after \
-             {exited_after:?}",
+            "in flight: {context}: the search, {alone:?} alone, read {:?} {read_after:?} after the signal; exit \
+             {:?} after {exited_after:?}",
             answer.as_ref().map_err(error_code),
             exit.code()
         );
         assert_eq!(exit.code(), Some(0), "{context}: {log}");
         assert!(!log.contains("panicked"), "{context}: {log}");
         let status = match answer {
-            Err(status) => status,
-            Ok(()) if read_after < bound => {
-                // The search ended before the bound: this machine is faster than the corpus is large.
-                assert!(attempt < 2, "{context}: no search outlasted the bound");
-                documents *= 2;
+            Err(status) if read_after < cut_before => status,
+            other => {
+                let read = other.map_err(|status| format!("{status:?}"));
+                seen.push(format!(
+                    "{documents} documents: {alone:?} alone, {read:?} {read_after:?} after the signal"
+                ));
                 continue;
             }
-            Ok(()) => panic!(
-                "{context}: a search that was running at the bound was answered {read_after:?} after the \
-                 signal: it was not cut\n{log}"
-            ),
         };
         assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
         assert_eq!(
@@ -829,14 +849,11 @@ fn a_search_running_at_the_bound_is_cut_there() {
             read_after >= bound,
             "{context}: a call in flight was refused {read_after:?} after the signal, before the bound"
         );
-        assert!(
-            read_after < bound + Duration::from_secs(2),
-            "{context}: the search was cut {read_after:?} after the signal"
-        );
         assert_cut_at_one_second(exit, exited_after, &log, &context);
         assert_the_put_is_kept(&path, documents, &context);
         return;
     }
+    panic!("no search that ran at the bound was cut there: {seen:#?}");
 }
 
 /// What the server logs when the stop closes the database.

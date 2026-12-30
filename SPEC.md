@@ -4580,15 +4580,16 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     frames, where it held 512 KiB; a message longer than a stream's window is sent in as many rounds of window
     updates; the limit on connections bounds the sum ("Load limits", below). The transport also
     ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows.
-    A defect (ROADMAP 13.0.54): the charge of a small frame is given back when a call reads the frame, and no call
-    reads the message of a call that was refused before its message ("Load limits" below, and a call refused for
-    its key or its certificate, §12.3). When that message reaches the server after the refusal, in a frame under
-    256 bytes that does not end its stream, as a client's usually does, its charge is not given back by any read.
-    Served calls with small messages on that connection give nothing back either (measured); only a frame of 256
-    bytes or more that does not end its stream does, by its length over 256 (the transport's source, not
-    measured). A connection whose calls were refused that way is ended by the transport, with no status of the
-    service, after some 4 178 of them when the message is 5 bytes (1 048 576 / 251), measured: the calls open
-    on it, served ones too, read an error of the client's transport, and the client's next call connects again. The calls of one HTTP/2 connection share its window, so with 32 streams
+    The charge of a small frame is given back when a call reads the frame, and no call reads the message of a call
+    that was refused at its headers ("Load limits" below, and a call refused for its key or its certificate, §12.3).
+    So the server reads that message itself, without making the refusal wait for it, and drops it (ROADMAP 13.0.54):
+    at most 64 KiB of the call's request, until 1 second after the refusal, and no longer than until the stop begins.
+    Until then, or until its client ends it, the refused call's stream is open and is one of those its connection may
+    have ("Load limits", below); a gRPC client ends it when it reads the status.
+    A client whose message comes later than that, or never ends, still leaves the charge of what comes then on its
+    connection, for as long as the connection lives: some 4 178 such messages of 5 bytes end it (1 048 576 / 251),
+    with no status of the service. The transport's library has a fix that gives the charge back by itself, in no
+    release yet; the server's own read goes once one holds it (ROADMAP 13.0.55). The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
     uses a connection for each. The streams of a connection, the connections, the calls served at a time and how
     long a stream waits for its client are bounded by settings ("Load limits", below).
@@ -4774,10 +4775,12 @@ server queues none of it.
   connects again, and peers that keep their connections cannot keep the reserve. Whether a connection is of the
   reserve is decided at its accept and never changes: a connection accepted under the limit is never one. So the
   server holds at most `--max-connections` plus 8 connections, and a connection waits in the listen queue only
-  when the reserve is held too.
+  when the reserve is held too. On a server that authenticates, a connection that has authenticated nothing gives
+  its place to a new one before the reserve is used (§12.3 "What authentication bounds").
 - **Concurrent requests.** The server serves at most `--max-concurrent-requests` calls at a time, over all
   connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
-  request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). A call counts
+  request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). What the client
+  still sends of a refused call is read and dropped after the answer ("Load", above). A call counts
   from its headers until the service has answered it, so a `Put` stream counts for as long as it is open. The same
   number is the most streams one HTTP/2 connection may have open (`SETTINGS_MAX_CONCURRENT_STREAMS`): the transport
   refuses a stream over that itself (`REFUSED_STREAM`), with no status of the service.
@@ -5028,8 +5031,7 @@ of each is the
 service's own text, since no embedded call refused the request. A client meets a
 starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to a call that is still
-open at the stop bound unless it has queued a write, to a call that reaches the service after the bound and cannot be
-answered at once, to any call once the database is closed, and to a
+open at the stop bound unless it has queued a write, to every call that reaches the service after the bound, and to a
 read whose job was still queued when the database closed. A unary write that is answered `PERSIA_CLOSED` was not
 applied: one that was is answered with its result, also during the stop (§14; ROADMAP 13.0.50). During a stop a client can also read the transport's
 refusals, which carry none of the service's keys and whose code is the client library's (observed with a tonic 0.14
@@ -5122,8 +5124,10 @@ certificate followed by the rest of its chain, the second a PEM file of that cer
 encrypted (PKCS#8, PKCS#1 or SEC1). With them the port serves TLS only, versions 1.2 and 1.3: a peer that speaks
 cleartext to it fails its handshake and is served nothing. Without them the port serves cleartext only. The library
 is rustls on the ring provider, which the server installs as the process's default at its start (ADR-0078 bans the
-others); the cipher suites and key exchange groups are that provider's defaults, which include no post-quantum key
-exchange. One certificate answers every name: the server does not use the name a client asks for (SNI). The library
+others); the cipher suites are that provider's defaults. The key exchange groups are X25519, P-256 and P-384. The
+server takes X25519 from every client that offers it; from any other, P-384 before P-256 (the library's own choice,
+which would also take P-384 before X25519, at more than the rest of a handshake costs the server). A client whose
+first guess is another group makes one more round trip. None is post-quantum. One certificate answers every name: the server does not use the name a client asks for (SNI). The library
 reads it all the same, and fails the handshake of a peer whose name is not a host name.
 
 The server offers two protocols in the handshake (ALPN), `h2` and `http/1.1`, and a peer that names neither of them
@@ -5173,7 +5177,9 @@ the header out of the request before the call's handler sees it. The digests are
 **Client certificates (mTLS).** `--tls-client-ca <PATH>`, with the two TLS flags: a PEM file of one or more CA
 certificates. The handshake then asks the peer for a certificate and does not require one, so a probe that has
 none still reads the health checks. A peer that presents a certificate which does not chain to one of those CAs,
-or is not valid at that time, fails its handshake. A call on a connection whose peer presented no certificate is
+or is not valid at that time, fails its handshake. So does a peer that sends more than 3 certificates beside its own
+(a constant; ROADMAP 13.0.53): a chain of clients has one or two intermediates, and each one the server verifies
+costs it before the peer has authenticated anything. A call on a connection whose peer presented no certificate is
 refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
 too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
 of those CAs that is one for clients may call everything (the library refuses one whose extended key usage does
@@ -5194,19 +5200,52 @@ IPv4 address mapped into IPv6 are not loopback. Two starts log a warning: a key 
 is not loopback (the keys travel in cleartext), and `--allow-unauthenticated` on such an address (whoever reaches
 it may call everything). On loopback the server starts with no authentication, as before: the default.
 
-**What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection for
-as long as it likes once it has spoken, up to `--max-connections` of them, and on each the request bytes its
+**What authentication bounds.** On a server that authenticates (a key file or a client CA), a connection that has
+authenticated nothing keeps its place only while there is room (ROADMAP 13.0.53). When the server holds
+`--max-connections` and a new connection comes, the server ends one that has authenticated nothing, and the new one
+takes its place: of the address that has the most such connections, the oldest; of two addresses that have as many,
+the one whose oldest connection is older. An address is an IPv4 address, also one mapped into IPv6, or the first 64
+bits of an IPv6 address. A connection has authenticated once one of its calls has been admitted (its key, and its
+certificate where one is asked for); where a certificate is all the server asks for, once its handshake has verified
+one. From then on it is never ended for another, for as long as it lives. So peers with no credentials keep out no
+client of another address, however many connections they open. Of an address with several connections that have
+authenticated nothing, its own oldest goes first: a client that opens many at once, or one behind the same proxy,
+NAT or load balancer as such peers, may lose its connection before its first call, and connects again; under a
+steady flood from its own address it may lose that one too (measured: 10 of 40 calls, 256 handshakes at a time
+against `--max-connections 64`). The connection that is ended is closed with no word, whatever it was
+doing: a handshake, a health check. When every connection has authenticated, a new one is of the health checks'
+reserve, as on a server that authenticates nobody, where nothing changes (§12.2 "Load limits"). It is also of the
+reserve when the place does not come free within 100 ms.
+
+A connection that keeps failing is slowed (ROADMAP 13.0.52): after 16 calls in a row on it that were refused for
+their credentials, each further such refusal on it is sent 1 second after the call (both are constants). The server
+delays no call that is admitted, also while refusals of its connection wait, and such a call starts the count again. A refusal that
+waits takes no place among the calls, holds its stream, and is sent at once when the stop begins. So one connection
+reads at most `--max-concurrent-requests` such refusals a second, its limit of open streams; while they hold all of
+them, a client's next call on that connection waits in the client. The count is a
+connection's and not an address's: many clients may share one address, and a peer that connects again starts with 16
+free attempts, at the price of a connection and its handshake. What bounds guessing is still the key's 128 bits.
+
+**What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection once it
+has spoken, for as long as nobody takes its place, up to `--max-connections` of them, and on each the request bytes its
 flow-control windows admit unread (§12.2 "Load limits"); it can open calls, each refused at its headers; and it
-can ask the health checks. It takes no place among the calls and makes the server read no message. The
-connections are one limit for every peer, so a peer with no credentials that holds `--max-connections` of them
-keeps every client with a key out, until one of its connections ends; a client CA does not prevent it, as the
-handshake admits a peer with no certificate (ROADMAP 13.0.53). Each handshake costs the server a signature with
-its private key, and with a client CA the verification of whatever chain the peer presents, within the library's
-limit on a handshake message,
-before the peer has authenticated anything; that work runs on the threads that serve the calls, and its cost is
-not measured (ROADMAP 13.0.53). The memory of a connection in its handshake, the library's buffers, is not in the
-sum of §12.2 "Load limits" and not measured either. The server counts no failed attempts and slows no peer down
-for them (ROADMAP 13.0.52): the bound on guessing is the key's 128 bits. A call whose content type is not gRPC's
+can ask the health checks. It takes no place among the calls, and of a refused call's
+message the server reads and drops at most 64 KiB (§12.2 "Load"). A
+client that has not made its first call is one of those a new connection may replace: a client that connects long
+before it calls may find its connection closed, and connects again. Each handshake costs the server a signature with
+its private key, and with a client CA the verification of the chain the peer presents, before the peer has
+authenticated anything. That work runs on the threads that serve the calls, and the server does not bound how many
+handshakes it makes at a time beyond its connections. Measured on 2026-12-30 (one core of a desktop x86-64, a
+release build; processor time of the server per handshake): 0.39 ms with a P-256 certificate, 1.2 ms with an
+RSA-2048 one; a client that offers no X25519 makes the server take P-384, 1 ms more. The worst chain found, 3
+intermediates with keys of their own that all carry the CA's name, costs 19.5 ms under a CA with a P-384 key, since
+the library tries every order of them, and 39 ms when the file holds two CAs of that name (ROADMAP 13.0.56). A
+client's `Stats`, 0.17 ms at the 99th percentile alone, took 4.4 ms beside a peer that made 64 plain handshakes at a
+time without a pause, and 11 and 24 ms beside 16 at a time with those two chains. The memory of a
+connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
+that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server
+keeps no count of an address and refuses none: failed attempts slow the connection they come on, and a failed
+handshake is counted nowhere. A call whose content type is not gRPC's
 is refused before any of this (§12.2 "Health"), so a web page cannot post a call to a server that serves TLS.
 
 ### 12.4 Observability
@@ -5340,12 +5379,10 @@ discarded. One kind of call is not answered so, a call that has queued a write: 
 result (ROADMAP 13.0.50): a unary write (`Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) is
 answered as at any other time, with the `manifest_seq` read after its job, and a `Put` stream with `PERSIA_CLOSED`
 and the count of what it put, which the bound's answer would lack. A call that reaches the service after the bound
-is answered `PERSIA_CLOSED` at once, unless its handler can answer at once itself: the service asks the call
-before it looks at the bound. Once the database is closed every handler answers `PERSIA_CLOSED`. Until then the
-node is still stopping, which lasts for as long as the close waits for a write in flight (below; ROADMAP 13.0.50):
-a call that reaches the service in that time on a connection that is still open, and that needs no job, or a read
-whose job runs at once, is answered as during the stop, a read served and a write refused. Its answer is truthful,
-and no client is told to count on it. A stop that reached its bound logs one warning.
+is answered `PERSIA_CLOSED` at its headers, whatever it asks, and is not started: also while the node is still
+stopping because the close waits for a write in flight (below; ROADMAP 13.0.50), on a connection that is still open.
+Only a call that was in flight when the bound passed is asked first, so an answer it has at that moment is sent
+instead of the bound's. A stop that reached its bound logs one warning.
 
 At the bound, or earlier once every connection has ended, the server closes the database, and first it waits for
 the writes in flight (ROADMAP 13.0.50). A write holds its place among the writes (§12.2 "Load") from before its job

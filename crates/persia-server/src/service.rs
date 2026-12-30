@@ -276,6 +276,11 @@ impl Node {
         seen.wait_for(|passed| *passed).await.ok();
     }
 
+    /// Whether the stop bound passed: a call that arrives now is refused (SPEC §14).
+    pub(crate) fn is_past_bound(&self) -> bool {
+        *self.bound.borrow()
+    }
+
     /// Counts one call as in flight until the returned guard is dropped.
     pub(crate) fn count_call(self: &Arc<Self>) -> CountedCall {
         self.calls.send_modify(|calls| *calls += 1);

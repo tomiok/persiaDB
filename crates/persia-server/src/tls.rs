@@ -15,11 +15,20 @@ use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
 
+use rustls::client::danger::HandshakeSignatureValid;
+use rustls::crypto::ring::kx_group;
+use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::pem::{self, PemObject as _};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::server::danger::ClientCertVerifier;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, UnixTime};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
-use tokio_rustls::TlsAcceptor;
+use rustls::{
+    CertificateError, DigitallySignedStruct, DistinguishedName, NamedGroup, OtherError,
+    ServerConfig, SignatureScheme,
+};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_rustls::LazyConfigAcceptor;
+use tokio_rustls::server::TlsStream;
 
 /// The protocols the server offers in a handshake (ALPN), the one it prefers first (SPEC §12.3): HTTP/2 for the
 /// calls, and HTTP/1.1 for a health check by a client that speaks nothing else.
@@ -32,7 +41,7 @@ const ALPN: [&[u8]; 2] = [b"h2", b"http/1.1"];
 /// (aws-lc, rustls's default, needs cmake), and ADR-0080 states the cost.
 #[allow(deprecated)]
 pub fn install_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none()
+    if CryptoProvider::get_default().is_none()
         && rustls::crypto::ring::default_provider()
             .install_default()
             .is_err()
@@ -44,11 +53,24 @@ pub fn install_provider() {
 /// The longest certificate, private key or client CA file the server reads, in bytes (SPEC §12.3): 1 MiB.
 pub const MAX_PEM_FILE_BYTES: usize = 1 << 20;
 
-/// The ring provider, named: a configuration built with it does not depend on the process's default.
+/// The most certificates a client may send beside its own, the intermediates of its chain (SPEC §12.3 "Client
+/// certificates"): a constant. Verifying a chain costs signatures before the peer has authenticated anything, and
+/// the library alone bounds them at 100 a handshake (ROADMAP 13.0.53, which has the costs measured).
+const MAX_INTERMEDIATES: usize = 3;
+
+/// The ring provider, named: a configuration built with it does not depend on the process's default. It has these key
+/// exchange groups.
 #[allow(deprecated)]
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+fn provider(groups: &[&'static dyn SupportedKxGroup]) -> Arc<CryptoProvider> {
+    Arc::new(CryptoProvider {
+        kx_groups: groups.to_vec(),
+        ..rustls::crypto::ring::default_provider()
+    })
 }
+
+/// The key exchange groups the server has (SPEC §12.3).
+const GROUPS: [&'static dyn SupportedKxGroup; 3] =
+    [kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
 
 /// Why a [`Tls`] could not be made. The text names no byte of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +132,82 @@ fn private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, String> {
     })
 }
 
-/// What verifies a client's certificate (SPEC §12.3 "Client certificates"): it chains to one of the certificates of
+/// A client's chain has more than [`MAX_INTERMEDIATES`] intermediates: what the log says of the failed handshake.
+#[derive(Debug)]
+struct ChainTooLong(usize);
+
+impl fmt::Display for ChainTooLong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the client sent {} certificates beside its own, more than {MAX_INTERMEDIATES}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ChainTooLong {}
+
+/// The library's verifier of client certificates, which is asked about no chain of more than [`MAX_INTERMEDIATES`]
+/// intermediates: such a handshake fails before a signature of the chain is checked.
+#[derive(Debug)]
+struct ShortChains(Arc<dyn ClientCertVerifier>);
+
+impl ClientCertVerifier for ShortChains {
+    fn offer_client_auth(&self) -> bool {
+        self.0.offer_client_auth()
+    }
+
+    fn client_auth_mandatory(&self) -> bool {
+        self.0.client_auth_mandatory()
+    }
+
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        self.0.root_hint_subjects()
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        if intermediates.len() > MAX_INTERMEDIATES {
+            let why = OtherError(Arc::new(ChainTooLong(intermediates.len())));
+            return Err(CertificateError::Other(why).into());
+        }
+        self.0.verify_client_cert(end_entity, intermediates, now)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_verify_schemes()
+    }
+
+    fn requires_raw_public_keys(&self) -> bool {
+        self.0.requires_raw_public_keys()
+    }
+}
+
+/// What verifies a client's certificate (SPEC §12.3 "Client certificates"): it comes with at most
+/// [`MAX_INTERMEDIATES`] others, it chains to one of the certificates of
 /// `pem`, each a trust anchor, and is valid now. A peer that presents none is let through the handshake, so a probe
 /// reads the health checks; the service refuses that peer's calls.
 fn client_verifier(pem: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, TlsError> {
@@ -121,10 +218,11 @@ fn client_verifier(pem: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, TlsError> 
             TlsError::ClientCa(format!("holds a certificate the library refuses: {err}"))
         })?;
     }
-    WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider())
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider(&GROUPS))
         .allow_unauthenticated()
         .build()
-        .map_err(|err| TlsError::ClientCa(format!("makes no verifier: {err}")))
+        .map_err(|err| TlsError::ClientCa(format!("makes no verifier: {err}")))?;
+    Ok(Arc::new(ShortChains(verifier)))
 }
 
 /// The server's TLS configuration (SPEC §12.3): its certificate chain and private key, TLS 1.2 and 1.3, the
@@ -132,7 +230,14 @@ fn client_verifier(pem: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, TlsError> 
 /// clone is the same configuration.
 #[derive(Clone)]
 pub struct Tls {
-    acceptor: TlsAcceptor,
+    /// The configuration for a client that offers X25519, which has no other group: the library's server takes P-384
+    /// before it from a client that offers both, whatever the order of the provider's list (read in rustls 0.23.49).
+    /// P-384 costs the server three times the processor time of the rest of a handshake (ROADMAP 13.0.53, measured).
+    /// A client that guesses another group, as rustls's own on the ring provider guesses P-384, makes a second round
+    /// trip, once: it remembers the group.
+    x25519: Arc<ServerConfig>,
+    /// The same configuration with every group of [`GROUPS`], for any other client.
+    any_group: Arc<ServerConfig>,
     /// Whether the handshake asks the peer for a certificate.
     asks_client_certificate: bool,
 }
@@ -170,25 +275,31 @@ impl Tls {
     fn build(cert: &[u8], key: &[u8], client_ca: Option<&[u8]>) -> Result<Self, TlsError> {
         let chain = certificates(cert).map_err(TlsError::Certificate)?;
         let key = private_key(key).map_err(TlsError::Key)?;
-        let builder = rustls::ServerConfig::builder_with_provider(provider())
-            .with_safe_default_protocol_versions()
-            .map_err(|err| TlsError::Pair(err.to_string()))?;
-        let builder = match client_ca {
-            Some(pem) => builder.with_client_cert_verifier(client_verifier(pem)?),
-            None => builder.with_no_client_auth(),
+        let verifier = client_ca.map(client_verifier).transpose()?;
+        let with = |groups: &[&'static dyn SupportedKxGroup]| {
+            let builder = ServerConfig::builder_with_provider(provider(groups))
+                .with_safe_default_protocol_versions()
+                .map_err(|err| TlsError::Pair(err.to_string()))?;
+            let builder = match &verifier {
+                Some(verifier) => builder.with_client_cert_verifier(Arc::clone(verifier)),
+                None => builder.with_no_client_auth(),
+            };
+            let mut config = builder
+                .with_single_cert(chain.clone(), key.clone_key())
+                .map_err(|err| TlsError::Pair(err.to_string()))?;
+            config.alpn_protocols = ALPN.iter().map(|name| name.to_vec()).collect();
+            if client_ca.is_some() {
+                // A resumed session carries the certificate its first handshake verified, and is not verified
+                // again: a certificate that expired since would still authenticate. So nothing is resumed (SPEC
+                // §12.3).
+                config.session_storage = Arc::new(NoServerSessionStorage {});
+                config.send_tls13_tickets = 0;
+            }
+            Ok(Arc::new(config))
         };
-        let mut config = builder
-            .with_single_cert(chain, key)
-            .map_err(|err| TlsError::Pair(err.to_string()))?;
-        config.alpn_protocols = ALPN.iter().map(|name| name.to_vec()).collect();
-        if client_ca.is_some() {
-            // A resumed session carries the certificate its first handshake verified, and is not verified again:
-            // a certificate that expired since would still authenticate. So nothing is resumed (SPEC §12.3).
-            config.session_storage = Arc::new(NoServerSessionStorage {});
-            config.send_tls13_tickets = 0;
-        }
         Ok(Self {
-            acceptor: TlsAcceptor::from(Arc::new(config)),
+            x25519: with(&[kx_group::X25519])?,
+            any_group: with(&GROUPS)?,
             asks_client_certificate: client_ca.is_some(),
         })
     }
@@ -229,9 +340,21 @@ impl Tls {
         self.asks_client_certificate
     }
 
-    /// What makes a connection's handshake.
-    pub(crate) fn acceptor(&self) -> &TlsAcceptor {
-        &self.acceptor
+    /// The handshake with the client at the other end of `io`: its first message says which configuration it gets.
+    /// It has no bound of its own, of time: the caller's covers it.
+    pub(crate) async fn accept<Io>(&self, io: Io) -> std::io::Result<TlsStream<Io>>
+    where
+        Io: AsyncRead + AsyncWrite + Unpin,
+    {
+        let started = LazyConfigAcceptor::new(rustls::server::Acceptor::default(), io).await?;
+        let offered = started.client_hello().named_groups();
+        let config = if offered.is_some_and(|groups| groups.contains(&NamedGroup::X25519)) {
+            &self.x25519
+        } else {
+            &self.any_group
+        };
+        let config = Arc::clone(config);
+        started.into_stream(config).await
     }
 }
 
@@ -265,6 +388,7 @@ mod tests {
     /// TEST certificates (`tests/fixtures/tls`): public, never a real credential.
     const SERVER_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.pem");
     const SERVER_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-server.key");
+    const CLIENT_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-client.pem");
     const CLIENT_KEY: &[u8] = include_bytes!("../tests/fixtures/tls/test-client.key");
     const CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-ca.pem");
     const OTHER_CA_CERT: &[u8] = include_bytes!("../tests/fixtures/tls/test-other-ca.pem");
@@ -272,11 +396,107 @@ mod tests {
     #[test]
     fn a_certificate_and_its_key_make_a_configuration_that_offers_h2_and_http1() {
         let tls = Tls::from_pem(SERVER_CERT, SERVER_KEY).unwrap();
-        let offered = &tls.acceptor().config().alpn_protocols;
-        assert_eq!(offered, &[b"h2".to_vec(), b"http/1.1".to_vec()]);
+        for config in [&tls.x25519, &tls.any_group] {
+            let offered = &config.alpn_protocols;
+            assert_eq!(offered, &[b"h2".to_vec(), b"http/1.1".to_vec()]);
+        }
         // A chain: the server's certificate and its CA's after it.
         let chain = [SERVER_CERT, CA_CERT].concat();
         Tls::from_pem(&chain, SERVER_KEY).unwrap();
+    }
+
+    /// A client's configuration with these key exchange groups, of one version, which trusts the TEST CA, and
+    /// presents the TEST client certificate with `intermediates` more certificates after it, or none at all.
+    fn client(
+        version: &'static rustls::SupportedProtocolVersion,
+        groups: &[&'static dyn SupportedKxGroup],
+        intermediates: Option<usize>,
+    ) -> rustls::ClientConfig {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificates(CA_CERT).unwrap().remove(0)).unwrap();
+        let builder = rustls::ClientConfig::builder_with_provider(provider(groups))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_root_certificates(roots);
+        let Some(intermediates) = intermediates else {
+            return builder.with_no_client_auth();
+        };
+        let mut chain = certificates(CLIENT_CERT).unwrap();
+        assert_eq!(chain.len(), 1);
+        // Not of the chain: the library passes over a certificate that issued nothing in it.
+        let other = certificates(OTHER_CA_CERT).unwrap().remove(0);
+        chain.resize(1 + intermediates, other);
+        builder
+            .with_client_auth_cert(chain, private_key(CLIENT_KEY).unwrap())
+            .unwrap()
+    }
+
+    /// The handshake of `client` with `tls`, in memory: the server's side of it, or why the server ended it.
+    fn handshake(
+        tls: &Tls,
+        client: rustls::ClientConfig,
+    ) -> std::io::Result<rustls::ServerConnection> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (ours, theirs) = tokio::io::duplex(1 << 16);
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
+            let name = "localhost".try_into().unwrap();
+            // The client's own end is not asked: over TLS 1.3 it finishes before the server has verified it.
+            let (served, _connected) =
+                tokio::join!(tls.accept(ours), connector.connect(name, theirs));
+            served.map(|stream| stream.into_inner().1)
+        })
+    }
+
+    /// SPEC §12.3: the server takes X25519 from a client that offers it, whatever the client prefers, and P-256
+    /// or P-384 from one that offers no X25519, P-384 first. A client that guesses X25519, as most do, needs no second round.
+    #[test]
+    fn the_key_exchange_is_x25519_when_the_client_offers_it() {
+        use rustls::HandshakeKind;
+
+        let tls = Tls::from_pem(SERVER_CERT, SERVER_KEY).unwrap();
+        let (x25519, p256, p384) = (kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1);
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            for (offered, taken) in [
+                (vec![x25519, p256, p384], NamedGroup::X25519),
+                (vec![p384, p256, x25519], NamedGroup::X25519),
+                (vec![p256, p384], NamedGroup::secp384r1),
+                (vec![p256], NamedGroup::secp256r1),
+                (vec![p384], NamedGroup::secp384r1),
+            ] {
+                let guessed = offered.first().unwrap().name();
+                let server = handshake(&tls, client(version, &offered, None)).unwrap();
+                let group = server.negotiated_key_exchange_group().unwrap();
+                assert_eq!(group.name(), taken, "{version:?}, guessed {guessed:?}");
+                if guessed == taken {
+                    assert_eq!(server.handshake_kind(), Some(HandshakeKind::Full));
+                }
+            }
+        }
+    }
+
+    /// SPEC §12.3 "Client certificates": a client's certificate comes with at most three others. One more fails
+    /// the handshake, although the certificate itself is one of the CA's; a peer with none finishes it.
+    #[test]
+    fn a_client_chain_of_more_than_three_intermediates_is_refused() {
+        let tls = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, CA_CERT).unwrap();
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            let made = |intermediates: Option<usize>| {
+                handshake(&tls, client(version, &GROUPS, intermediates))
+            };
+            assert!(made(None).unwrap().peer_certificates().is_none());
+            for intermediates in 0..=3 {
+                let server = made(Some(intermediates)).unwrap();
+                assert_eq!(server.peer_certificates().unwrap().len(), 1 + intermediates);
+            }
+            for intermediates in [4, 20] {
+                let err = made(Some(intermediates)).unwrap_err();
+                let why = format!("ChainTooLong({intermediates})");
+                assert!(err.to_string().contains(&why), "{version:?}: {err}");
+            }
+        }
     }
 
     #[test]
@@ -410,8 +630,8 @@ mod tests {
     #[test]
     fn the_ring_provider_is_installed_as_the_process_default() {
         install_provider();
-        let installed = rustls::crypto::CryptoProvider::get_default().unwrap();
-        let ring = provider();
+        let installed = CryptoProvider::get_default().unwrap();
+        let ring = provider(&GROUPS);
         assert_eq!(
             format!("{:?}", installed.cipher_suites),
             format!("{:?}", ring.cipher_suites)
@@ -471,18 +691,21 @@ mod tests {
     fn a_client_ca_makes_a_configuration_that_asks_for_certificates_and_resumes_nothing() {
         let plain = Tls::from_pem(SERVER_CERT, SERVER_KEY).unwrap();
         assert!(!plain.asks_client_certificate());
-        assert!(plain.acceptor().config().session_storage.can_cache());
-        assert_ne!(plain.acceptor().config().send_tls13_tickets, 0);
+        for config in [&plain.x25519, &plain.any_group] {
+            assert!(config.session_storage.can_cache());
+            assert_ne!(config.send_tls13_tickets, 0);
+        }
 
         let asking = Tls::with_client_ca(SERVER_CERT, SERVER_KEY, CA_CERT).unwrap();
         assert!(asking.asks_client_certificate());
-        let config = asking.acceptor().config();
-        assert!(!config.session_storage.can_cache());
-        assert_eq!(config.send_tls13_tickets, 0);
-        assert_eq!(
-            config.alpn_protocols,
-            [b"h2".to_vec(), b"http/1.1".to_vec()]
-        );
+        for config in [&asking.x25519, &asking.any_group] {
+            assert!(!config.session_storage.can_cache());
+            assert_eq!(config.send_tls13_tickets, 0);
+            assert_eq!(
+                config.alpn_protocols,
+                [b"h2".to_vec(), b"http/1.1".to_vec()]
+            );
+        }
         assert_eq!(format!("{asking:?}"), "Tls { .. }");
         // A file of two CAs.
         let two = [CA_CERT, OTHER_CA_CERT].concat();

@@ -24,21 +24,23 @@ use std::net::TcpStream;
 use std::sync::atomic::AtomicBool;
 
 use support::tls::{self, Peer};
-use support::{TEST_KEY, TEST_KEY_ENTRY, UNKNOWN_TEST_KEY, with_key};
+use support::{
+    RESERVE_LIFETIME, TEST_KEY, TEST_KEY_ENTRY, UNKNOWN_TEST_KEY, on_the_reserve, with_key,
+};
 use tokio::task::JoinHandle;
 
 use super::in_flight::{
     CLOSING, WRITERS, Written, carrying, endings, held_to_what_was_told, started_with, told,
     wait_for_answers, wait_for_the_signal, writing,
 };
-use super::load::assert_refused_for_the_reserve;
+use super::load::{ATTEMPTS, assert_refused_for_the_reserve};
 use super::stop::{endless_stream, texted};
 use super::*;
 
 /// What a server of these scenarios asks of a peer (SPEC §12.3). Each serves TLS with the TEST server's
 /// certificate and asks every call for the TEST key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asked {
+pub(super) enum Asked {
     /// A key: `--tls-cert`, `--tls-key`, `--api-keys-file`.
     Keys,
     /// A key and a client certificate of the TEST CA: `--tls-client-ca` beside them.
@@ -47,7 +49,7 @@ enum Asked {
 
 impl Asked {
     /// What a client presents in its handshake to be served: the TEST client's certificate where one is asked.
-    fn identity(self) -> Option<(&'static str, &'static str)> {
+    pub(super) fn identity(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Keys => None,
             Self::Both => Some(tls::CLIENT),
@@ -77,7 +79,7 @@ pub(super) fn key_file(dir: &Path) -> std::path::PathBuf {
 
 /// A server over the database at `path` that asks for `asked`, with the flags `more` after those. Its key file is
 /// written beside the database; a restart writes the same file again.
-fn secured(path: &Path, asked: Asked, more: &[&str], context: &str) -> Server {
+pub(super) fn secured(path: &Path, asked: Asked, more: &[&str], context: &str) -> Server {
     let keys = key_file(path.parent().unwrap());
     let (cert, key, ca) = (
         tls::fixture_path(tls::SERVER.0),
@@ -95,6 +97,23 @@ fn secured(path: &Path, asked: Asked, more: &[&str], context: &str) -> Server {
     if asked == Asked::Both {
         flags.extend(["--tls-client-ca", ca.to_str().unwrap()]);
     }
+    flags.extend(more);
+    started_with(path, &flags, context)
+}
+
+/// A server over the database at `path` that serves TLS and authenticates nobody, with the flags `more` after its
+/// two.
+fn unauthenticated(path: &Path, more: &[&str], context: &str) -> Server {
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let mut flags = vec![
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+    ];
     flags.extend(more);
     started_with(path, &flags, context)
 }
@@ -137,7 +156,11 @@ impl Reach {
 
 /// `future` on `runtime`, which must end within [`LIMIT`]: a wait that would hang a test fails it instead.
 #[track_caller]
-fn bounded<F: Future>(runtime: &tokio::runtime::Runtime, future: F, context: &str) -> F::Output {
+pub(super) fn bounded<F: Future>(
+    runtime: &tokio::runtime::Runtime,
+    future: F,
+    context: &str,
+) -> F::Output {
     let ended = runtime.block_on(async { tokio::time::timeout(LIMIT, future).await });
     // Not a closure: it would report this line instead of the caller's.
     let Ok(output) = ended else {
@@ -163,7 +186,7 @@ fn joined<T>(
 /// A status of a call that was refused for its credentials (SPEC §12.3): the service's own, `UNAUTHENTICATED` as
 /// `PERSIA_UNAUTHENTICATED`, with a request id the server made, and nothing of a key.
 #[track_caller]
-fn assert_unauthenticated(status: &Status, context: &str) {
+pub(super) fn assert_unauthenticated(status: &Status, context: &str) {
     assert!(answered(status), "{context}: {status:?}");
     assert_eq!(
         status.code(),
@@ -186,7 +209,7 @@ fn assert_unauthenticated(status: &Status, context: &str) {
 /// The clean stop of SPEC §14, read from an exit status and a whole log: status 0, the stop's two lines, no panic,
 /// and every connection ended before the bound.
 #[track_caller]
-fn assert_clean_stop(exit: ExitStatus, log: &str, context: &str) {
+pub(super) fn assert_clean_stop(exit: ExitStatus, log: &str, context: &str) {
     assert_eq!(exit.code(), Some(0), "{context}: {log}");
     assert!(
         log.contains("SIGTERM") && log.contains("stopped"),
@@ -199,7 +222,7 @@ fn assert_clean_stop(exit: ExitStatus, log: &str, context: &str) {
 /// SPEC §12.3: the server never writes a key, at any level, nor a digest of its key file, and the TLS library's
 /// own records are not written. Every key and every header these scenarios send holds `TEST-KEY`.
 #[track_caller]
-fn assert_no_secret_in(log: &str, context: &str) {
+pub(super) fn assert_no_secret_in(log: &str, context: &str) {
     let digest = TEST_KEY_ENTRY.strip_prefix("sha256:").unwrap();
     for held in ["TEST-KEY", digest, "rustls"] {
         let lines: Vec<&str> = log
@@ -561,18 +584,13 @@ async fn refused_call(client: &mut Client, lacking: Lacking, n: u64) -> Result<(
 /// The fewest calls of a client that must be refused: every kind of call with every form of header.
 const REFUSALS: u64 = 42;
 
-/// How many refused calls a client of [`refused_calls`] makes on one connection: under half of the 4 178 after
-/// which the server ends it (ROADMAP 13.0.54), and more than a run of the usual length makes.
-const REFUSED_A_CONNECTION: u64 = 2_000;
+/// The calls in a row that one connection may have refused for its credentials before each further one waits a
+/// second (SPEC §12.3 "What authentication bounds").
+pub(super) const REFUSED_AT_ONCE: u64 = 16;
 
-/// A client that must be refused, on a connection that presents `identity`: its calls in a loop until `done`,
-/// and at least [`REFUSALS`] of them. Each is refused by the service for its credentials. Returns how many.
-///
-/// Some 200 to 250 in a run. A load that lasts twenty times as long (a disk that stalls under the writers) would
-/// take such a client past the 4 178 refused calls after which the server ends its connection (ROADMAP 13.0.54;
-/// seen here once in 28 runs of the suite, its three clients cut at their calls 19 624, 21 354 and 21 430). That
-/// defect is held by `defects::calls_refused_for_their_key_do_not_end_their_connection` and is not this test's
-/// matter: the client connects again after every [`REFUSED_A_CONNECTION`] calls.
+/// A client that must be refused, on connections that present `identity`: its calls in a loop until `done`, and at
+/// least [`REFUSALS`] of them. Each is refused by the service for its credentials. Returns how many. It connects
+/// again after every [`REFUSED_AT_ONCE`]: the load is the refusals, not the wait that comes after them.
 async fn refused_calls(
     addr: SocketAddr,
     identity: Option<(&'static str, &'static str)>,
@@ -586,7 +604,7 @@ async fn refused_calls(
         .unwrap_or_else(|err| panic!("{context}: its handshake failed: {err:?}"));
     let mut n = 0;
     while n < REFUSALS || !done.load(Ordering::SeqCst) {
-        if n > 0 && n % REFUSED_A_CONNECTION == 0 {
+        if n > 0 && n % REFUSED_AT_ONCE == 0 {
             client = over_tls(addr, identity).await.unwrap_or_else(|err| {
                 panic!("{context}: its handshake {n} calls on failed: {err:?}")
             });
@@ -1227,7 +1245,7 @@ fn a_stop_under_tls_answers_the_calls_in_flight_and_keeps_what_was_answered() {
 
 /// A raw peer in the middle of its TLS handshake: it connects and sends `sent`, the first bytes of a
 /// `ClientHello`, or nothing. Its reads wait at most [`LIMIT`].
-fn in_its_handshake(addr: SocketAddr, sent: &[u8]) -> TcpStream {
+pub(super) fn in_its_handshake(addr: SocketAddr, sent: &[u8]) -> TcpStream {
     let mut peer = TcpStream::connect(addr).unwrap();
     peer.set_read_timeout(Some(LIMIT)).unwrap();
     peer.write_all(sent).unwrap();
@@ -1236,7 +1254,7 @@ fn in_its_handshake(addr: SocketAddr, sent: &[u8]) -> TcpStream {
 
 /// Reads a raw peer's connection to its end, which the server must make: how it ended, and how many bytes the
 /// server sent before. A connection still open after [`LIMIT`] fails the test.
-fn read_to_its_end(peer: &mut TcpStream, context: &str) -> (&'static str, usize) {
+pub(super) fn read_to_its_end(peer: &mut TcpStream, context: &str) -> (&'static str, usize) {
     let mut sent = Vec::new();
     match peer.read_to_end(&mut sent) {
         Ok(_) => ("the end of its stream", sent.len()),
@@ -1454,7 +1472,6 @@ fn a_stop_held_by_readers(runtime: &tokio::runtime::Runtime, context: &str) -> O
 #[test]
 fn a_stop_drops_the_handshakes_in_progress_when_it_begins_and_a_peer_that_never_spoke_when_it_ends()
 {
-    const ATTEMPTS: usize = 5;
     let runtime = clients_runtime();
     for attempt in 0..ATTEMPTS {
         let context = format!("handshakes in progress at a stop, attempt {attempt}");
@@ -1469,42 +1486,49 @@ fn a_stop_drops_the_handshakes_in_progress_when_it_begins_and_a_peer_that_never_
     );
 }
 
-/// The lifetime of a connection of the health checks' reserve (SPEC §12.2 "Load limits"), and the bound of a peer
-/// that has not spoken (§12.3: the handshake and the first byte of a request).
-const RESERVE_LIFETIME: Duration = Duration::from_secs(1);
+/// The bound of a peer that has not spoken (SPEC §12.3: the handshake and the first byte of a request).
 const SILENT_BOUND: Duration = Duration::from_secs(10);
 
-/// A server at its limit by stalled handshakes (SPEC §12.2 "Load limits" and "Health", §12.3): a prober with no
-/// certificate and no key reads 200 from both checks over TLS; a client with the TEST certificate and the TEST
-/// key is refused at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, for the limit on connections; and on the same
-/// kind of connection a call with no key is refused for its key, `PERSIA_UNAUTHENTICATED`: "before the refusal of
-/// a call on a connection of the health checks' reserve".
+/// A server at its limit by connections that nothing replaces (SPEC §12.2 "Load limits" and "Health", §12.3): a
+/// prober with no certificate and no key reads 200 from both checks over TLS; a client with the TEST certificate
+/// and the TEST key is refused at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, for the limit on connections; and on
+/// the same kind of connection a call with no key is refused for its key, `PERSIA_UNAUTHENTICATED`, when the server
+/// is one of `asked`: "before the refusal of a call on a connection of the health checks' reserve".
 fn assert_probed_and_refused_at_the_limit(
     runtime: &support::Runtime,
     addr: SocketAddr,
+    asked: Option<Asked>,
     context: &str,
 ) {
     // A connection for each check: an answer over HTTP/1.1 on a connection of the reserve carries
     // `connection: close` (SPEC §12.2 "Load limits").
     for path in ["/livez", "/readyz"] {
-        runtime.block_on(async {
-            let mut probe = Peer::default()
-                .connect(addr)
-                .await
-                .unwrap_or_else(|err| panic!("{context}: the probe's handshake: {err}"));
-            assert_eq!(tls::get(&mut probe, path).await, 200, "{context}: {path}");
+        on_the_reserve(|| {
+            runtime.block_on(async {
+                let mut probe = Peer::default()
+                    .connect(addr)
+                    .await
+                    .unwrap_or_else(|err| panic!("{context}: the probe's handshake: {err}"));
+                assert_eq!(tls::get(&mut probe, path).await, 200, "{context}: {path}");
+            });
         });
     }
-    let channel = tls::channel(runtime, addr, Some(tls::CLIENT))
-        .unwrap_or_else(|err| panic!("{context}: the handshake of a valid client: {err:?}"));
-    let mut client = Client::new(channel);
-    let stats = with_key(proto::StatsRequest {}, TEST_KEY);
-    let refused = runtime.within(LIMIT, client.stats(stats)).unwrap_err();
-    assert_refused_for_the_reserve(&refused, context);
-    let unkeyed = runtime
-        .within(LIMIT, client.stats(proto::StatsRequest {}))
-        .unwrap_err();
-    assert_unauthenticated(&unkeyed, context);
+    on_the_reserve(|| {
+        let channel = tls::channel(runtime, addr, Some(tls::CLIENT))
+            .unwrap_or_else(|err| panic!("{context}: the handshake of a valid client: {err:?}"));
+        let mut client = Client::new(channel);
+        let stats = with_key(proto::StatsRequest {}, TEST_KEY);
+        let refused = runtime.within(LIMIT, client.stats(stats)).unwrap_err();
+        assert_refused_for_the_reserve(&refused, context);
+        let unkeyed = runtime
+            .within(LIMIT, client.stats(proto::StatsRequest {}))
+            .unwrap_err();
+        if asked.is_some() {
+            assert_unauthenticated(&unkeyed, context);
+        } else {
+            assert_refused_for_the_reserve(&unkeyed, context);
+        }
+    });
 }
 
 /// Eight peers stalled in their handshakes take the whole reserve (SPEC §12.3: "A connection of the health checks'
@@ -1512,12 +1536,13 @@ fn assert_probed_and_refused_at_the_limit(
 /// it but its last byte, a third nothing. The probe behind them waits in the listen queue for the first of them
 /// to reach its second, and is answered then; each of the eight is closed by the server, no sooner than a second
 /// after `began`; and when the last was, the peers of the limit, `held`, which were accepted before any of them
-/// and have ten seconds, are still open. Returns when the probe was answered and when the last of the eight was
+/// and have ten seconds from `connected` on, are still open. Returns when the probe was answered and when the last of the eight was
 /// closed, from `began`.
 fn assert_the_reserve_frees_stalled_handshakes(
     runtime: &support::Runtime,
     addr: SocketAddr,
     held: &[&TcpStream],
+    connected: Instant,
     context: &str,
 ) -> (Duration, Duration) {
     let hello = Peer::default().hello();
@@ -1532,11 +1557,13 @@ fn assert_the_reserve_frees_stalled_handshakes(
             in_its_handshake(addr, hello.split_at(sent).0)
         })
         .collect();
-    runtime.block_on(async {
-        let mut probe = Peer::default().connect(addr).await.unwrap_or_else(|err| {
-            panic!("{context}: the handshake of the probe behind eight: {err}")
+    on_the_reserve(|| {
+        runtime.block_on(async {
+            let mut probe = Peer::default().connect(addr).await.unwrap_or_else(|err| {
+                panic!("{context}: the handshake of the probe behind eight: {err}")
+            });
+            assert_eq!(tls::get(&mut probe, "/livez").await, 200, "{context}");
         });
-        assert_eq!(tls::get(&mut probe, "/livez").await, 200, "{context}");
     });
     let probed = began.elapsed();
     assert!(
@@ -1554,8 +1581,9 @@ fn assert_the_reserve_frees_stalled_handshakes(
     }
     let freed = began.elapsed();
     for (n, peer) in held.iter().enumerate() {
+        // A machine that stalled until their own ten seconds had passed shows nothing of these (ROADMAP 13.0.49).
         assert!(
-            still_open(peer),
+            still_open(peer) || connected.elapsed() >= SILENT_BOUND,
             "{context}: {freed:?} in, the stalled peer {n} of the limit was closed with those of the reserve"
         );
     }
@@ -1579,7 +1607,7 @@ fn served_on_a_new_connection(
         let request = with_key(proto::StatsRequest {}, TEST_KEY);
         match runtime.within(LIMIT, client.stats(request)) {
             Ok(_) => return client,
-            Err(status) => assert_refused_for_the_reserve(&status, context),
+            Err(refused) => assert_refused_for_the_reserve(&refused, context),
         }
         assert!(
             began.elapsed() < LIMIT,
@@ -1590,7 +1618,7 @@ fn served_on_a_new_connection(
 }
 
 /// When a peer of the limit that never finished was closed, from its connect: at the silent bound, 10 s, and
-/// before this test's ceiling of 20 s for a loaded machine (the bounds of `load`'s silent peer).
+/// before this test's ceiling of 60 s for a loaded machine.
 #[track_caller]
 fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &str) {
     assert!(
@@ -1598,7 +1626,7 @@ fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &st
         "{context}: {which} was closed after {closed:?}, before the bound"
     );
     assert!(
-        closed < SILENT_BOUND * 2,
+        closed < SILENT_BOUND * 6,
         "{context}: {which} was closed after {closed:?}"
     );
 }
@@ -1609,31 +1637,31 @@ fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &st
 /// and sent the first byte of a request 10 seconds after the accept is closed. A connection of the health checks'
 /// reserve still lives 1 second, handshake included"; §12.2 "Load limits" and "Health").
 ///
-/// A server with `--max-connections 3`, TLS, client certificates and keys. Three peers take its three places and
-/// never finish: one connects and sends nothing, one sends half a `ClientHello`, and one finishes its handshake,
-/// with the TEST certificate, and sends no byte of a request. The third's handshake shows that the server
+/// A server with `--max-connections 3` and TLS that authenticates nobody: on one that authenticates, a new connection
+/// takes the place of such a peer (`a_client_with_a_key_is_served_beside_peers_that_hold_every_connection`). Three
+/// peers take its three places and never finish: one connects and sends nothing, one sends half a `ClientHello`,
+/// and one finishes its handshake and sends no byte of a request. The third's handshake shows that the server
 /// accepted all three: it accepts in the order of the connects. Then:
 ///
 /// 1. At the limit ([`assert_probed_and_refused_at_the_limit`]): the health checks are answered over TLS with no
-///    certificate and no key, and a call with the TEST certificate and key is refused, `PERSIA_TRANSIENT`: it
-///    neither hangs nor waits for a place.
+///    certificate and no key, and a call is refused, `PERSIA_TRANSIENT`: it neither hangs nor waits for a place.
 /// 2. The reserve ([`assert_the_reserve_frees_stalled_handshakes`]): eight more stalled handshakes hold it for
 ///    their second and no longer, and the three of the limit are still open when the last of the eight was closed.
-/// 3. The three of the limit are closed by the server at least 10 s after their connects, and then a client with
-///    the TEST certificate and key is served, a write included.
+/// 3. The three of the limit are closed by the server at least 10 s after their connects, and then a client is
+///    served, a write included.
 ///
 /// The server's log, at the default level, holds nothing of the ten handshakes that never ended, and no key; and
 /// the stop is clean.
 ///
 /// This test waits 10 seconds of real time, by design: what it tests are the server's two timers, of 1 s and of
 /// 10 s. Each clock starts before its connect and the server's timer at the accept, so a close can never seem
-/// early; 20 s is the ceiling for a loaded machine.
+/// early; 60 s is the ceiling for a loaded machine.
 #[test]
 fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_for_one() {
     let context = "stalled handshakes under --max-connections 3";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
-    let server = secured(&path, Asked::Both, &["--max-connections", "3"], context);
+    let server = unauthenticated(&path, &["--max-connections", "3"], context);
     let addr = server.addr;
     let runtime = support::Runtime::new();
     let hello = Peer::default().hello();
@@ -1641,20 +1669,21 @@ fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_f
     let connected = Instant::now();
     let mut silent = in_its_handshake(addr, &[]);
     let mut partial = in_its_handshake(addr, hello.split_at(hello.len() / 2).0);
-    let certified = Peer {
-        identity: Some(tls::CLIENT),
-        ..Peer::default()
-    };
     let mut idle = runtime
-        .block_on(certified.connect(addr))
+        .block_on(Peer::default().connect(addr))
         .unwrap_or_else(|err| {
             panic!("{context}: the handshake of the peer that then says nothing: {err}")
         });
 
-    assert_probed_and_refused_at_the_limit(&runtime, addr, context);
+    assert_probed_and_refused_at_the_limit(&runtime, addr, None, context);
     let refused = connected.elapsed();
-    let (probed, freed) =
-        assert_the_reserve_frees_stalled_handshakes(&runtime, addr, &[&silent, &partial], context);
+    let (probed, freed) = assert_the_reserve_frees_stalled_handshakes(
+        &runtime,
+        addr,
+        &[&silent, &partial],
+        connected,
+        context,
+    );
 
     // Each of the three is read on a thread of its own, so each time is its own close.
     let (silent_closed, partial_closed, idle_closed) = std::thread::scope(|scope| {
@@ -1703,4 +1732,221 @@ fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_f
         idle_closed.1,
         idle_closed.0
     );
+}
+
+/// Eight peers that present nothing to `addr`, of the four kinds that hold a connection: one that sends nothing,
+/// one that sends half a `ClientHello`, one that finishes its handshake and sends no request, and one that also
+/// asks `/livez`, which it is answered, and keeps its connection. The third and the fourth may lose theirs to the
+/// peers after them before they are done: such a peer is one the server ended, which is what the test is about.
+fn eight_strangers(runtime: &support::Runtime, addr: SocketAddr) -> Vec<TcpStream> {
+    let hello = Peer::default().hello();
+    (0..8)
+        .map(|n| match n % 4 {
+            0 => in_its_handshake(addr, &[]),
+            1 => in_its_handshake(addr, hello.split_at(hello.len() / 2).0),
+            kind => runtime.block_on(async {
+                let mut peer = Peer::default().connect(addr).await.unwrap();
+                if kind == 3 {
+                    assert_eq!(tls::get(&mut peer, "/livez").await, 200);
+                }
+                let socket = peer.into_inner().0.into_std().unwrap();
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(LIMIT)).unwrap();
+                socket
+            }),
+        })
+        .collect()
+}
+
+/// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53), on the binary: peers that present no credentials hold
+/// no client out. A server with `--max-connections 8` that asks for a key, and one that asks for a certificate too.
+///
+/// 1. Eight peers with no credentials hold its eight places. A client with what the server asks for connects at
+///    once and is served, a write included.
+/// 2. Five times eight more such peers come. The client is served after each eight, on the connection it has: one
+///    that has authenticated is not replaced. A prober is answered too.
+/// 3. Seven more clients connect and are served. All eight places are now theirs, so every peer with no credentials
+///    reads the end of its connection.
+/// 4. At a limit held by clients the server refuses, as it did: the health checks are answered from the reserve,
+///    a call with the key is `PERSIA_TRANSIENT`, one without `PERSIA_UNAUTHENTICATED`; and the eight are served.
+///
+/// Every peer is on one address here, so the oldest goes first; the choice between addresses is the unit tests' of
+/// `src/peers.rs`.
+#[test]
+fn a_client_with_a_key_is_served_beside_peers_that_hold_every_connection() {
+    for asked in [Asked::Both, Asked::Keys] {
+        let context = format!("peers without credentials hold --max-connections 8 ({asked:?})");
+        let context = context.as_str();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let server = secured(&path, asked, &["--max-connections", "8"], context);
+        let addr = server.addr;
+        let runtime = support::Runtime::new();
+        // A place that does not come free within 100 ms, on a machine that stalls for so long, leaves the client one of
+        // the reserve, which is refused and connects again. A server that ended nobody would refuse every attempt.
+        let connected = |n: usize| {
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                let channel =
+                    tls::channel(&runtime, addr, asked.identity()).unwrap_or_else(|err| {
+                        panic!("{context}: the handshake of client {n}: {err:?}")
+                    });
+                let mut client = Client::new(channel);
+                let answer = client.stats(with_key(proto::StatsRequest {}, TEST_KEY));
+                match runtime.within(LIMIT, answer) {
+                    Ok(_) => return client,
+                    Err(status) => assert_refused_for_the_reserve(&status, context),
+                }
+                assert!(attempt < ATTEMPTS, "{context}: client {n} was never served");
+                println!("security: {context}: client {n} got no place in time, attempt {attempt}");
+            }
+        };
+        let serve = |client: &mut Client, when: &str| {
+            let stats = with_key(proto::StatsRequest {}, TEST_KEY);
+            runtime
+                .within(LIMIT, client.stats(stats))
+                .unwrap_or_else(|status| panic!("{context}: {when}: {status:?}"));
+        };
+
+        let mut strangers = eight_strangers(&runtime, addr);
+        let began = Instant::now();
+        let mut client = connected(0);
+        let served_after = began.elapsed();
+        runtime
+            .within(
+                LIMIT,
+                client.create_collection(with_key(named("notes"), TEST_KEY)),
+            )
+            .unwrap_or_else(|status| panic!("{context}: a create: {status:?}"));
+
+        for round in 1..=5 {
+            strangers.extend(eight_strangers(&runtime, addr));
+            serve(&mut client, &format!("after {} peers", 8 + 8 * round));
+        }
+        runtime.block_on(async {
+            let mut probe = Peer::default().connect(addr).await.unwrap();
+            assert_eq!(tls::get(&mut probe, "/readyz").await, 200, "{context}");
+        });
+
+        let mut clients = vec![client];
+        for n in 1..8 {
+            clients.push(connected(n));
+        }
+        let ended = strangers.len();
+        for mut stranger in strangers {
+            let _ = read_to_its_end(&mut stranger, context);
+        }
+        assert_probed_and_refused_at_the_limit(&runtime, addr, Some(asked), context);
+        for (n, client) in clients.iter_mut().enumerate() {
+            serve(client, &format!("client {n} at the end"));
+        }
+        drop(clients);
+        drop(runtime);
+        let (exit, log) = server.stop();
+        assert_clean_stop(exit, &log, context);
+        assert_no_secret_in(&log, context);
+        assert_logged_at("info", asked, &log, context);
+        println!(
+            "security: {context}: a client was served {served_after:?} after its connect, and {ended} peers ended"
+        );
+    }
+}
+
+/// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.52), on the binary: a peer that fails more than sixteen
+/// times in a row on its connection is slowed, and a peer with a valid key beside it is not.
+///
+/// One raw peer with a wrong key calls `Stats` one call after the other: 16 refusals, then three more, each at
+/// least a second after its call. A client with the key, on a connection of its own, has its calls answered all the
+/// while: more than ten in each of those three seconds, which a client that waited a second a call could not have.
+/// The key on the slowed connection is served while a refusal waits there, before it, and the 16 refusals after it
+/// come at once again: with a wait for each they would take sixteen seconds.
+///
+/// Three seconds of real time and more, by design: the wait is a timer. Each clock starts before its call is sent, so
+/// a refusal cannot seem early, and no upper limit is asked of one.
+#[test]
+fn a_peer_that_keeps_failing_is_slowed_and_one_with_a_key_beside_it_is_not() {
+    let context = "a peer that keeps failing";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let keys = key_file(dir.path());
+    let flags = ["--api-keys-file", keys.to_str().unwrap()];
+    let server = started_with(&path, &flags, context);
+    let addr = server.addr;
+
+    let done = Arc::new(AtomicBool::new(false));
+    let beside = Arc::clone(&done);
+    let keyed_client = std::thread::spawn(move || {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(addr);
+        let mut at = Vec::new();
+        while !beside.load(Ordering::SeqCst) {
+            let stats = with_key(proto::StatsRequest {}, TEST_KEY);
+            runtime.within(LIMIT, client.stats(stats)).unwrap();
+            at.push(Instant::now());
+        }
+        at
+    });
+
+    let mut peer = peer::Peer::connect(addr, context);
+    let message = peer::prefixed(&[]);
+    let wrong = format!("Bearer {UNKNOWN_TEST_KEY}");
+    let right = format!("Bearer {TEST_KEY}");
+    let open = |peer: &mut peer::Peer, bearer: &str| {
+        let stream = peer.open_with("Stats", None, &[("authorization", bearer)]);
+        peer.send(stream, &message, true);
+        stream
+    };
+    let refused = |peer: &mut peer::Peer, stream: u32| {
+        assert_unauthenticated(&peer.answer(stream).status(context), context);
+    };
+    for _ in 0..REFUSED_AT_ONCE {
+        let stream = open(&mut peer, &wrong);
+        refused(&mut peer, stream);
+    }
+    let mut waits = Vec::new();
+    for _ in 0..3 {
+        let sent = Instant::now();
+        let stream = open(&mut peer, &wrong);
+        refused(&mut peer, stream);
+        let read = Instant::now();
+        assert!(
+            read - sent >= Duration::from_secs(1),
+            "{context}: a refusal after {REFUSED_AT_ONCE} came {:?} after its call",
+            read - sent
+        );
+        waits.push((sent, read));
+    }
+
+    // One more that waits; the key beside it on the same connection; and sixteen more that do not wait.
+    let sent = Instant::now();
+    let waiting = open(&mut peer, &wrong);
+    let keyed = open(&mut peer, &right);
+    let answer = peer.answer(keyed).status(context);
+    assert_eq!(answer.code(), Code::Ok, "{context}: {answer:?}");
+    for _ in 0..REFUSED_AT_ONCE {
+        let stream = open(&mut peer, &wrong);
+        refused(&mut peer, stream);
+    }
+    let after = sent.elapsed();
+    refused(&mut peer, waiting);
+    // With a wait for each of the sixteen it would be sixteen seconds.
+    assert!(
+        after < Duration::from_secs(16),
+        "{context}: the refusals after a call with the key took {after:?}"
+    );
+
+    done.store(true, Ordering::SeqCst);
+    let at = keyed_client.join().unwrap();
+    let beside: Vec<usize> = waits
+        .iter()
+        .map(|(sent, read)| at.iter().filter(|at| (*sent..*read).contains(at)).count())
+        .collect();
+    println!("security: {context}: calls with the key served in each wait: {beside:?}");
+    assert!(
+        beside.iter().all(|served| *served > 10),
+        "{context}: calls with the key served in each wait: {beside:?}"
+    );
+    drop(peer);
+    server.stop_cleanly(context);
 }

@@ -139,7 +139,20 @@ critic that checked their claims against the sources) laid out the options; the 
      depends on which task runs first, where the window is arithmetic. The cost: a connection may hold 2 MiB of
      unread request bytes where it held 1 MiB, and 1 MiB of small-frame charge where it held 512 KiB; a message
      longer than 64 KiB needs a window update for each 64 KiB, which was not measured over a slow link; the connection
-     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections. The tested stream meets its window (3 000 frames of 25 bytes or more are over 64 KiB), so the holding is run, not
+     limit (ROADMAP 13.0.12, 13.0.24) is what bounds the sum over connections.
+     **Amended 2026-12-30 (part 41; ROADMAP 13.0.54):** a call refused at its headers has its message read by
+     nobody, and h2 kept the charge of a small frame that arrived after the refusal for as long as the connection
+     lived, so 4 178 refused `Stats` ended a connection. The request-id service now answers first and then reads
+     and drops the refused call's request in a task of its own: 64 KiB and 1 second at most, and it ends at the
+     stop. Each candidate was run once on 4 500 refused calls of a raw peer, for the key and for the limit on calls.
+     Passed: reading the message after the answer; holding the request's body unread for 100 ms or for 1 s (the
+     stream then ends by its client, with no reset); a connection window of 2.3 MiB or 4 MiB, which moves the count
+     and not the defect; and h2 with its own fix (hyperium/h2 #1016, merged 2026-11-26 and in no release).
+     Reading the message before the answer was stopped after two minutes: a client that waits for its refusal
+     before it sends then waits out the bound at every call. Reading was kept over holding because it ends as soon
+     as the message has come. Cost, of 80 000 calls in a release build: a refused call takes 76 µs of processor
+     time where it took 61; a served `Stats` takes 69. The code goes when h2 releases its fix (ROADMAP 13.0.55).
+     The tested stream meets its window (3 000 frames of 25 bytes or more are over 64 KiB), so the holding is run, not
      only computed. Nothing
      ties the messages together (ADR-0064 item 1: writes are ordered, not transactional), and no all-or-nothing
      per message is promised: a rejection met while a batch is put keeps the documents before it, and a failed
@@ -575,8 +588,12 @@ critic that checked their claims against the sources) laid out the options; the 
       (found in the review; ROADMAP 13.0.50). Amended in part 40 (13.0.50): the stop waits for the write gate,
       all of its permits, before it closes the database, and a write reads its seq while it holds its permit, so
       a unary write that was applied is answered with its result; a write queued before the stop runs, and
-      holds the stop for as long. While the stop waits there the node is still stopping, so a call that reaches
-      the service after the bound and can answer at once is answered as during the stop (SPEC §14).
+      holds the stop for as long. While the stop waits there the node is still stopping, so a call that reached
+      the service after the bound and could answer at once was answered as during the stop. Amended in part 41:
+      such a call is refused `PERSIA_CLOSED` at its headers, always. Whether a late read was served depended on
+      whether a write held the close and on whether the read needed a job, which no client can know or use, and
+      one check at the headers is simpler than either answer. Calls in flight at the bound keep their order: the
+      call is asked before the bound.
       Rejected: closing the database first and letting its `Closed` errors answer (the order of 13.0.20: the
       answer then raced the exit, and a running search held the close), and tonic's `Server::timeout` (item 12).
     - **The transport is told late, the listener closed at once.** Telling it at the signal is what makes a
@@ -592,7 +609,7 @@ critic that checked their claims against the sources) laid out the options; the 
       race that is left, a call started as its connection is told, has no cure in the server (ROADMAP 13.0.45).
     - **One second of serving after a cut.** The transport's tasks write the answers, so the server keeps driving
       them after the close: for 1 s, a constant, or until the last connection has ended. What it changes, by a
-      test: a call that a peer starts after the close is answered by the service, where a server that ends at
+      test: a call that a peer starts after the close is refused by the service, where a server that ends at
       the end of its close leaves a closed connection. The answers made at the bound were written
       without it in every run, since the close takes longer than their write (no run had a client that reads
       slowly). No linger on the sockets: the answer of a `Put` stream whose client is still sending was read
@@ -615,7 +632,9 @@ critic that checked their claims against the sources) laid out the options; the 
       information, where the request-id service refuses everything but the two checks. A reserve connection is
       closed 1 s after its accept, or 8 idle peers would hold the reserve as they held the limit. Rejected: a
       second listener (a flag, a socket and a second thing to secure, item 13), and a bound on every idle
-      connection, which would cut the pooled connections of clients.
+      connection, which would cut the pooled connections of clients. Narrowed in part 41 (ADR-0080
+      item 12): on a server that authenticates, a new connection at the limit takes the place of one that has
+      authenticated nothing, and the reserve is for when there is none.
     - **The signal lost at the start stays** (13.0.25; owner, 2026-12-28): no new operating-system call and no
       manifest change. SPEC §14 states the loss and what ends such a server.
 
