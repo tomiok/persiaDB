@@ -974,6 +974,22 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         Ok(())
     }
 
+    /// Whether the database stopped writing until it is opened again (SPEC §4.5, §8.2): a failed write, sync or commit,
+    /// or a batch that unwound. Every write from then on fails with [`DatabaseError::Poisoned`].
+    ///
+    /// ```
+    /// # use persia_engine::db::{Database, DatabaseOptions};
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = Database::create(dir.path().join("app.persia"), DatabaseOptions::default())?;
+    /// assert!(!db.is_poisoned());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn is_poisoned(&self) -> bool {
+        // The container's own state too: a merge or a compaction that failed on it reports through its error first.
+        self.poisoned || self.container().is_poisoned()
+    }
+
     fn usable(&self) -> Result<(), DatabaseError> {
         if self.poisoned {
             Err(DatabaseError::Poisoned)
@@ -1997,6 +2013,8 @@ mod tests {
             db.put("a", &doc("hidden"), Durability::Fsync),
             Err(DatabaseError::Poisoned)
         ));
+        // The engine alone knows: no write of the file failed.
+        assert!(db.is_poisoned() && !db.container().is_poisoned());
         assert!(matches!(
             db.delete("a", "seen", Durability::Fsync),
             Err(DatabaseError::Poisoned)

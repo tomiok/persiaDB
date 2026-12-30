@@ -7,7 +7,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use bytes::Bytes;
@@ -136,11 +136,44 @@ enum Poison {
     Unknown(BlobId),
 }
 
+/// Whether a pack stopped writing ([`PackStore::is_poisoned`]), read without the store: it outlives a store that is
+/// being closed, and asking takes no lock.
+///
+/// ```
+/// # use persia_blob::pack::PackStore;
+/// # if cfg!(miri) { return Ok(()); } // a real path: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// let store = PackStore::open(dir.path().join("app.persia.blobs"), [7; 16])?; // no blob yet, no file
+/// let poisoned = store.poisoned();
+/// drop(store);
+/// assert!(!poisoned.get());
+/// # Ok::<(), persia_blob::Error>(())
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct PackPoisoned(Arc<AtomicBool>);
+
+impl PackPoisoned {
+    /// Whether the pack stopped writing; once true, it stays so.
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// The writer's own state, behind the writer mutex that serializes every write: held across a bind's appends and
 /// syncs, while readers go on under the `RwLock`'s read side.
 #[derive(Debug, Default)]
 struct WriterState {
     poison: Option<Poison>,
+    /// `poison.is_some()`, for who asks without the mutex.
+    poisoned: PackPoisoned,
+}
+
+impl WriterState {
+    /// Stops the handle from writing: the only place that does.
+    fn stop(&mut self, why: Poison) {
+        self.poison = Some(why);
+        self.poisoned.0.store(true, Ordering::Release);
+    }
 }
 
 /// The local blob store: the pack file `<name>.persia.blobs` (SPEC §9.3, ADR-0049).
@@ -187,6 +220,8 @@ pub struct PackStore<F: ContainerFile = File> {
     db_uuid: [u8; 16],
     recovery: PackRecovery,
     writer: Mutex<WriterState>,
+    /// The writer's `poisoned`, shared.
+    poisoned: PackPoisoned,
     inner: RwLock<Inner<F>>,
     /// The writer lock beside the pack, `<name>.persia.blobs.lock`, held for a read-write handle's life (ROADMAP
     /// 9.2.7, 9.2.15); `None` for a read-only handle. The last field, so it drops last: the pack file and everything
@@ -297,13 +332,15 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             None => (None, PackRecovery::default()),
         };
         recovery.swept = swept;
+        let writer = WriterState::default();
         Ok(Self {
             vfs,
             path,
             mode,
             db_uuid,
             recovery,
-            writer: Mutex::new(WriterState::default()),
+            poisoned: writer.poisoned.clone(),
+            writer: Mutex::new(writer),
             inner: RwLock::new(Inner {
                 pack,
                 staged: HashMap::new(),
@@ -386,9 +423,15 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             .map_or_default(|p| p.index.keys().copied().collect())
     }
 
-    /// Whether a failed write or sync stopped this handle from writing (SPEC §4.5): reopen to recover.
+    /// Whether a failed write or sync stopped this handle from writing (SPEC §4.5, §9.3): reopen to recover. Waits for no
+    /// write that runs.
     pub fn is_poisoned(&self) -> bool {
-        self.lock_writer().poison.is_some()
+        self.poisoned.get()
+    }
+
+    /// [`PackStore::is_poisoned`], for who asks without this store, or once it is closed.
+    pub fn poisoned(&self) -> PackPoisoned {
+        self.poisoned.clone()
     }
 
     fn lock_writer(&self) -> MutexGuard<'_, WriterState> {
@@ -440,7 +483,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             }
             Err(Created::NoPack(e)) => Err(e),
             Err(Created::MaybePack(e)) => {
-                w.poison = Some(Poison::NotBound);
+                w.stop(Poison::NotBound);
                 Err(e)
             }
         }
@@ -692,7 +735,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
                 .checked_add(u64_from_usize(frame.len()))
                 .ok_or_else(|| corrupt("the pack's offsets are exhausted"))?;
             if let Err(e) = pack.file.write_all_at(&frame, offset) {
-                w.poison = Some(Poison::NotBound);
+                w.stop(Poison::NotBound);
                 return Err(io_err("append")(e));
             }
             (offset, end, head)
@@ -764,7 +807,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (sb, slot) = match committed {
             Ok(done) => done,
             Err(e) => {
-                w.poison = Some(if e.is_bind_outcome_unknown() {
+                w.stop(if e.is_bind_outcome_unknown() {
                     Poison::Unknown(blob_id)
                 } else {
                     Poison::NotBound

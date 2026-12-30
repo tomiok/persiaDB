@@ -811,6 +811,7 @@ pub fn persia::AsyncDb::create_collection_json(&self, json: impl core::convert::
 pub fn persia::AsyncDb::create_collection_json_stored(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<(persia::AsyncCollection, alloc::string::String)>
 pub fn persia::AsyncDb::drop_collection(&self, name: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<()>
 pub fn persia::AsyncDb::get_blob_range(&self, blob_ref: persia::BlobRef, range: core::ops::range::Range<u64>) -> persia::JobFuture<alloc::vec::Vec<u8>>
+pub fn persia::AsyncDb::is_poisoned(&self) -> bool
 pub fn persia::AsyncDb::is_read_only(&self) -> bool
 pub fn persia::AsyncDb::open(location: impl core::convert::AsRef<std::path::Path>) -> persia::JobFuture<Self>
 pub fn persia::AsyncDb::open_with(options: persia::OpenOptions, location: impl core::convert::AsRef<std::path::Path>) -> persia::JobFuture<Self>
@@ -868,6 +869,7 @@ pub fn persia::Db::create_collection_json_stored(&self, json: &str) -> persia::R
 pub fn persia::Db::drop_collection(&self, name: &str) -> persia::Result<()>
 pub fn persia::Db::get_blob(&self, blob_ref: &persia::BlobRef) -> persia::Result<persia::BlobReader>
 pub fn persia::Db::get_blob_range(&self, blob_ref: &persia::BlobRef, range: core::ops::range::Range<u64>) -> persia::Result<alloc::vec::Vec<u8>>
+pub fn persia::Db::is_poisoned(&self) -> bool
 pub fn persia::Db::is_read_only(&self) -> bool
 pub fn persia::Db::open(location: impl core::convert::AsRef<std::path::Path>) -> persia::Result<Self>
 pub fn persia::Db::path(&self) -> &std::path::Path

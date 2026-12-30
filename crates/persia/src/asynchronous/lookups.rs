@@ -182,6 +182,38 @@ impl AsyncDb {
     pub fn committed_seq(&self) -> Result<u64> {
         self.shared.committed_seq()
     }
+
+    /// Whether the database stopped writing until it is opened again ([`Db::is_poisoned`](crate::Db::is_poisoned)), read
+    /// on the caller's thread: it queues no job and waits for none, also while a commit runs.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::task::Waker::from(std::sync::Arc::new(Unpark(std::thread::current())));
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(out) => return out,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}}"#))?;
+    /// assert!(!db.is_poisoned()); // every write so far was made
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn is_poisoned(&self) -> bool {
+        self.shared.is_poisoned()
+    }
 }
 
 impl AsyncCollection {

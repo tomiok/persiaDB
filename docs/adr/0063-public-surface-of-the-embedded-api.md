@@ -818,3 +818,20 @@ decision 1):
    `search_json(json)?.to_json()` for a dozen requests, and errors that pass unchanged, a stale cursor among them)
    and in `tests/async_calls.rs` (a search job of the pool, against the synchronous call on the same snapshot),
    and through the server in `crates/persia-server/tests/grpc/search.rs` and `src/service.rs`.
+
+## Amendment (2026-12-30): `Db::is_poisoned` (ROADMAP 13.0.46)
+
+A write that fails in a way that stops the writer answers with its own code (`Io`, say), and a background commit that
+fails answers nobody before `close`. So a program that writes rarely, and the server's health checks, had no way to
+learn of a poisoned database but to write. Approved by the owner on 2026-12-30 (part 42):
+
+1. **`Db::is_poisoned(&self) -> bool`**: whether a failed write, sync or commit of the database or of its blob pack, or
+   a write that panicked, stopped the writes of that file until the database is opened again (SPEC §8.4). Not a
+   `Result`: it has no failure of its own, and `false` is the answer of a read-only `Db`.
+2. **One answer for two files.** The pack stops by itself while the database keeps writing (SPEC §9.3), and what helps
+   is the same for both: open it again. A caller that must tell them apart reads the code of a write.
+3. **No lock.** It reads flags that the failing call sets before it returns. Asking under the writer mutex was measured
+   first: it waited 286 ms beside a commit of 291 ms, and as long beside a large `put_blob` for the pack's.
+4. The alternative for the server alone was to take a write's `Io` for the sign. It would miss the background commit,
+   and an `Io` that poisons nothing (a read's, a refused rename's) would have failed the checks.
+5. Additive: one line of `crates/persia/public-api.txt` for `Db` and one for `AsyncDb`, a minor release, each with a doctest.

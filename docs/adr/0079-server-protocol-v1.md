@@ -557,8 +557,10 @@ critic that checked their claims against the sources) laid out the options; the 
       stop sets its signal under, and a node whose close has run gives the database back to be closed. The open
       is awaited, never dropped. The "listening on" line moves to the moment the database serves, so that whoever
       waits for it (the tests, a script) still finds a server that answers calls.
-    - **Not ready once a call was answered `Poisoned`**, noted where a handler turns an embedded error into a
-      status. The database has no call that says "poisoned", and the first answer is when a client first sees it.
+    - **Not ready once the database is poisoned.** At first the node noted the first call answered `Poisoned`, since the
+      database had no call that says "poisoned"; a server whose background commit had failed, or that got no write
+      after the one that did, stayed ready. Since part 42 (ROADMAP 13.0.46) each check asks `AsyncDb::is_poisoned`
+      (ADR-0063 and ADR-0064, amended), which waits for no write.
     - **What accepting HTTP/1 changed in the transport** (observed, hyper 1.13.1 and hyper-util 0.1.22): the server
       reads before it writes, so a peer that never spoke gets no settings frame and is dropped at the stop, where
       it held the stop to its bound; an idle kept-alive HTTP/1 connection is closed after hyper's 30 s header-read

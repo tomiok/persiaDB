@@ -749,11 +749,13 @@ fn a_poisoned_database_takes_no_more_writes() {
     let file = SimFile::new();
     let mut db = Database::create_on(file.clone(), [10; 16], options(&clock)).unwrap();
     db.create_collection(schema("a")).unwrap();
+    assert!(!db.is_poisoned());
     file.set_fault(Some(SimFault::FailAt(file.mutations())));
     assert!(matches!(
         db.put("a", &doc("x", "y"), Durability::Fsync),
         Err(DatabaseError::Wal(_))
     ));
+    assert!(db.is_poisoned(), "with no further call");
     file.set_fault(None);
     for result in [
         db.put("a", &doc("z", "y"), Durability::Buffered),

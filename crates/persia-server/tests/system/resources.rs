@@ -195,11 +195,8 @@ fn a_write_the_file_system_refuses_fails_the_call_and_loses_nothing_answered() {
 
 /// ROADMAP 13.0.19's and 13.0.43's [T], on the binary and with a real fault (SPEC §12.2 "Health"): a server whose
 /// writer a refused write poisoned is neither ready nor alive, and stays so. `/readyz` and `/livez` over HTTP/1.1
-/// are 200 while the server serves; both are 503 from the first call answered `PERSIA_POISONED` on, for `GET` and
-/// `HEAD`, check after check, with reads served between the checks.
-///
-/// What the two answer between the refused write (`PERSIA_IO`) and the first `PERSIA_POISONED` answer is
-/// printed, not asserted: the SPEC counts from the first poisoned answer (ROADMAP 13.0.46).
+/// are 200 while the server serves; both are 503 from the write that failed on, answered `PERSIA_IO`, with no call
+/// after it (ROADMAP 13.0.46), for `GET` and `HEAD`, check after check, with reads served between the checks.
 #[test]
 fn a_server_whose_writer_is_poisoned_is_neither_ready_nor_alive_and_stays_so() {
     let context = "the health of a poisoned server";
@@ -212,14 +209,13 @@ fn a_server_whose_writer_is_poisoned_is_neither_ready_nor_alive_and_stays_so() {
     assert_eq!(load::health(addr, "/readyz", context), 200, "{context}");
     assert_eq!(load::health(addr, "/livez", context), 200, "{context}");
 
-    let (refused, between) = {
+    let refused = {
         let runtime = support::Runtime::new();
         let mut client = runtime.client(addr);
         let refused = create_until_refused(&runtime, &mut client, context);
-        let between = (
-            load::health(addr, "/readyz", context),
-            load::health(addr, "/livez", context),
-        );
+        // No call since the write that failed: the node asks its database.
+        assert_eq!(load::health(addr, "/livez", context), 503, "{context}");
+        assert_eq!(load::health(addr, "/readyz", context), 503, "{context}");
 
         assert_poisoned(&runtime, &mut client, &refused, context);
         for round in 0..3 {
@@ -237,16 +233,98 @@ fn a_server_whose_writer_is_poisoned_is_neither_ready_nor_alive_and_stays_so() {
         assert_poisoned(&runtime, &mut client, &refused, context);
         assert_eq!(load::health(addr, "/readyz", context), 503, "{context}");
         assert_eq!(load::health(addr, "/livez", context), 503, "{context}");
-        (refused, between)
+        refused
     };
     stop_after_a_refused_write(server, &refused.id, context);
-    println!(
-        "health: {context}: {} creates answered, then PERSIA_IO; /readyz answered {} and /livez {} before the \
-         first PERSIA_POISONED answer, and both 503 after it",
-        refused.answered.len(),
-        between.0,
-        between.1
+}
+
+/// A failure nobody was told of (SPEC §12.2 "Health"; ROADMAP 13.0.46), on the binary and with a real fault: under a
+/// file size limit every `Put` is answered OK, and the commit the server makes by itself, once no write came for 10
+/// seconds, has no room for its segment. No call reports it, and from then on both checks are 503: the node asks its
+/// database. Reads are served, and a restart without the limit has every document.
+///
+/// Some 10 seconds of real time, by design: the idle flush is a timer of the binary, which has no flag for it.
+#[test]
+fn a_background_commit_that_fails_makes_the_server_neither_ready_nor_alive() {
+    let context = "a background commit that fails";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    // 256 KiB. The log takes 200 000 bytes of it; the segment, of the same texts compressed, takes some 100 000 more.
+    let server = Server::launch(command_with_file_limit(&path, 512))
+        .unwrap_or_else(|(exit, log)| panic!("{context}: the server ended ({exit}):\n{log}"));
+    let addr = server.addr;
+    let mut rng = Rng::new(seed(), 0x4613_0046);
+    // Text that compression does not make much shorter.
+    let mut text = |id: usize| {
+        let noise: String = (0..25).map(|_| format!("{:016x}", rng.next())).collect();
+        format!(r#"{{"id":"d{id}","s":"{noise}"}}"#)
+    };
+    let mut put_texts = Vec::new();
+    let failed_after = {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(addr);
+        let create = proto::CreateCollectionRequest {
+            schema_json: STORED.to_owned(),
+        };
+        runtime
+            .within(LIMIT, client.create_collection(create))
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        while std::fs::metadata(&path).unwrap().len() < 200_000 {
+            let document = text(put_texts.len());
+            let message = putting("notes", vec![document.clone()]);
+            put(&runtime, &mut client, vec![message])
+                .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+            put_texts.push(document);
+        }
+        // Every write so far was answered OK, and the last of them is less than the idle flush ago.
+        let last_put = Instant::now();
+        assert_eq!(load::health(addr, "/readyz", context), 200, "{context}");
+        assert_eq!(load::health(addr, "/livez", context), 200, "{context}");
+        while load::health(addr, "/livez", context) == 200 {
+            assert!(
+                last_put.elapsed() < LIMIT,
+                "{context}: still alive: {}",
+                server.log()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let failed_after = last_put.elapsed();
+        assert_eq!(load::health(addr, "/readyz", context), 503, "{context}");
+        // No call was made since the last put that was answered OK: these are the first.
+        let found = get(&runtime, &mut client, "notes", "d0")
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        assert_eq!(found.as_ref(), put_texts.first(), "{context}");
+        let commit = client.commit(proto::CommitRequest {});
+        let commit = runtime.within(LIMIT, commit).unwrap_err();
+        assert_server_side(&commit, Code::Unavailable, "PERSIA_POISONED", context);
+        assert_eq!(load::health(addr, "/livez", context), 503, "{context}");
+        failed_after
+    };
+    let (exit, log) = server.stop();
+    // The close reports what the background commit met (SPEC §14).
+    assert_eq!(exit.code(), Some(1), "{context}: {log}");
+    assert!(!log.contains("panicked"), "{context}: {log}");
+    assert!(
+        log.contains("a background commit or merge failed"),
+        "{context}: {log}"
     );
+    println!(
+        "health: {context}: {} puts answered OK, both checks 503 {failed_after:?} after the last",
+        put_texts.len()
+    );
+
+    verify(&path, context);
+    let server = Server::start(&path, context);
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        for (n, document) in put_texts.iter().enumerate() {
+            let found = get(&runtime, &mut client, "notes", &format!("d{n}"))
+                .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+            assert_eq!(found.as_ref(), Some(document), "{context}: d{n}");
+        }
+    }
+    server.stop_cleanly(context);
 }
 
 /// A collection `notes` whose documents hold one stored value, `s`: what fills the file under the limit.

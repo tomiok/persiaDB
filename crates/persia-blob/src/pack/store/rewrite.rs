@@ -367,7 +367,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             };
             if !still_ours {
                 // The path may name the new file: the writer lock beside it is still this handle's (ROADMAP 9.2.15).
-                w.poison = Some(Poison::NotBound);
+                w.stop(Poison::NotBound);
                 return Err(e);
             }
             let temp = written.temp.clone();
@@ -398,7 +398,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
         if let Err(e) = synced {
             // SPEC §18.10 (b): a blob bound now could be lost with the rename by a crash while documents reference
             // it, so the handle stops writing, as after a container compaction (SPEC §4.6).
-            w.poison = Some(Poison::NotBound);
+            w.stop(Poison::NotBound);
             return Err(io_err("sync directory")(e));
         }
         Ok(())

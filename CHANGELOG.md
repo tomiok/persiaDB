@@ -118,6 +118,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `Db::committed_seq` and `AsyncDb::committed_seq` (ROADMAP 13.0.4): the seq of the newest commit a database shows,
   the `manifest_seq` the server returns (SPEC §8.4, §12.2). It grows with every commit and never goes down on one
   `Db`; on a read-only `Db` it moves at `refresh`. Before, it was a hidden test hook.
+- `Db::is_poisoned` and `AsyncDb::is_poisoned` (ROADMAP 13.0.46; SPEC §8.4): whether a failed write, sync or commit of
+  the database or of its blob pack, or a write that panicked, stopped it from writing until it is opened again. True
+  before the call that failed returns, and after a background commit or merge that failed, which no call reports
+  before `close`. It takes no lock, so it answers beside a commit that runs.
 - `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
@@ -258,7 +262,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` answers two health checks on its gRPC port, as plain HTTP over HTTP/1.1 and HTTP/2 (ROADMAP
   13.0.9, 13.0.19; SPEC §12.2 "Health", ADR-0079 item 13): `GET` or `HEAD` of `/livez` is 200 while the process
   serves its connections, and of `/readyz` 200 while the server serves calls and 503 while the database opens, once
-  the stop began, and from the first call answered `PERSIA_POISONED` on. An answer has no body. The server now
+  the stop began, and once the database is poisoned. An answer has no body. The server now
   accepts connections before its database is open, so a check is answered during recovery; a call that arrives
   then is answered `UNAVAILABLE` with `PERSIA_CLOSED`, where it waited, and the "listening on" log line still comes
   once the database serves. A stop during the open stays a stop. Over HTTP/1.1 the server answers the two checks
@@ -298,11 +302,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives back its place among the
   `--max-concurrent-requests`. A client that sent a call's headers and nothing more held that place for as long as
   its connection lived.
-- `/livez` of `persia-server` is 503 from the first call answered `PERSIA_POISONED` on (ROADMAP 13.0.43; SPEC
-  §12.2 "Health"), as `/readyz` is: a poisoned writer needs a restart, and an orchestrator that restarts on its
-  liveness check alone, as Kubernetes does, now restarts the server. Where the poison comes from a disk that is
-  full or broken, the restarted server is poisoned again and the orchestrator restarts it in a loop until the disk
-  is seen to.
+- `/livez` of `persia-server` is 503 once the database is poisoned (ROADMAP 13.0.43, 13.0.46; SPEC §12.2 "Health"),
+  as `/readyz` is, from the write, or the background commit, that failed on: both checks ask the database. A
+  poisoned writer needs a restart, and an orchestrator that restarts on its liveness check alone, as Kubernetes does,
+  now restarts the server. Where the poison comes from a disk that is full or broken, the restarted server is poisoned
+  again and the orchestrator restarts it in a loop until the disk is seen to.
 - `persia-server` keeps a reserve of 8 connections for its health checks (ROADMAP 13.0.44; SPEC §12.2 "Load
   limits" and "Health"): a server that holds `--max-connections` still accepts, up to 8 connections more, and such
   a connection serves `/livez` and `/readyz` only. A call on one is refused, `UNAVAILABLE` with `PERSIA_TRANSIENT`,

@@ -11,7 +11,7 @@ pub mod layout;
 pub mod lease;
 mod store;
 
-pub use store::{PackMode, PackRecovery, PackScan, PackStore};
+pub use store::{PackMode, PackPoisoned, PackRecovery, PackScan, PackStore};
 // The writer-lock proof a read-write open takes (ROADMAP 9.2.7, ADR-0053), for callers that reach `persia-storage`
 // only through this crate.
 pub use persia_storage::container::WriterProof;

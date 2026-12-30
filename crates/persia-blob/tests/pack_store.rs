@@ -236,12 +236,15 @@ fn a_failed_write_poisons_the_handle() {
     let fs = sim();
     let store = open(&fs, PackMode::ReadWrite).unwrap();
     store_blob(&store, b"first", 4, 1);
+    let poisoned = store.poisoned();
+    assert!(!store.is_poisoned() && !poisoned.get());
     fs.set_fault(Some(SimFault::FailAt(fs.mutations())));
     assert!(matches!(
         store.stage_chunk(UploadId::new(2), 0, b"x"),
         Err(Error::PackIo { .. })
     ));
     assert!(store.is_poisoned());
+    assert!(poisoned.get(), "who asks without the store");
     fs.set_fault(None);
     assert!(matches!(
         store.stage_chunk(UploadId::new(2), 0, b"x"),

@@ -8,7 +8,8 @@
   2026-12-25 (ROADMAP 13.0.5: `AsyncCollection::put_batch_json`, the server gates its writes); amended
   2026-12-26 (ROADMAP 13.0.6: `AsyncCollection::search_json_text`, the server's `Search`; ROADMAP 13.0.7: the
   server's `PutBlob` is a gated write, its `GetBlob` a read); amended 2026-12-29 (ROADMAP 13.0.10: the stop
-  answers the calls left at its bound, and the bound is a setting)
+  answers the calls left at its bound, and the bound is a setting); amended 2026-12-30 (ROADMAP 13.0.46:
+  `AsyncDb::is_poisoned`)
 - Date: 2026-11-23
 - Related: SPEC §8.1, §8.2, §8.4, §8.5, §14; ROADMAP 10.1.6, 10.1.11, 10.2.1–10.2.3, 10.2.6; ADR-0029, ADR-0032,
   ADR-0063; `docs/sdk/c-abi.md`
@@ -545,3 +546,10 @@ Decided by the owner on 2026-12-28 (part 39). The design is ADR-0079 item 14; wh
    3 of that amendment, and item 4 of the amendment for ROADMAP 13.0.6); a write that is running still does.
 3. **The close is still never raced**: not by the bound, and not by a second signal, which only passes the bound
    at once.
+
+## Amendment (2026-12-30): `AsyncDb::is_poisoned` (ROADMAP 13.0.46)
+
+`AsyncDb::is_poisoned(&self) -> bool` is the form of `Db::is_poisoned` (ADR-0063, amendment of the same leaf):
+synchronous with no job, as `committed_seq`. It must not be a job: the pool may be full of the writes that wait behind the one
+that fails, and the server asks from its health checks, which wait for none. The flags are set under the writer mutex,
+when the call that had it ends (a write, a round of the maintenance thread, the close), and read without it.

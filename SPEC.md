@@ -3028,6 +3028,12 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   committed yet shows 0: a reader that raced the create (§8.1), or a writer that reopened a container a crash cut
   before its first commit, until that writer's first commit. Reading it takes no writer mutex and does no I/O. It
   is the `manifest_seq` of §12.2.
+- **Whether the writer stopped** (ROADMAP 13.0.46, ADR-0063 amended). `Db::is_poisoned` is true once a write, sync or
+  commit of the database or of its blob pack failed in a way that stops that file's writes until the database is
+  opened again (§4.5, §8.2, §9.3), or a write panicked. It is set before the call that failed returns, or the
+  background commit or merge that did, so a program that writes nothing more still learns of it. It never turns
+  back: closing the database and opening it again is what helps. It is false on a read-only `Db`, which writes
+  nothing. Reading it takes no lock and does no I/O, so it answers beside a commit that runs.
 - **Read-your-writes** (the embedded API, ROADMAP 10.2.2). On a read-write `Db`, a read that starts after a write
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
@@ -4821,8 +4827,8 @@ is sent, so a client that reads slowly holds a response of up to `--max-response
 over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/readyz`. An answer is a status with no
 body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any other path is the gRPC service's.
 
-- `/livez` is 200 while the process runs and serves its connections, and 503 from the first call that was answered
-  `PERSIA_POISONED` on, for as long as the process lives (ROADMAP 13.0.43; owner, 2026-12-28). A poisoned writer
+- `/livez` is 200 while the process runs and serves its connections, and 503 once the database is poisoned
+  (`Db::is_poisoned`, §8.4), for as long as the process lives (ROADMAP 13.0.43; owner, 2026-12-28). A poisoned writer
   needs a restart ("Errors", below), and an orchestrator such as Kubernetes restarts a container on its liveness
   check only: on a failed readiness check it takes the node out and leaves it running, so a poisoned node would
   never come back by itself. The cost: where the poison comes from a disk that is full or broken, the restarted
@@ -4832,10 +4838,12 @@ body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any 
 - `/readyz` is 200 while the server serves calls, and 503 otherwise: while the database opens (recovery is part of
   the open, §8.6), once the stop began (§14; the listener is closed then, so only a connection that is already open
   can ask, and the transport closes an idle HTTP/1.1 connection when it is told of the stop, so such a check reads
-  503 or the end of its connection, never 200), and from the first call that was answered `PERSIA_POISONED` on, for
-  as long as the process lives. Between the write that failed (`PERSIA_IO`) and the first call answered
-  `PERSIA_POISONED` both checks still pass (observed for `/readyz`, 3 of 3 runs): the database has no call that
-  says "poisoned", so a poisoned server that gets no further write stays ready and alive (ROADMAP 13.0.46).
+  503 or the end of its connection, never 200), and once the database is poisoned, for as long as the process
+  lives.
+- Both checks ask the database each time (ROADMAP 13.0.46). So they fail from the write that failed on: its own
+  answer is `PERSIA_IO`, and a check that starts after it reads 503, with no further call. A background commit or
+  merge that failed, which no client is told of, fails them too. A check waits for no write that runs: beside a
+  long commit it answers what was true before it.
 - A health check is not a call: it has no request id, needs no API key and no client certificate (§12.3), and
   takes no place among the `--max-concurrent-requests`, so
   a server at that limit answers its checks. A server at `--max-connections` answers them too (ROADMAP 13.0.44;
@@ -5060,7 +5068,7 @@ count ("Message sizes", above). So no status of this server is `OUT_OF_RANGE`: a
 met its own receive limit, on a response longer than that limit admits. Only `UNAVAILABLE` is worth retrying
 blindly, with backoff, as only
 `Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted, and `/readyz` and `/livez`
-fail from its first such answer on ("Health", above).
+fail from the failure that poisoned it on ("Health", above).
 A client's own deadline (`grpc-timeout`) is kept by the transport and not by the service (decided, ROADMAP
 13.0.42). tonic times every call that carries one, whatever the server's settings, and when the deadline passes it
 drops the call's handler and answers `CANCELLED` with the message "Timeout expired" and none of the three keys.

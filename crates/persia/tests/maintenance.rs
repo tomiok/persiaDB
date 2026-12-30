@@ -200,10 +200,12 @@ fn a_panic_holding_the_writer_poisons_writes_and_close_reports_it() {
     let db = held(&clock).open(&path).unwrap();
     let c = collection(&db);
     c.put(&Document::new("before")).unwrap();
+    assert!(!db.is_poisoned());
     let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
         c.hold_writer_while(|| panic!("a write panicked half-way"))
     }));
     assert!(panicked.is_err());
+    assert!(db.is_poisoned(), "before any call that says so");
     for err in [
         c.put(&Document::new("after")).unwrap_err(),
         db.commit().unwrap_err(),
@@ -218,6 +220,23 @@ fn a_panic_holding_the_writer_poisons_writes_and_close_reports_it() {
     // No final commit, but the lock is released and the logged write is replayed.
     let db = Db::open(&path).unwrap();
     assert!(db.collection("c").unwrap().get("before").unwrap().is_some());
+    db.close().unwrap();
+}
+
+/// SPEC §8.4 "Whether the writer stopped" (ROADMAP 13.0.46): asking takes no lock, so it answers beside a write that
+/// runs, here one that holds the writer until the question was answered. False for a read-only database.
+#[test]
+fn whether_the_writer_stopped_is_answered_while_a_write_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let db = Db::open(&path).unwrap();
+    let c = collection(&db);
+    let answer = c.hold_writer_while(|| {
+        std::thread::scope(|scope| scope.spawn(|| db.is_poisoned()).join().unwrap())
+    });
+    assert!(!answer.unwrap());
+    let reader = OpenOptions::new().read_only(true).open(&path).unwrap();
+    assert!(!reader.is_poisoned());
     db.close().unwrap();
 }
 
