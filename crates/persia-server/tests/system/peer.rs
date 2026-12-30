@@ -376,6 +376,13 @@ impl Peer {
         stream
     }
 
+    /// Ends the stream of a call that was refused, as a client's library does when it reads the status. The server
+    /// takes in what a refused call still sends (SPEC §12.2 "Load"), so until its client ends it, or for a second,
+    /// the call's stream is one of those the connection may have open.
+    pub(super) fn end_refused(&mut self, stream: u32) {
+        self.send(stream, &[], true);
+    }
+
     /// Reads until the server reset `stream`: the error code of its `RST_STREAM`. A connection that ends first
     /// fails the test.
     #[track_caller]

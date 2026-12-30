@@ -360,8 +360,9 @@ pub fn run(config: &Config) -> Result<(), Failure> {
             never = signals => match never {},
         }
     });
-    // The server uses no `spawn_blocking`, and spawns one kind of task of its own: a connection's TLS handshake
-    // (`incoming`), which ends with the handshake or is dropped at the stop. The transport's tasks, one for each
+    // The server uses no `spawn_blocking`, and spawns two kinds of task of its own: a connection's TLS handshake
+    // (`incoming`), which ends with the handshake or is dropped at the stop, and the read of a refused call's
+    // request (`request_id`), which ends at the stop. The transport's tasks, one for each
     // connection and each call, ended with their connections in the wait; one that did not (a call whose client
     // reset it, a connection the bound left) is dropped here, after the database is closed.
     drop(runtime);

@@ -390,6 +390,7 @@ fn a_call_beside_an_open_put_stream_at_a_limit_of_one_is_unavailable_until_the_s
             Some("PERSIA_TRANSIENT"),
             "{context}: {lost:?}"
         );
+        holder.end_refused(stream);
     };
 
     // Refused, each time, for as long as the stream is open: with the server's own id, and with the client's.
@@ -954,6 +955,7 @@ fn a_unary_call_whose_request_never_arrives_is_ended_at_the_request_timeout() {
                 ),
                 "{what}: {lost:?}"
             );
+            peer.end_refused(stream);
         };
         assert_eq!(
             error_code(&refused),

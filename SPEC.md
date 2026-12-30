@@ -4580,15 +4580,16 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     frames, where it held 512 KiB; a message longer than a stream's window is sent in as many rounds of window
     updates; the limit on connections bounds the sum ("Load limits", below). The transport also
     ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows.
-    A defect (ROADMAP 13.0.54): the charge of a small frame is given back when a call reads the frame, and no call
-    reads the message of a call that was refused before its message ("Load limits" below, and a call refused for
-    its key or its certificate, §12.3). When that message reaches the server after the refusal, in a frame under
-    256 bytes that does not end its stream, as a client's usually does, its charge is not given back by any read.
-    Served calls with small messages on that connection give nothing back either (measured); only a frame of 256
-    bytes or more that does not end its stream does, by its length over 256 (the transport's source, not
-    measured). A connection whose calls were refused that way is ended by the transport, with no status of the
-    service, after some 4 178 of them when the message is 5 bytes (1 048 576 / 251), measured: the calls open
-    on it, served ones too, read an error of the client's transport, and the client's next call connects again. The calls of one HTTP/2 connection share its window, so with 32 streams
+    The charge of a small frame is given back when a call reads the frame, and no call reads the message of a call
+    that was refused at its headers ("Load limits" below, and a call refused for its key or its certificate, §12.3).
+    So the server reads that message itself, after it has sent the refusal, and drops it (ROADMAP 13.0.54): at most
+    64 KiB of the call's request, for at most 1 second after the refusal, and no longer than until the stop begins.
+    Until then, or until its client ends it, the refused call's stream is open and is one of those its connection may
+    have ("Load limits", below); a gRPC client ends it when it reads the status.
+    A client whose message comes later than that, or never ends, still leaves the charge of what comes then on its
+    connection, for as long as the connection lives: some 4 178 such messages of 5 bytes end it (1 048 576 / 251),
+    with no status of the service. The transport's library has a fix that gives the charge back by itself, in no
+    release yet; the server's own read goes once one holds it (ROADMAP 13.0.55). The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
     uses a connection for each. The streams of a connection, the connections, the calls served at a time and how
     long a stream waits for its client are bounded by settings ("Load limits", below).
@@ -4777,7 +4778,8 @@ server queues none of it.
   when the reserve is held too.
 - **Concurrent requests.** The server serves at most `--max-concurrent-requests` calls at a time, over all
   connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
-  request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). A call counts
+  request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). What the client
+  still sends of a refused call is read and dropped after the answer ("Load", above). A call counts
   from its headers until the service has answered it, so a `Put` stream counts for as long as it is open. The same
   number is the most streams one HTTP/2 connection may have open (`SETTINGS_MAX_CONCURRENT_STREAMS`): the transport
   refuses a stream over that itself (`REFUSED_STREAM`), with no status of the service.
@@ -5197,7 +5199,8 @@ it may call everything). On loopback the server starts with no authentication, a
 **What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection for
 as long as it likes once it has spoken, up to `--max-connections` of them, and on each the request bytes its
 flow-control windows admit unread (§12.2 "Load limits"); it can open calls, each refused at its headers; and it
-can ask the health checks. It takes no place among the calls and makes the server read no message. The
+can ask the health checks. It takes no place among the calls, and of a refused call's
+message the server reads and drops at most 64 KiB (§12.2 "Load"). The
 connections are one limit for every peer, so a peer with no credentials that holds `--max-connections` of them
 keeps every client with a key out, until one of its connections ends; a client CA does not prevent it, as the
 handshake admits a peer with no certificate (ROADMAP 13.0.53). Each handshake costs the server a signature with

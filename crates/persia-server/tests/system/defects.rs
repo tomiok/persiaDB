@@ -306,21 +306,23 @@ fn assert_each_is_refused(peer: &mut Peer, code: &str, context: &str) {
     }
 }
 
-/// SPEC §12.3: "A call with no such header [...] is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` [...]
+/// Fixed (ROADMAP 13.0.54), so it runs. SPEC §12.3: "A call with no such header [...] is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` [...]
 /// The refusal is made at the call's headers: before any message of the call is read". Every such call, however
 /// many came before it on its connection; and the connection is whole afterwards: a client that then calls with
 /// the key, or again without, is answered by the service.
 ///
 /// A server with a key file, in cleartext on the loopback. A raw peer with no key calls `Stats` 4 500 times on one
-/// connection, each call after the answer to the one before, and once more.
+/// connection, each call after the answer to the one before, and once more. A `Put` stream with the key is open on
+/// the same connection all the while: it is served, and answered when its client ends it.
 ///
-/// The defect: the server's transport ends the connection after 4 178 of them, every run. No call reads the message
+/// The defect: the server's transport ended the connection after 4 178 of them, every run. No call reads the message
 /// of a call that was refused at its headers, and when that message reaches the transport after the refusal, in a
 /// DATA frame that does not end its stream ([`assert_each_is_refused`]), h2 (0.4.21) keeps the frame's charge, 256
 /// bytes less its length, against the connection for as long as the connection lives (SPEC §12.2 "Load" states
 /// that charge for a stream that is read slowly, where the stream's window bounds it). At 1 MiB the connection
-/// gets GOAWAY with `ENHANCE_YOUR_CALM` and `too_many_data_frames`, and its client reads a status of its transport
-/// with nothing of the service's in it.
+/// got GOAWAY with `ENHANCE_YOUR_CALM` and `too_many_data_frames`, and its client read a status of its transport
+/// with nothing of the service's in it. The server now reads that message itself, after its refusal, and drops it
+/// (`take_in` in `src/request_id.rs`).
 ///
 /// Measured on 2026-12-29 at d13a6da7 (Linux x86-64, a debug build) with the generated client over TLS, whose two
 /// writes race the refusal, each run alone and one run each unless said:
@@ -337,10 +339,8 @@ fn assert_each_is_refused(peer: &mut Peer, code: &str, context: &str) {
 /// - Two tasks that call at once on one connection, one with the key and one without: not ended in 20 000 refused
 ///   calls beside 19 237 served ones.
 /// - `security`'s load, in one whole-suite run of 28, while the disk stalled and the load lasted tens of seconds:
-///   its three clients with no valid key read a broken pipe at their calls 19 624, 21 354 and 21 430. Its clients
-///   have connected again every 2 000 refused calls since.
+///   its three clients with no valid key read a broken pipe at their calls 19 624, 21 354 and 21 430.
 #[test]
-#[ignore = "ROADMAP 13.0.54: the transport ends a connection after 4 178 calls refused before their message"]
 fn calls_refused_for_their_key_do_not_end_their_connection() {
     let context = "calls refused for their key";
     let dir = tempfile::tempdir().unwrap();
@@ -348,8 +348,29 @@ fn calls_refused_for_their_key_do_not_end_their_connection() {
     let keys = key_file(dir.path());
     let flags = ["--api-keys-file", keys.to_str().unwrap()];
     let server = started_with(&path, &flags, context);
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    runtime
+        .within(
+            LIMIT,
+            client.create_collection(support::with_key(named("notes"), support::TEST_KEY)),
+        )
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+
     let mut peer = Peer::connect(server.addr, context);
+    let bearer = format!("Bearer {}", support::TEST_KEY);
+    let stream = peer.open_with("Put", None, &[("authorization", &bearer)]);
+    peer.send(
+        stream,
+        &prefixed(&put_request("notes", &[bare("a")])),
+        false,
+    );
     assert_each_is_refused(&mut peer, "PERSIA_UNAUTHENTICATED", context);
+
+    // The call that was served beside them is whole: its client ends it, and it is answered.
+    peer.send(stream, &[], true);
+    let put = peer.answer(stream).status(context);
+    assert_eq!(put.code(), Code::Ok, "{context}: {put:?}");
 
     // The connection is whole: one more call on it is answered by the service.
     let status = peer.call("Stats", None, &prefixed(&[])).status(context);
@@ -358,11 +379,11 @@ fn calls_refused_for_their_key_do_not_end_their_connection() {
         Some("PERSIA_UNAUTHENTICATED"),
         "{context}: {status:?}"
     );
-    drop(peer);
+    drop((peer, client, runtime));
     server.stop_cleanly(context);
 }
 
-/// SPEC §12.2 "Load limits": "A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before
+/// Fixed (ROADMAP 13.0.54), so it runs. SPEC §12.2 "Load limits": "A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before
 /// its request message is read, and waits nowhere: it is worth retrying with backoff". Every such call, however
 /// many were refused before it on its connection; and once a place is free the same connection is served.
 ///
@@ -371,12 +392,11 @@ fn calls_refused_for_their_key_do_not_end_their_connection() {
 /// holds the place). On another, a raw peer calls `Stats` 4 500 times, each call after the answer to the one
 /// before; then the stream ends, and the peer is served.
 ///
-/// The defect is the one of [`calls_refused_for_their_key_do_not_end_their_connection`], and not of the keys: this
+/// The defect was the one of [`calls_refused_for_their_key_do_not_end_their_connection`], and not of the keys: this
 /// refusal too is made before the call's message is read. Measured on 2026-12-29 at d13a6da7 with the generated
 /// client, alone (two runs): 4 180 and 4 178 calls refused `PERSIA_TRANSIENT` in 2.0 s and 1.8 s, then tonic's
 /// `Cancelled`, "operation was canceled", for a connection that was closed.
 #[test]
-#[ignore = "ROADMAP 13.0.54: the transport ends a connection after 4 178 calls refused before their message"]
 fn calls_refused_for_the_limit_on_calls_do_not_end_their_connection() {
     let context = "calls refused at --max-concurrent-requests 1";
     let dir = tempfile::tempdir().unwrap();
@@ -410,6 +430,7 @@ fn calls_refused_for_the_limit_on_calls_do_not_end_their_connection() {
             Some("PERSIA_TRANSIENT"),
             "{context}: {lost:?}"
         );
+        holder.end_refused(stream);
     };
 
     let mut peer = Peer::connect(server.addr, context);

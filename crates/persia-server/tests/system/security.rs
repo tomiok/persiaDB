@@ -563,18 +563,8 @@ async fn refused_call(client: &mut Client, lacking: Lacking, n: u64) -> Result<(
 /// The fewest calls of a client that must be refused: every kind of call with every form of header.
 const REFUSALS: u64 = 42;
 
-/// How many refused calls a client of [`refused_calls`] makes on one connection: under half of the 4 178 after
-/// which the server ends it (ROADMAP 13.0.54), and more than a run of the usual length makes.
-const REFUSED_A_CONNECTION: u64 = 2_000;
-
 /// A client that must be refused, on a connection that presents `identity`: its calls in a loop until `done`,
 /// and at least [`REFUSALS`] of them. Each is refused by the service for its credentials. Returns how many.
-///
-/// Some 200 to 250 in a run. A load that lasts twenty times as long (a disk that stalls under the writers) would
-/// take such a client past the 4 178 refused calls after which the server ends its connection (ROADMAP 13.0.54;
-/// seen here once in 28 runs of the suite, its three clients cut at their calls 19 624, 21 354 and 21 430). That
-/// defect is held by `defects::calls_refused_for_their_key_do_not_end_their_connection` and is not this test's
-/// matter: the client connects again after every [`REFUSED_A_CONNECTION`] calls.
 async fn refused_calls(
     addr: SocketAddr,
     identity: Option<(&'static str, &'static str)>,
@@ -588,11 +578,6 @@ async fn refused_calls(
         .unwrap_or_else(|err| panic!("{context}: its handshake failed: {err:?}"));
     let mut n = 0;
     while n < REFUSALS || !done.load(Ordering::SeqCst) {
-        if n > 0 && n % REFUSED_A_CONNECTION == 0 {
-            client = over_tls(addr, identity).await.unwrap_or_else(|err| {
-                panic!("{context}: its handshake {n} calls on failed: {err:?}")
-            });
-        }
         match refused_call(&mut client, lacking, n).await {
             Ok(()) => panic!("{context}: its call {n} was served"),
             Err(status) => assert_unauthenticated(&status, &format!("{context}, call {n}")),
