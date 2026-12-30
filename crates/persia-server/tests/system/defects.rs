@@ -263,7 +263,8 @@ const REFUSED_IN_A_ROW: u64 = 4_500;
 
 /// [`REFUSED_IN_A_ROW`] calls of `Stats` on the connection of `peer`, each after the one before: the service
 /// refuses every one of them with `code`, and the server does not say that it ends the connection. A call that
-/// reads anything else fails the test, with how many were refused before it.
+/// reads anything else fails the test, with how many were refused before it. With `key`, a value of `authorization`,
+/// a call that carries it is served before every sixteen of them.
 ///
 /// Each call is the frames of the generated client: its headers, its message in a DATA frame that does not end the
 /// stream, and an empty DATA frame that does. The peer reads the refusal before it sends the two DATA frames: the
@@ -273,10 +274,20 @@ const REFUSED_IN_A_ROW: u64 = 4_500;
 /// each, 2026-12-29): the two DATA frames after the refusal, or the first of them alone, end the connection after
 /// 4 178 calls (1 048 576 / 251 = 4 177.6); the same two frames before the refusal is read, or the message in a
 /// frame that ends the stream, before or after it, do not.
-fn assert_each_is_refused(peer: &mut Peer, code: &str, context: &str) {
+fn assert_each_is_refused(peer: &mut Peer, code: &str, key: Option<&str>, context: &str) {
     let began = Instant::now();
     let message = prefixed(&[]);
     for n in 0..REFUSED_IN_A_ROW {
+        // A connection is slowed after sixteen refusals for credentials in a row (SPEC §12.3), and a call with the
+        // key ends the row. It gives no charge back (measured, below).
+        if let Some(bearer) = key
+            && n % 16 == 0
+        {
+            let stream = peer.open_with("Stats", None, &[("authorization", bearer)]);
+            peer.send(stream, &message, true);
+            let served = peer.answer(stream).status(context);
+            assert_eq!(served.code(), Code::Ok, "{context}: call {n}: {served:?}");
+        }
         let ended = |peer: &Peer, read: &str| {
             format!(
                 "{context}: after {n} calls on one connection that the service refused with {code}, in {:?}, the \
@@ -365,7 +376,7 @@ fn calls_refused_for_their_key_do_not_end_their_connection() {
         &prefixed(&put_request("notes", &[bare("a")])),
         false,
     );
-    assert_each_is_refused(&mut peer, "PERSIA_UNAUTHENTICATED", context);
+    assert_each_is_refused(&mut peer, "PERSIA_UNAUTHENTICATED", Some(&bearer), context);
 
     // The call that was served beside them is whole: its client ends it, and it is answered.
     peer.send(stream, &[], true);
@@ -434,7 +445,7 @@ fn calls_refused_for_the_limit_on_calls_do_not_end_their_connection() {
     };
 
     let mut peer = Peer::connect(server.addr, context);
-    assert_each_is_refused(&mut peer, "PERSIA_TRANSIENT", context);
+    assert_each_is_refused(&mut peer, "PERSIA_TRANSIENT", None, context);
 
     // The stream ends and gives its place back: the connection of the refused calls is served.
     holder.send(stream, &[], true);

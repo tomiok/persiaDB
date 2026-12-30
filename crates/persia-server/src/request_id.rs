@@ -32,6 +32,7 @@ use tracing::Instrument as _;
 use crate::call::Call;
 use crate::incoming::ConnInfo;
 use crate::limits::Limits;
+use crate::peers::REFUSAL_WAIT;
 use crate::security::Auth;
 use crate::service::Node;
 use crate::{health, status};
@@ -234,14 +235,39 @@ impl<S> WithRequestId<S> {
         ResBody: Send + 'static,
         E: Send + 'static,
     {
+        self.refused_after(None, request, refusal)
+    }
+
+    /// The same with `refusal` sent after `wait`, or when the stop begins: a refusal holds no stop (SPEC §14).
+    fn refused_after<ReqBody, ResBody, E>(
+        &self,
+        wait: Option<Duration>,
+        request: Request<ReqBody>,
+        refusal: Response<ResBody>,
+    ) -> BoxFuture<Response<ResBody>, E>
+    where
+        ReqBody: Body<Data = Bytes> + Send + 'static,
+        ReqBody::Error: Send,
+        ResBody: Send + 'static,
+        E: Send + 'static,
+    {
         let body = request.into_body();
-        // Nothing more is coming: the call ended with its headers.
-        if body.is_end_stream() {
+        // With nothing more to come, the call ended with its headers.
+        let ended = body.is_end_stream();
+        if ended && wait.is_none() {
             return Box::pin(std::future::ready(Ok(refusal)));
         }
         let node = self.node.clone();
         Box::pin(async move {
-            tokio::spawn(take_in(body, node));
+            if !ended {
+                tokio::spawn(take_in(body, node.clone()));
+            }
+            if let Some(wait) = wait {
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    () = stopping(node.as_ref()) => {}
+                }
+            }
             Ok(refusal)
         })
     }
@@ -250,6 +276,8 @@ impl<S> WithRequestId<S> {
     /// with its id, and nothing for a call that may run. A call that may run proves its connection's peer, so
     /// nothing replaces the connection from here on (ADR-0080 item 12); on one that was replaced a moment before, the
     /// call is refused as one at the limit on connections is, rather than started on a connection that is ending.
+    /// With the answer comes how long it waits: a refusal after many in a row on its connection does (ROADMAP
+    /// 13.0.52; ADR-0080 item 13).
     /// The `authorization` header leaves the request here, whatever it held: no handler and nothing after this sees
     /// a key. The cause is logged by its kind.
     fn unauthenticated<ReqBody, ResBody: Default>(
@@ -257,25 +285,29 @@ impl<S> WithRequestId<S> {
         request: &mut Request<ReqBody>,
         span: &tracing::Span,
         id: &RequestId,
-    ) -> Option<Response<ResBody>> {
+    ) -> Option<(Response<ResBody>, Option<Duration>)> {
         let conn = request.extensions().get::<ConnInfo>();
         let certified = conn.is_some_and(|conn| conn.client_cert);
         let peer = conn.and_then(|conn| conn.peer.clone());
         let checked = self.auth.check(request.headers(), certified);
         request.headers_mut().remove(AUTHORIZATION);
         let Err(refused) = checked else {
-            if peer.is_none_or(|peer| peer.prove()) {
+            if peer.as_ref().is_none_or(|peer| peer.prove()) {
                 return None;
             }
             span.in_scope(|| {
                 tracing::debug!("refused: the connection gave its place to a new one");
             });
             let refusal = status::reserved(id).into_http();
-            return Some(answered(refusal, self.limits, id));
+            return Some((answered(refusal, self.limits, id), None));
         };
         span.in_scope(|| tracing::debug!(cause = refused.kind(), "refused: not authenticated"));
         let refusal = status::unauthenticated(id).into_http();
-        Some(answered(refusal, self.limits, id))
+        let waits = peer.is_some_and(|peer| peer.refuse());
+        Some((
+            answered(refusal, self.limits, id),
+            waits.then_some(REFUSAL_WAIT),
+        ))
     }
 
     /// The answer of a call that nothing serves, whatever it asks, with its id: before it takes a place among the
@@ -366,8 +398,8 @@ where
         }
         // Authentication (SPEC §12.3; ADR-0080 item 4): before the two refusals about load below, so that a peer
         // with no key reads the same answer whatever the server's load, and before anything of the call is read.
-        if let Some(refusal) = self.unauthenticated(&mut request, &span, &id) {
-            return self.refused(request, refusal);
+        if let Some((refusal, wait)) = self.unauthenticated(&mut request, &span, &id) {
+            return self.refused_after(wait, request, refusal);
         }
         if let Some(refusal) = self.not_served(reserve, &span, &id) {
             return self.refused(request, refusal);
@@ -471,16 +503,18 @@ async fn take_in<B: Body<Data = Bytes>>(body: B, node: Option<Arc<Node>>) {
             left = rest;
         }
     };
-    let stopping = async {
-        match &node {
-            Some(node) => node.stopping().await,
-            None => std::future::pending().await,
-        }
-    };
     tokio::select! {
         () = read => {}
         () = tokio::time::sleep(REFUSED_TIME) => {}
-        () = stopping => {}
+        () = stopping(node.as_ref()) => {}
+    }
+}
+
+/// Completes once the stop of `node` began; never without a node, which has no stop.
+async fn stopping(node: Option<&Arc<Node>>) {
+    match node {
+        Some(node) => node.stopping().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -2020,6 +2054,57 @@ mod tests {
             let refused = service.call(on(&replaced, keyed())).await.unwrap();
             assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "14");
             assert_eq!(seen.0.lock().unwrap().len(), 2, "it reached the service");
+        });
+    }
+
+    /// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.52): after sixteen calls in a row refused for their
+    /// credentials on one connection, each further refusal on it waits. A call with the key is served at once
+    /// meanwhile, and the refusals after it are again. Another connection's are not counted with these. The stop
+    /// ends the wait.
+    #[test]
+    fn a_connection_refused_sixteen_times_in_a_row_waits_for_each_further_refusal() {
+        let node = Arc::new(Node::opening(1));
+        let mut service = WithRequestId::new(SeesHeaders::default(), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::clone(&node));
+        let bearer = format!("Bearer {TEST_KEY}");
+        let of = |peer: &Arc<crate::peers::Peer>, values: &[&str]| {
+            let mut request = with_authorization(commit_request("waits"), values);
+            request.extensions_mut().insert(ConnInfo {
+                peer: Some(Arc::clone(peer)),
+                ..ConnInfo::default()
+            });
+            request
+        };
+        let code = |answer: Result<Response<()>, _>| {
+            let answer: Response<()> =
+                answer.unwrap_or_else(|never: std::convert::Infallible| match never {});
+            answer.headers().get(GRPC_STATUS).cloned()
+        };
+        let (peer, other) = (Arc::default(), Arc::default());
+        with_a_clock(async {
+            for _ in 0..2 {
+                for _ in 0..16 {
+                    let refused = now(&mut service.call(of(&peer, &[])));
+                    assert_eq!(code(refused).unwrap(), "16");
+                }
+                let began = std::time::Instant::now();
+                let mut waiting = service.call(of(&peer, &[]));
+                assert!(is_pending(&mut waiting));
+                assert_eq!(code(now(&mut service.call(of(&other, &[])))).unwrap(), "16");
+                // The key is served beside the call that waits, and ends the row.
+                assert_eq!(code(now(&mut service.call(of(&peer, &[&bearer])))), None);
+                assert!(is_pending(&mut waiting));
+                assert_eq!(code(waiting.await).unwrap(), "16");
+                assert!(began.elapsed() >= REFUSAL_WAIT);
+            }
+            for _ in 0..16 {
+                now(&mut service.call(of(&peer, &[]))).unwrap();
+            }
+            let mut waiting = service.call(of(&peer, &[]));
+            assert!(is_pending(&mut waiting));
+            node.stop();
+            assert_eq!(code(now(&mut waiting)).unwrap(), "16", "it held the stop");
         });
     }
 

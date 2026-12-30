@@ -156,6 +156,14 @@ Three facts shaped it.
       ends clients that connect early and call late, also when there is room, and 512 connections every few seconds
       cost a peer little).
 
+13. **Failed attempts slow their connection** (owner, 2026-12-30; ROADMAP 13.0.52): from the 17th refusal for
+    credentials in a row on, each waits a second. The peer is the connection: an address is a proxy's or a NAT's
+    for many clients at once, so a count by address would let one client with an old key slow the others, and a
+    table of addresses needs a bound that a peer with a /64 fills. Slowed and not cut: a cut costs the peer a
+    handshake and the server one too, and it ends the other calls of a connection that several users of a gateway
+    share. The aim is the server's log and processor time under a client that retries without backoff, not
+    guessing, which the key's 128 bits bound.
+
 ## Alternatives
 
 - **tonic's own TLS** (`tls-ring`): less code, but `h2` only, a second handshake bound beside the server's, and
@@ -165,8 +173,7 @@ Three facts shaped it.
 - **Requiring a client certificate in the handshake**, with the probes on another port: a flag, a socket and a
   second thing to secure.
 - **Refusing keys without TLS on a public address.** It would refuse the deployments that end TLS in front.
-- **A limit on failed attempts now.** It needs a table of peers with a bound of its own and a decision on what a
-  peer is behind a proxy: ROADMAP 13.0.52.
+- **A limit on failed attempts by address.** Item 13 says why the connection was taken instead.
 
 ## Consequences
 
@@ -178,8 +185,8 @@ Three facts shaped it.
 - The server parses three new inputs: the key file, the `authorization` header, and PEM files (the last by
   rustls). The first two are added to the fuzz targets ROADMAP 13.0.27 asks for.
 - Certificates and keys are read once: replacing them needs a restart until ROADMAP 13.0.51.
-- A peer with no key still holds a connection while there is room, and failed attempts are not counted (ROADMAP
-  13.0.52; SPEC §12.3 "What authentication does not bound"). A handshake's cost is paid before a peer has
+- A peer with no key still holds a connection while there is room, and may connect again for 16 more attempts at
+  full speed (SPEC §12.3 "What authentication does not bound"). A handshake's cost is paid before a peer has
   authenticated anything.
 - A client certificate is verified at the handshake only: a connection that stays open is served after its
   certificate expired.

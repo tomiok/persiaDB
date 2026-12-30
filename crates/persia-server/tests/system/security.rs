@@ -580,8 +580,13 @@ async fn refused_call(client: &mut Client, lacking: Lacking, n: u64) -> Result<(
 /// The fewest calls of a client that must be refused: every kind of call with every form of header.
 const REFUSALS: u64 = 42;
 
-/// A client that must be refused, on a connection that presents `identity`: its calls in a loop until `done`,
-/// and at least [`REFUSALS`] of them. Each is refused by the service for its credentials. Returns how many.
+/// The calls in a row that one connection may have refused for its credentials before each further one waits a
+/// second (SPEC §12.3 "What authentication bounds").
+const REFUSED_AT_ONCE: u64 = 16;
+
+/// A client that must be refused, on connections that present `identity`: its calls in a loop until `done`, and at
+/// least [`REFUSALS`] of them. Each is refused by the service for its credentials. Returns how many. It connects
+/// again after every [`REFUSED_AT_ONCE`]: the load is the refusals, not the wait that comes after them.
 async fn refused_calls(
     addr: SocketAddr,
     identity: Option<(&'static str, &'static str)>,
@@ -595,6 +600,11 @@ async fn refused_calls(
         .unwrap_or_else(|err| panic!("{context}: its handshake failed: {err:?}"));
     let mut n = 0;
     while n < REFUSALS || !done.load(Ordering::SeqCst) {
+        if n > 0 && n % REFUSED_AT_ONCE == 0 {
+            client = over_tls(addr, identity).await.unwrap_or_else(|err| {
+                panic!("{context}: its handshake {n} calls on failed: {err:?}")
+            });
+        }
         match refused_call(&mut client, lacking, n).await {
             Ok(()) => panic!("{context}: its call {n} was served"),
             Err(status) => assert_unauthenticated(&status, &format!("{context}, call {n}")),
@@ -1825,4 +1835,102 @@ fn a_client_with_a_key_is_served_beside_peers_that_hold_every_connection() {
             "security: {context}: a client was served {served_after:?} after its connect, and {ended} peers ended"
         );
     }
+}
+
+/// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.52), on the binary: a peer that fails more than sixteen
+/// times in a row on its connection is slowed, and a peer with a valid key beside it is not.
+///
+/// One raw peer with a wrong key calls `Stats` one call after the other: 16 refusals, then three more, each at
+/// least a second after its call. A client with the key, on a connection of its own, has its calls answered all the
+/// while: more than ten in each of those three seconds, which a client that waited a second a call could not have.
+/// The key on the slowed connection is served while a refusal waits there, before it, and the 16 refusals after it
+/// come at once again: with a wait for each they would take sixteen seconds.
+///
+/// Three seconds of real time and more, by design: the wait is a timer. Each clock starts before its call is sent, so
+/// a refusal cannot seem early, and no upper limit is asked of one.
+#[test]
+fn a_peer_that_keeps_failing_is_slowed_and_one_with_a_key_beside_it_is_not() {
+    let context = "a peer that keeps failing";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let keys = key_file(dir.path());
+    let flags = ["--api-keys-file", keys.to_str().unwrap()];
+    let server = started_with(&path, &flags, context);
+    let addr = server.addr;
+
+    let done = Arc::new(AtomicBool::new(false));
+    let beside = Arc::clone(&done);
+    let keyed_client = std::thread::spawn(move || {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(addr);
+        let mut at = Vec::new();
+        while !beside.load(Ordering::SeqCst) {
+            let stats = with_key(proto::StatsRequest {}, TEST_KEY);
+            runtime.within(LIMIT, client.stats(stats)).unwrap();
+            at.push(Instant::now());
+        }
+        at
+    });
+
+    let mut peer = peer::Peer::connect(addr, context);
+    let message = peer::prefixed(&[]);
+    let wrong = format!("Bearer {UNKNOWN_TEST_KEY}");
+    let right = format!("Bearer {TEST_KEY}");
+    let open = |peer: &mut peer::Peer, bearer: &str| {
+        let stream = peer.open_with("Stats", None, &[("authorization", bearer)]);
+        peer.send(stream, &message, true);
+        stream
+    };
+    let refused = |peer: &mut peer::Peer, stream: u32| {
+        assert_unauthenticated(&peer.answer(stream).status(context), context);
+    };
+    for _ in 0..REFUSED_AT_ONCE {
+        let stream = open(&mut peer, &wrong);
+        refused(&mut peer, stream);
+    }
+    let mut waits = Vec::new();
+    for _ in 0..3 {
+        let sent = Instant::now();
+        let stream = open(&mut peer, &wrong);
+        refused(&mut peer, stream);
+        let read = Instant::now();
+        assert!(
+            read - sent >= Duration::from_secs(1),
+            "{context}: a refusal after {REFUSED_AT_ONCE} came {:?} after its call",
+            read - sent
+        );
+        waits.push((sent, read));
+    }
+
+    // One more that waits; the key beside it on the same connection; and sixteen more that do not wait.
+    let sent = Instant::now();
+    let waiting = open(&mut peer, &wrong);
+    let keyed = open(&mut peer, &right);
+    let answer = peer.answer(keyed).status(context);
+    assert_eq!(answer.code(), Code::Ok, "{context}: {answer:?}");
+    for _ in 0..REFUSED_AT_ONCE {
+        let stream = open(&mut peer, &wrong);
+        refused(&mut peer, stream);
+    }
+    let after = sent.elapsed();
+    refused(&mut peer, waiting);
+    // With a wait for each of the sixteen it would be sixteen seconds.
+    assert!(
+        after < Duration::from_secs(16),
+        "{context}: the refusals after a call with the key took {after:?}"
+    );
+
+    done.store(true, Ordering::SeqCst);
+    let at = keyed_client.join().unwrap();
+    let beside: Vec<usize> = waits
+        .iter()
+        .map(|(sent, read)| at.iter().filter(|at| (*sent..*read).contains(at)).count())
+        .collect();
+    println!("security: {context}: calls with the key served in each wait: {beside:?}");
+    assert!(
+        beside.iter().all(|served| *served > 10),
+        "{context}: calls with the key served in each wait: {beside:?}"
+    );
+    drop(peer);
+    server.stop_cleanly(context);
 }

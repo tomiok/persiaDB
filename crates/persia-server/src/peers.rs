@@ -1,5 +1,6 @@
-//! The peers of a server that authenticates (SPEC §12.3 "What authentication bounds"; ROADMAP 13.0.53; ADR-0080
-//! item 12): which open connections have authenticated nothing yet.
+//! The peers of a server that authenticates (SPEC §12.3 "What authentication bounds"; ROADMAP 13.0.52 and 13.0.53;
+//! ADR-0080 items 12 and 13): which open connections have authenticated nothing yet, and how many calls in a row each
+//! connection was refused for its credentials.
 //!
 //! The listener gives every connection a [`Peer`] at its accept, and [`Strangers`] holds the ones of the limit until
 //! they authenticate or end. When `--max-connections` is held, the listener makes room for a new connection by
@@ -8,10 +9,19 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::oneshot;
+
+/// The calls in a row that one connection may have refused for its credentials before each further refusal on it
+/// waits (SPEC §12.3): a client whose key was just replaced fails a few calls that were already on their way.
+pub(crate) const REFUSALS_AT_ONCE: u64 = 16;
+
+/// How long such a refusal waits (SPEC §12.3). Every call of the connection may wait at once, so it is one refusal a
+/// second for each stream the connection may have open.
+pub(crate) const REFUSAL_WAIT: Duration = Duration::from_secs(1);
 
 /// Whose connection it is, for the choice of the one to end: an IPv4 address, also one mapped into IPv6, or the
 /// first 64 bits of an IPv6 address, since a peer with one address of a /64 usually has all of them.
@@ -114,13 +124,16 @@ pub(crate) struct Peer {
     place: Option<(u64, Arc<Strangers>)>,
     /// Set once the peer has authenticated, under the table's lock.
     proven: AtomicBool,
+    /// The calls refused for their credentials since the last one that was not.
+    refused: AtomicU64,
 }
 
 impl Peer {
-    /// The peer authenticated: from here on nothing replaces its connection. Whether the connection is
-    /// still its own: `false` is one that was replaced a moment before, which ends at its next read or write, so
-    /// nothing may start on it.
+    /// The peer authenticated: from here on nothing replaces its connection, and its refusals are counted from none
+    /// again. Whether the connection is still its own: `false` is one that was replaced a moment before, which ends
+    /// at its next read or write, so nothing may start on it.
     pub(crate) fn prove(&self) -> bool {
+        self.refused.store(0, Ordering::Relaxed);
         let Some((place, strangers)) = &self.place else {
             return true;
         };
@@ -133,6 +146,13 @@ impl Peer {
         }
         // Read under the lock: of two calls at once, one removed the place and both are the peer's.
         self.proven.load(Ordering::Acquire)
+    }
+
+    /// Counts a call that was refused for its credentials, and says whether its answer waits: it does after
+    /// [`REFUSALS_AT_ONCE`] in a row.
+    pub(crate) fn refuse(&self) -> bool {
+        // 2^64 refusals do not happen.
+        self.refused.fetch_add(1, Ordering::Relaxed) >= REFUSALS_AT_ONCE
     }
 
     /// The connection ended: its place is given back.
@@ -255,5 +275,25 @@ mod tests {
         let mut peers = [admitted(&strangers, "192.0.2.1")];
         assert!(strangers.replace_one());
         assert_eq!(ended(&mut peers), [0]);
+    }
+
+    /// Sixteen refusals in a row are answered at once and every further one waits, until a call authenticates.
+    #[test]
+    fn refusals_wait_after_sixteen_in_a_row() {
+        let peer = Peer::default();
+        for round in 0..2 {
+            for n in 0..REFUSALS_AT_ONCE {
+                assert!(!peer.refuse(), "round {round}, refusal {n}");
+            }
+            for _ in 0..3 {
+                assert!(peer.refuse(), "round {round}");
+            }
+            assert!(peer.prove());
+        }
+        // The two numbers the SPEC states.
+        assert_eq!(
+            (REFUSALS_AT_ONCE, REFUSAL_WAIT),
+            (16, Duration::from_secs(1))
+        );
     }
 }

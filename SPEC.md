@@ -5215,6 +5215,14 @@ reserve, as on a server that authenticates nobody, where nothing changes (§12.2
 reserve when the place does not come free within 100 ms. Behind a proxy every connection has the proxy's address, so
 the oldest goes.
 
+A connection that keeps failing is slowed (ROADMAP 13.0.52): after 16 calls in a row on it that were refused for
+their credentials, each further such refusal on it is sent 1 second after the call (both are constants). A call that
+is admitted is never delayed, also while others of its connection wait, and it starts the count again. A refusal that
+waits takes no place among the calls, holds its stream, and is sent at once when the stop begins. So one connection
+reads at most `--max-concurrent-requests` such refusals a second, its limit of open streams. The count is a
+connection's and not an address's: many clients may share one address, and a peer that connects again starts with 16
+free attempts, at the price of a connection and its handshake. What bounds guessing is still the key's 128 bits.
+
 **What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection once it
 has spoken, for as long as nobody takes its place, up to `--max-connections` of them, and on each the request bytes its
 flow-control windows admit unread (§12.2 "Load limits"); it can open calls, each refused at its headers; and it
@@ -5230,8 +5238,9 @@ RSA-2048 one, and 3.6 ms for a chain of 3 intermediates that verifies nothing, u
 that offers no X25519 makes the server take P-384, 1 ms more. A client's `Stats` beside a peer that made 64
 handshakes at a time without a pause had a 99th percentile of 4.4 ms, against 0.17 ms alone. The memory of a
 connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
-that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server counts no failed attempts and slows no peer down
-for them (ROADMAP 13.0.52): the bound on guessing is the key's 128 bits. A call whose content type is not gRPC's
+that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server
+keeps no count of an address and refuses none: failed attempts slow the connection they come on, and a failed
+handshake is counted nowhere. A call whose content type is not gRPC's
 is refused before any of this (§12.2 "Health"), so a web page cannot post a call to a server that serves TLS.
 
 ### 12.4 Observability

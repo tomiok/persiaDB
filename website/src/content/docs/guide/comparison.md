@@ -104,7 +104,7 @@ The deployment is different as well. Meilisearch is a service you operate.
 Persia DB is specified as a library you open on a file, with a server only as a later option
 ([Server, cloud, and Kubernetes](/guide/server/), ROADMAP 13.0).
 Meilisearch is a released server. The Persia DB server is in development and is not released:
-on `main` it serves documents and search over gRPC (ROADMAP 13.0.5, 13.0.6), with no authentication, TLS, or client SDK yet.
+on `main` it serves documents and search over gRPC (ROADMAP 13.0.5, 13.0.6), with TLS, API keys, and client certificates (ROADMAP 13.0.11), and no client SDK yet.
 
 ## Lucene and Elasticsearch
 

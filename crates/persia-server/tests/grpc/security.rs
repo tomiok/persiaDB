@@ -617,25 +617,28 @@ fn a_call_without_a_key_is_refused_at_its_headers_and_takes_no_place() {
     drop(silent);
 
     for n in 0..1_500 {
+        // With a key the call is refused for the load: the place is held. It authenticated all the same, so the
+        // connection is not slowed, as one is after sixteen refusals for credentials in a row (SPEC §12.3).
+        if n % 16 == 0 {
+            let refused = rt
+                .within(
+                    LIMIT,
+                    other.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
+                )
+                .unwrap_err();
+            assert_eq!(refused.code(), Code::Unavailable, "{refused}");
+            assert_eq!(
+                text(refused.metadata(), ERROR_CODE),
+                Some("PERSIA_TRANSIENT")
+            );
+        }
         let refused = rt
             .within(LIMIT, other.stats(proto::StatsRequest {}))
             .unwrap_err();
         assert_unauthenticated(&refused, &format!("call {n}"));
     }
-    // With a key the call is refused for the load: the place is held.
-    let refused = rt
-        .within(
-            LIMIT,
-            other.stats(with_key(proto::StatsRequest {}, TEST_KEY)),
-        )
-        .unwrap_err();
-    assert_eq!(refused.code(), Code::Unavailable, "{refused}");
-    assert_eq!(
-        text(refused.metadata(), ERROR_CODE),
-        Some("PERSIA_TRANSIENT")
-    );
 
-    // The stream ends: the place is free, and the connection that was refused 1 501 times is served.
+    // The stream ends: the place is free, and the connection that was refused 1 501 times for its key is served.
     drop(sender);
     rt.within(LIMIT, held).unwrap().unwrap();
     rt.within(

@@ -105,7 +105,9 @@ them is refused `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED` before any of it
 none is refused the same way, and with a key file too a call needs both. `/livez` and `/readyz` need neither. The
 server does not start on an address that is not loopback with neither keys nor a client CA, unless
 `--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
-cleartext, and the server warns of that start beyond loopback. It counts no failed attempts (13.0.52).
+cleartext, and the server warns of that start beyond loopback. At `--max-connections`
+a new connection takes the place of one that has authenticated nothing (13.0.53). After 16 refusals for credentials
+in a row on one connection, each further one is sent after 1 second (13.0.52).
 
 A published container image (13.0.15), the HTTP/JSON gateway (11.3.1), and reader nodes (13.2) are not there yet.
 The paragraph below on observability is the design; the `Dockerfile` it is followed by exists.

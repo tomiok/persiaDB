@@ -707,8 +707,8 @@ is refused the same way, and with a key file too a call needs both. `/livez` and
 does not start on an address that is not loopback with neither keys nor a client CA, unless
 `--allow-unauthenticated` says so by name; TLS alone authenticates no client. A key sent without TLS travels in
 cleartext, and the server warns of that start beyond loopback. At `--max-connections`
-a new connection takes the place of one that has authenticated nothing (13.0.53). It counts no failed attempts
-(13.0.52).
+a new connection takes the place of one that has authenticated nothing (13.0.53). After 16
+refusals for credentials in a row on one connection, each further one is sent after 1 second (13.0.52).
 
 The
 `persia-server` in the `v0.1.0-alpha` archives is the earlier placeholder, which answers only `--version`. The
