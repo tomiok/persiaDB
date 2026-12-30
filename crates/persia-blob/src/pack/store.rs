@@ -147,7 +147,7 @@ enum Poison {
 /// let poisoned = store.poisoned();
 /// drop(store);
 /// assert!(!poisoned.get());
-/// # Ok::<(), persia_blob::Error>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct PackPoisoned(Arc<AtomicBool>);
