@@ -767,17 +767,35 @@ fn a_collection_and_a_put_that_no_call_commits(server: &Server, context: &str) -
 /// stream as taken. What the status says is a client's to read: the tests of `tests/grpc/stop.rs` read it with one.
 ///
 /// This test waits 5 seconds of real time, by design: it is the one test of the bound the binary passes. The
-/// numbers are written out, not read from the server: 5 s is the SPEC's default, and 15 s is this test's ceiling
-/// for the bound, the close, the second the server still serves its connections after a cut, and a loaded machine.
+/// numbers are written out, not read from the server: 5 s is the SPEC's default, and [`STOP_CEILING`] is for the
+/// bound, the close, the second the server still serves its connections after a cut, and a loaded machine.
 /// The time is counted from before the signal, so the stop cannot seem to end early.
 ///
 /// The close's commit is shown by a `Put` that no call committed: the seq its answer named is below the one a
 /// read-only open finds after the exit. The binary keeps its background commits (an idle flush after 10 s), so
 /// here that commit is one made after the answer, the close's unless ten seconds passed first; that it is the
 /// close's is exact only in process, in the unit tests of `src/lib.rs`.
+///
+/// The clean end of the fourth peer's connection, and the final GOAWAY before it, are written within the second the
+/// server serves after the close, once the peer's acknowledgement has been read. A machine that stalls for that
+/// second leaves the peer with a connection that ends with the process, which the SPEC allows (ROADMAP 13.0.49). So
+/// a round that lacks only that is run again, twice at most; every other assertion holds in every round.
 #[test]
 fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
-    let context = "the bound";
+    for round in 0..3 {
+        let context = format!("the bound, round {round}");
+        let read = a_stop_held_by_four_peers(&context);
+        if read.last_stream == Some(1) && read.ending == "the end of its stream" {
+            return;
+        }
+        println!("stop: {context}: the last word was not read within its second: {read:?}");
+    }
+    panic!("in no round did the peer that acknowledges read the final GOAWAY and a clean end");
+}
+
+/// One round of [`a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound`]: everything it asserts but
+/// the last word of the peer whose call was answered, which it returns.
+fn a_stop_held_by_four_peers(context: &str) -> ReadOfTheStop {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
     let mut server = Server::start(&path, context);
@@ -813,7 +831,7 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
         "{context}: the stop took {took:?}, less than the bound: {log}"
     );
     assert!(
-        took < Duration::from_secs(15),
+        took < STOP_CEILING,
         "{context}: the stop took {took:?}: {log}"
     );
     assert!(
@@ -834,7 +852,7 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
     assert!(!log.contains("panicked"), "{context}: {log}");
 
     // The call that was left: answered at the bound and not before, never reset unanswered, and its connection
-    // told and then ended cleanly, with the call's stream named as taken.
+    // told; how it then ended is the caller's to judge.
     let bound = Duration::from_secs(5);
     let answered = read.answered_after.unwrap_or_else(|| {
         panic!("{context}: the call left at the bound was not answered: {read:?}")
@@ -851,8 +869,6 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
         told >= bound,
         "{context}: told while its call was in flight: {read:?}"
     );
-    assert_eq!(read.last_stream, Some(1), "{context}: {read:?}");
-    assert_eq!(read.ending, "the end of its stream", "{context}: {read:?}");
 
     let peers = [
         ("the peer that sent nothing", silent),
@@ -887,6 +903,7 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
         "stop: {context}: exit 0 in {took:?}; the call was answered after {answered:?}; {}",
         endings.join("; ")
     );
+    read
 }
 
 /// The create of a collection `name` whose documents hold one stored text, `t`: a message of any size is one

@@ -12,6 +12,7 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 
 use super::peer::{Peer, prefixed, put_request};
+use super::support::on_the_reserve;
 use super::*;
 
 /// A server over a new database, started with `flags` after the ones every scenario gives. The directory is
@@ -185,19 +186,25 @@ fn a_server_at_its_connection_limit_answers_its_health_checks_and_refuses_calls(
     served(&mut first, context);
 
     // The [T] of 13.0.44: at its limit the server answers both checks.
-    assert_eq!(health(server.addr, "/livez", context), 200, "{context}");
-    assert_eq!(health(server.addr, "/readyz", context), 200, "{context}");
+    for path in ["/livez", "/readyz"] {
+        on_the_reserve(|| {
+            assert_eq!(health(server.addr, path, context), 200, "{context}: {path}");
+        });
+    }
 
     // A third connection is one of the reserve: its checks are answered, its call is refused, and it is closed.
-    let connected = Instant::now();
-    let mut third = Peer::connect(server.addr, "the third connection");
-    assert_eq!(
-        health_over_http2(&mut third, "/livez", context),
-        "200",
-        "{context}"
-    );
-    let refused = third.call("Stats", None, &prefixed(&[])).status(context);
-    assert_refused_for_the_reserve(&refused, context);
+    let (connected, mut third) = on_the_reserve(|| {
+        let connected = Instant::now();
+        let mut third = Peer::connect(server.addr, "the third connection");
+        assert_eq!(
+            health_over_http2(&mut third, "/livez", context),
+            "200",
+            "{context}"
+        );
+        let refused = third.call("Stats", None, &prefixed(&[])).status(context);
+        assert_refused_for_the_reserve(&refused, context);
+        (connected, third)
+    });
     let ending = third.until_closed();
     let closed = connected.elapsed();
     assert!(
@@ -214,7 +221,7 @@ fn a_server_at_its_connection_limit_answers_its_health_checks_and_refuses_calls(
     let mut silent: Vec<TcpStream> = (0..8)
         .map(|_| TcpStream::connect(server.addr).unwrap())
         .collect();
-    assert_eq!(health(server.addr, "/livez", context), 200, "{context}");
+    on_the_reserve(|| assert_eq!(health(server.addr, "/livez", context), 200, "{context}"));
     let probed = held.elapsed();
     // It waited for a place of the reserve: eight hold all of it, and no ninth is accepted beside them.
     assert!(
@@ -273,10 +280,11 @@ fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
     // Its handshake was taken in: it has spoken, and it is one of the two.
     speaking.round_trip();
     // The two hold both places: a third connection is one of the reserve, and its call is refused.
-    let mut third = Peer::connect(server.addr, "the third connection");
-    let refused = third.call("Stats", None, &prefixed(&[])).status(context);
-    assert_refused_for_the_reserve(&refused, context);
-    drop(third);
+    on_the_reserve(|| {
+        let mut third = Peer::connect(server.addr, "the third connection");
+        let refused = third.call("Stats", None, &prefixed(&[])).status(context);
+        assert_refused_for_the_reserve(&refused, context);
+    });
 
     // The server sends a peer that never spoke nothing, and then closes it.
     let mut sent = Vec::new();

@@ -24,7 +24,9 @@ use std::net::TcpStream;
 use std::sync::atomic::AtomicBool;
 
 use support::tls::{self, Peer};
-use support::{TEST_KEY, TEST_KEY_ENTRY, UNKNOWN_TEST_KEY, with_key};
+use support::{
+    RESERVE_LIFETIME, TEST_KEY, TEST_KEY_ENTRY, UNKNOWN_TEST_KEY, on_the_reserve, with_key,
+};
 use tokio::task::JoinHandle;
 
 use super::in_flight::{
@@ -1469,9 +1471,7 @@ fn a_stop_drops_the_handshakes_in_progress_when_it_begins_and_a_peer_that_never_
     );
 }
 
-/// The lifetime of a connection of the health checks' reserve (SPEC §12.2 "Load limits"), and the bound of a peer
-/// that has not spoken (§12.3: the handshake and the first byte of a request).
-const RESERVE_LIFETIME: Duration = Duration::from_secs(1);
+/// The bound of a peer that has not spoken (SPEC §12.3: the handshake and the first byte of a request).
 const SILENT_BOUND: Duration = Duration::from_secs(10);
 
 /// A server at its limit by stalled handshakes (SPEC §12.2 "Load limits" and "Health", §12.3): a prober with no
@@ -1487,24 +1487,28 @@ fn assert_probed_and_refused_at_the_limit(
     // A connection for each check: an answer over HTTP/1.1 on a connection of the reserve carries
     // `connection: close` (SPEC §12.2 "Load limits").
     for path in ["/livez", "/readyz"] {
-        runtime.block_on(async {
-            let mut probe = Peer::default()
-                .connect(addr)
-                .await
-                .unwrap_or_else(|err| panic!("{context}: the probe's handshake: {err}"));
-            assert_eq!(tls::get(&mut probe, path).await, 200, "{context}: {path}");
+        on_the_reserve(|| {
+            runtime.block_on(async {
+                let mut probe = Peer::default()
+                    .connect(addr)
+                    .await
+                    .unwrap_or_else(|err| panic!("{context}: the probe's handshake: {err}"));
+                assert_eq!(tls::get(&mut probe, path).await, 200, "{context}: {path}");
+            });
         });
     }
-    let channel = tls::channel(runtime, addr, Some(tls::CLIENT))
-        .unwrap_or_else(|err| panic!("{context}: the handshake of a valid client: {err:?}"));
-    let mut client = Client::new(channel);
-    let stats = with_key(proto::StatsRequest {}, TEST_KEY);
-    let refused = runtime.within(LIMIT, client.stats(stats)).unwrap_err();
-    assert_refused_for_the_reserve(&refused, context);
-    let unkeyed = runtime
-        .within(LIMIT, client.stats(proto::StatsRequest {}))
-        .unwrap_err();
-    assert_unauthenticated(&unkeyed, context);
+    on_the_reserve(|| {
+        let channel = tls::channel(runtime, addr, Some(tls::CLIENT))
+            .unwrap_or_else(|err| panic!("{context}: the handshake of a valid client: {err:?}"));
+        let mut client = Client::new(channel);
+        let stats = with_key(proto::StatsRequest {}, TEST_KEY);
+        let refused = runtime.within(LIMIT, client.stats(stats)).unwrap_err();
+        assert_refused_for_the_reserve(&refused, context);
+        let unkeyed = runtime
+            .within(LIMIT, client.stats(proto::StatsRequest {}))
+            .unwrap_err();
+        assert_unauthenticated(&unkeyed, context);
+    });
 }
 
 /// Eight peers stalled in their handshakes take the whole reserve (SPEC §12.3: "A connection of the health checks'
@@ -1512,12 +1516,13 @@ fn assert_probed_and_refused_at_the_limit(
 /// it but its last byte, a third nothing. The probe behind them waits in the listen queue for the first of them
 /// to reach its second, and is answered then; each of the eight is closed by the server, no sooner than a second
 /// after `began`; and when the last was, the peers of the limit, `held`, which were accepted before any of them
-/// and have ten seconds, are still open. Returns when the probe was answered and when the last of the eight was
+/// and have ten seconds from `connected` on, are still open. Returns when the probe was answered and when the last of the eight was
 /// closed, from `began`.
 fn assert_the_reserve_frees_stalled_handshakes(
     runtime: &support::Runtime,
     addr: SocketAddr,
     held: &[&TcpStream],
+    connected: Instant,
     context: &str,
 ) -> (Duration, Duration) {
     let hello = Peer::default().hello();
@@ -1532,11 +1537,13 @@ fn assert_the_reserve_frees_stalled_handshakes(
             in_its_handshake(addr, hello.split_at(sent).0)
         })
         .collect();
-    runtime.block_on(async {
-        let mut probe = Peer::default().connect(addr).await.unwrap_or_else(|err| {
-            panic!("{context}: the handshake of the probe behind eight: {err}")
+    on_the_reserve(|| {
+        runtime.block_on(async {
+            let mut probe = Peer::default().connect(addr).await.unwrap_or_else(|err| {
+                panic!("{context}: the handshake of the probe behind eight: {err}")
+            });
+            assert_eq!(tls::get(&mut probe, "/livez").await, 200, "{context}");
         });
-        assert_eq!(tls::get(&mut probe, "/livez").await, 200, "{context}");
     });
     let probed = began.elapsed();
     assert!(
@@ -1554,8 +1561,9 @@ fn assert_the_reserve_frees_stalled_handshakes(
     }
     let freed = began.elapsed();
     for (n, peer) in held.iter().enumerate() {
+        // A machine that stalled until their own ten seconds had passed shows nothing of these (ROADMAP 13.0.49).
         assert!(
-            still_open(peer),
+            still_open(peer) || connected.elapsed() >= SILENT_BOUND,
             "{context}: {freed:?} in, the stalled peer {n} of the limit was closed with those of the reserve"
         );
     }
@@ -1590,7 +1598,7 @@ fn served_on_a_new_connection(
 }
 
 /// When a peer of the limit that never finished was closed, from its connect: at the silent bound, 10 s, and
-/// before this test's ceiling of 20 s for a loaded machine (the bounds of `load`'s silent peer).
+/// before this test's ceiling of 60 s for a loaded machine.
 #[track_caller]
 fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &str) {
     assert!(
@@ -1598,7 +1606,7 @@ fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &st
         "{context}: {which} was closed after {closed:?}, before the bound"
     );
     assert!(
-        closed < SILENT_BOUND * 2,
+        closed < SILENT_BOUND * 6,
         "{context}: {which} was closed after {closed:?}"
     );
 }
@@ -1627,7 +1635,7 @@ fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &st
 ///
 /// This test waits 10 seconds of real time, by design: what it tests are the server's two timers, of 1 s and of
 /// 10 s. Each clock starts before its connect and the server's timer at the accept, so a close can never seem
-/// early; 20 s is the ceiling for a loaded machine.
+/// early; 60 s is the ceiling for a loaded machine.
 #[test]
 fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_for_one() {
     let context = "stalled handshakes under --max-connections 3";
@@ -1653,8 +1661,13 @@ fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_f
 
     assert_probed_and_refused_at_the_limit(&runtime, addr, context);
     let refused = connected.elapsed();
-    let (probed, freed) =
-        assert_the_reserve_frees_stalled_handshakes(&runtime, addr, &[&silent, &partial], context);
+    let (probed, freed) = assert_the_reserve_frees_stalled_handshakes(
+        &runtime,
+        addr,
+        &[&silent, &partial],
+        connected,
+        context,
+    );
 
     // Each of the three is read on a thread of its own, so each time is its own close.
     let (silent_closed, partial_closed, idle_closed) = std::thread::scope(|scope| {

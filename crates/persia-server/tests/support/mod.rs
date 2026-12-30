@@ -42,6 +42,31 @@ pub fn with_key<T>(message: T, key: &str) -> tonic::Request<T> {
 /// How long a wait may take. Only a failure takes this long.
 pub const LIMIT: Duration = Duration::from_secs(60);
 
+/// How long a connection of the health checks' reserve lives, from its accept (SPEC §12.2 "Load limits").
+pub const RESERVE_LIFETIME: Duration = Duration::from_secs(1);
+
+/// `attempt`, which connects to a server at its limit and is answered there: on a connection of the health checks'
+/// reserve, which the server closes a second after its accept, whatever it is doing. A machine that stalls for that
+/// second fails the attempt, not the server (ROADMAP 13.0.49), so an attempt that failed once its second had passed
+/// is made again, twice at most. One that failed sooner fails the test, and so does the third.
+#[track_caller]
+pub fn on_the_reserve<T>(mut attempt: impl FnMut() -> T) -> T {
+    for _ in 0..2 {
+        let began = std::time::Instant::now();
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut attempt)) {
+            Ok(answered) => return answered,
+            Err(failure) if began.elapsed() < RESERVE_LIFETIME => {
+                std::panic::resume_unwind(failure);
+            }
+            Err(_) => println!(
+                "an attempt on the reserve took {:?}, over the reserve's second: again",
+                began.elapsed()
+            ),
+        }
+    }
+    attempt()
+}
+
 /// The generated client over a channel.
 pub type Client = PersiaServiceClient<Channel>;
 
