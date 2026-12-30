@@ -140,12 +140,14 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// ```
     ///
     /// # Errors
-    /// [`DatabaseError::Poisoned`]; [`DatabaseError::Container`] if the container was not opened from a path, or
-    /// the compaction fails. Before the rename, a failure leaves the old file and the database usable (a failed sync
+    /// [`DatabaseError::Poisoned`]; [`DatabaseError::Container`] if the container was not opened from a path, its file
+    /// was changed from outside (SPEC §4.5.3), or the compaction fails. Before the rename, a failure leaves the old file and the database usable (a failed sync
     /// of the old file excepted, which poisons it, SPEC §4.5); a failed directory sync after it
     /// ([`container::Error::CompactedNotDurable`]) leaves the database on the new file, poisoned.
     pub fn compact(&mut self) -> Result<Compacted, DatabaseError> {
         self.usable()?;
+        // Before a copy is written that the rename would refuse.
+        self.check_file()?;
         let result = self.compact_once();
         let n = if result.is_ok() {
             &mut self.compactions.compacted

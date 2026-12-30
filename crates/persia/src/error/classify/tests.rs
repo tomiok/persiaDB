@@ -111,6 +111,8 @@ fn container_name(error: &ContainerError) -> &'static str {
         ContainerError::Format(_) => "Format",
         ContainerError::CorruptTail { .. } => "CorruptTail",
         ContainerError::Locked => "Locked",
+        ContainerError::Moved { .. } => "Moved",
+        ContainerError::LengthChanged { .. } => "LengthChanged",
         ContainerError::AlreadyExists { .. } => "AlreadyExists",
         ContainerError::ReadOnly { .. } => "ReadOnly",
         ContainerError::Poisoned => "Poisoned",
@@ -147,6 +149,19 @@ fn container_cases() -> Vec<(ErrorCode, ContainerError)> {
             },
         ),
         (Conflict, ContainerError::Locked),
+        (
+            Conflict,
+            ContainerError::Moved {
+                path: "app.persia".into(),
+            },
+        ),
+        (
+            Corrupt,
+            ContainerError::LengthChanged {
+                end: 12_288,
+                len: 0,
+            },
+        ),
         (
             AlreadyExists,
             ContainerError::AlreadyExists {
@@ -310,7 +325,7 @@ fn storage_errors_by_kind() {
 /// The three kind tables: every class of every lower error, with its code.
 type KindTables = (
     [(FormatErrorKind, ErrorCode); 4],
-    [(ContainerErrorKind, ErrorCode); 12],
+    [(ContainerErrorKind, ErrorCode); 13],
     [(StorageErrorKind, ErrorCode); 7],
 );
 
@@ -332,6 +347,7 @@ fn kind_tables() -> KindTables {
         (C::OutOfMemory, FALLBACK),
         (C::FormatInput, FALLBACK),
         (C::Locked, Conflict),
+        (C::Moved, Conflict),
         (C::AlreadyExists, AlreadyExists),
         (C::ReadOnly, ReadOnly),
         (C::Poisoned, Poisoned),
@@ -539,11 +555,12 @@ fn every_kind_is_listed(
         | C::OutOfMemory
         | C::FormatInput
         | C::Locked
+        | C::Moved
         | C::AlreadyExists
         | C::ReadOnly
         | C::Poisoned
         | C::InvalidInput
-        | C::Encode => 12,
+        | C::Encode => 13,
     };
     let storage_count = |k: S| match k {
         S::NotFound
@@ -1388,6 +1405,12 @@ fn blob_rows() -> Vec<(ErrorCode, persia_blob::Error)> {
             B::PackReplaced {
                 opened: 1,
                 found: 2,
+            },
+        ),
+        (
+            Conflict,
+            B::PackMoved {
+                path: "app.persia.blobs".into(),
             },
         ),
         (Conflict, B::PackOfAnotherDatabase { found: [9; 16] }),

@@ -998,6 +998,12 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         }
     }
 
+    /// Refuses a write that would go to a file moved, removed, replaced, cut or grown from outside (SPEC §4.5.3).
+    /// Asked before anything of a write is logged or planned, so a refusal changes nothing and poisons nothing.
+    fn check_file(&self) -> Result<(), DatabaseError> {
+        Ok(self.wal.log().check_unchanged()?)
+    }
+
     /// Creates the collection `schema` describes, committing it at once: a record of a collection is logged only
     /// once its create is committed (SPEC §8.2.1). Returns the commit's `seq`.
     ///
@@ -1010,6 +1016,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if self.collections.contains_key(&name) {
             return Err(DatabaseError::CollectionExists { name });
         }
+        self.check_file()?;
         let memtable = new_memtable(&schema, &self.options)?;
         let mut diff = ManifestDiff::default();
         let create = CollectionDiff::Create {
@@ -1029,6 +1036,10 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// # Errors
     /// [`DatabaseError::NoSuchCollection`], [`DatabaseError::Memtable`] or [`DatabaseError::Record`] for an operation
     /// that is rejected (and not logged), [`DatabaseError::Wal`] (which poisons the database), or a failed commit.
+    /// An `Fsync` write, or one that finds its memtable full, is refused with [`DatabaseError::Container`] of
+    /// [`container::Error::Moved`] or [`container::Error::LengthChanged`] if the file was changed from outside (SPEC
+    /// §4.5.3): nothing is written or poisoned.
+    ///
     /// When reaching `durability` for the writes before a rejected one also fails, the rejection is
     /// [`DatabaseError::ThenFailed`]'s [`primary`](DatabaseError::primary) and the failed sync is added to it.
     pub fn put(
@@ -1062,7 +1073,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// # Errors
     /// As [`Database::put`]; a rejected document is [`DatabaseError::BatchRejected`], after the documents before it
     /// are made durable (and then visible). If making them durable fails too, the rejection is the
-    /// [`primary`](DatabaseError::primary) of a [`DatabaseError::ThenFailed`] that adds that failure.
+    /// [`primary`](DatabaseError::primary) of a [`DatabaseError::ThenFailed`] that adds that failure. A flush inside the
+    /// batch that is refused because the file was changed from outside (SPEC §4.5.3) ends it, and the documents before stay
+    /// as `Buffered` ones do: visible, not written.
     pub fn put_batch(
         &mut self,
         collection: &str,
@@ -1074,6 +1087,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             return Err(no_such(collection));
         }
         self.check_unheld(collection)?;
+        if durability == Durability::Fsync && !docs.is_empty() {
+            self.check_file()?;
+        }
         // A single put is logged at `durability` before it is published: nothing to hold.
         let hold = docs.len() > 1;
         let result = self.put_each(collection, docs, durability, hold);
@@ -1147,7 +1163,10 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// unless the WAL failed (the database is poisoned, and nothing is durable). A failure to reach it poisons the
     /// database ([`Self::reach`]) and is added to `error`, never replaces it ([`DatabaseError::ThenFailed`]).
     fn ended(&mut self, durability: Durability, error: DatabaseError) -> DatabaseError {
-        if self.poisoned {
+        // A flush refused because the file was changed from outside: nothing is written there (SPEC §4.5.3), so the
+        // documents before stay buffered.
+        let refused = matches!(&error, DatabaseError::Container(e) if e.is_changed_outside());
+        if self.poisoned || refused {
             return error;
         }
         match self.reach(durability) {
@@ -1172,6 +1191,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     ) -> Result<(), DatabaseError> {
         self.usable()?;
         self.check_unheld(collection)?;
+        if durability == Durability::Fsync && self.collections.contains_key(collection) {
+            self.check_file()?;
+        }
         self.flush_if_full(collection)?;
         let Self {
             wal, collections, ..
@@ -1247,7 +1269,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// Found while the commit is planned, before anything is written (the database is unchanged and usable):
     /// [`DatabaseError::Segment`] if a segment cannot be built, [`DatabaseError::ReadSegment`] if a committed one
     /// cannot be read to find the documents to tombstone (a corrupt `IdMap`: every commit touching that id fails
-    /// until the segment is repaired), [`DatabaseError::Sidecar`] if a sidecar cannot follow the current one. Any
+    /// until the segment is repaired), [`DatabaseError::Sidecar`] if a sidecar cannot follow the current one, and
+    /// [`DatabaseError::Container`] of [`container::Error::Moved`] or [`container::Error::LengthChanged`] if the file was
+    /// changed from outside (SPEC §4.5.3), also with nothing to flush. Any
     /// other error poisons the database: the commit may or may not have happened, and a reopen tells.
     pub fn commit(&mut self) -> Result<u64, DatabaseError> {
         self.usable()?;
@@ -1257,6 +1281,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
 
     /// [`Database::commit`] without the stale-hold check, for a flush inside a running batch.
     fn commit_unchecked(&mut self) -> Result<u64, DatabaseError> {
+        self.check_file()?;
         let planned = self.plan_flushes(None)?;
         if planned.is_empty() {
             return Ok(self.manifest.seq());
@@ -1294,6 +1319,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if schema == *c.schema {
             return Ok(self.manifest.seq());
         }
+        self.check_file()?;
         let memtable = new_memtable(&schema, &self.options)?;
         let mut segments = Vec::with_capacity(c.segments.len());
         for live in &c.segments {
@@ -1334,6 +1360,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if !self.collections.contains_key(name) {
             return Err(no_such(name));
         }
+        self.check_file()?;
         let planned = self.plan_flushes(Some(name))?;
         let mut diff = ManifestDiff::default();
         diff.collections

@@ -264,6 +264,12 @@ impl Drop for Dead<'_> {
     }
 }
 
+/// Whether a round was refused because the path names another file, or none (SPEC §4.5.3): nothing failed, and the
+/// next rounds ask again.
+fn refused(error: &Error) -> bool {
+    error.code() == ErrorCode::Conflict
+}
+
 /// The thread's body: rounds until a stop, then the last step ([`Inner::finish`]).
 fn run(inner: &Inner, send: &SyncSender<Result<()>>) {
     let Some(signals) = inner.signals() else {
@@ -290,12 +296,22 @@ fn run(inner: &Inner, send: &SyncSender<Result<()>>) {
         let shared = match outcome {
             Ok(more) => {
                 busy = more;
+                // The file is back at its path, and nothing was lost meanwhile: not an error of the close any more.
+                if first_error.as_ref().is_some_and(refused) {
+                    tracing::info!(path = %inner.path().display(), "the path names the database again: writing goes on");
+                    first_error = None;
+                }
                 Ok(())
             }
             Err(error) => {
                 stopped |= error.code() == ErrorCode::Poisoned;
+                // What waits for the file to come back is still to do.
+                busy |= refused(&error);
                 let shared = Err((error.code(), error.message().to_owned()));
-                if first_error.is_none() {
+                if first_error
+                    .as_ref()
+                    .is_none_or(|first| refused(first) && !refused(&error))
+                {
                     tracing::error!(path = %inner.path().display(), %error, "a background commit or merge failed");
                     first_error = Some(error);
                 }
@@ -307,6 +323,8 @@ fn run(inner: &Inner, send: &SyncSender<Result<()>>) {
         }
     }
     let last = inner.finish();
+    // The final commit checked the file too: a refusal before it that it did not meet is over.
+    let first_error = first_error.filter(|first| last.is_err() || !refused(first));
     let result = match (first_error, last) {
         (Some(first), Err(last)) => {
             tracing::error!(path = %inner.path().display(), error = %last, "the final commit failed too");

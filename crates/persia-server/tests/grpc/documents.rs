@@ -355,8 +355,8 @@ fn a_read_only_node_gets_and_refuses_delete() {
 /// wrote. No block cache, so that the read goes to the file. Unix only: whether Windows lets a file be cut under a
 /// database that holds it open is not known.
 ///
-/// What the close of a cut file answers is not this test's (ROADMAP 13.0.26): the stop is sent, `serve` must
-/// return, and its result is not judged.
+/// The close makes a commit, which finds the file cut and is refused, so `serve` returns its error (SPEC §4.5.3; ROADMAP
+/// 13.0.26).
 #[cfg(unix)]
 #[test]
 fn a_get_whose_segment_bytes_are_gone_answers_data_loss() {
@@ -439,6 +439,7 @@ fn a_get_whose_segment_bytes_are_gone_answers_data_loss() {
 
     drop(client);
     served.stop.send(()).unwrap();
-    // `serve` returned; what it returned is the close of a cut file.
-    let _closed: anyhow::Result<()> = served.runtime.within(LIMIT, served.serving).unwrap();
+    let closed: anyhow::Result<()> = served.runtime.within(LIMIT, served.serving).unwrap();
+    let closed = format!("{:#}", closed.unwrap_err());
+    assert!(closed.contains("cut or grown from outside"), "{closed}");
 }

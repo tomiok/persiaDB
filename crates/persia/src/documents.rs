@@ -76,7 +76,10 @@ impl Collection {
     /// size or chunk size, SPEC §9.6);
     /// [`ErrorCode::ReadOnly`](crate::ErrorCode::ReadOnly), [`ErrorCode::Closed`](crate::ErrorCode::Closed);
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) if the log cannot be written, after which every write fails with
-    /// [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned).
+    /// [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned); with nothing written and nothing stopped (SPEC §4.5.3),
+    /// [`ErrorCode::Conflict`](crate::ErrorCode::Conflict) if the path no longer names the database's file and
+    /// [`ErrorCode::Corrupt`](crate::ErrorCode::Corrupt) if that was cut or grown from outside. A `Buffered` or `Async`
+    /// write meets the last two only when its memtable is full.
     pub fn put(&self, doc: &Document) -> Result<()> {
         let durability = self.durability();
         self.db.write("put a document", |db| {
@@ -350,7 +353,9 @@ impl Db {
     /// # Errors
     /// [`ErrorCode::ReadOnly`](crate::ErrorCode::ReadOnly), [`ErrorCode::Closed`](crate::ErrorCode::Closed);
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) or [`ErrorCode::Corrupt`](crate::ErrorCode::Corrupt) if the commit
-    /// fails, after which every write may fail with [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned).
+    /// fails, after which every write may fail with [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned);
+    /// [`ErrorCode::Conflict`](crate::ErrorCode::Conflict), with nothing written, if the path no longer names the database's
+    /// file (SPEC §4.5.3).
     pub fn commit(&self) -> Result<()> {
         self.inner.commit()
     }

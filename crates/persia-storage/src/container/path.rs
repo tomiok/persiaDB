@@ -252,6 +252,43 @@ impl<F: ContainerFile + 'static> Container<F> {
         self.location.as_ref().map(|l| l.path.as_path())
     }
 
+    /// Checks, before a write, that nothing outside Persia took the file away or changed its length (SPEC §4.5.3): the
+    /// path still names this file, if the container was opened by path, and the file ends at [`Container::end`].
+    /// Nothing is written and the handle stays as it is, so a writer refused here may ask again.
+    ///
+    /// Not part of [`Container::append`] or [`Container::commit`]: the writer asks once, before the first of the writes
+    /// that belong together, since a refusal between them would leave part of a commit.
+    ///
+    /// ```
+    /// use persia_storage::container::{Container, Error};
+    ///
+    /// # let dir = tempfile::tempdir()?;
+    /// # let path = dir.path().join("app.persia");
+    /// let writer = Container::create(&path)?;
+    /// writer.check_unchanged()?;
+    /// std::fs::rename(&path, path.with_extension("moved"))?;
+    /// assert!(matches!(writer.check_unchanged(), Err(Error::Moved { .. })));
+    /// std::fs::rename(path.with_extension("moved"), &path)?;
+    /// writer.check_unchanged()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// [`Error::Moved`] or [`Error::LengthChanged`]. An error of the check itself (the path cannot be looked up for
+    /// another reason than that it names nothing) is no answer, and no error: the write that follows meets the file
+    /// system itself.
+    pub fn check_unchanged(&self) -> Result<()> {
+        if let Some(Location { vfs, path, .. }) = &self.location
+            && matches!(vfs.same_file(&self.file, path), Ok(false))
+        {
+            return Err(Error::Moved { path: path.clone() });
+        }
+        match self.file.file_len() {
+            Ok(len) if len != self.end => Err(Error::LengthChanged { end: self.end, len }),
+            _ => Ok(()),
+        }
+    }
+
     /// Opens the same container again, read-only and recovered anew (SPEC §4.5.1): what a later read-only open would
     /// find, for a reader that follows a writer's commits (ROADMAP 6.6.6). A container opened by path is reopened at
     /// that path on the same file system, so it follows a compaction that renamed a new file over it (SPEC §4.6); the
@@ -308,8 +345,8 @@ impl<F: ContainerFile + 'static> Container<F> {
     /// to the new file, poisoned.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if the container was not opened from a path or the path names another file,
-    /// [`Error::CompactedNotDurable`], and the errors of [`Container::compact_into`].
+    /// [`Error::InvalidInput`] if the container was not opened from a path, [`Error::Moved`] if the path names another
+    /// file or none, [`Error::CompactedNotDurable`], and the errors of [`Container::compact_into`].
     pub fn compact(
         &mut self,
         live: &[Range<u64>],
@@ -346,10 +383,7 @@ impl<F: ContainerFile + 'static> Container<F> {
         // Never rename over a path that no longer names this file (replaced from outside): that file is not ours.
         let renamed = match vfs.same_file(&self.file, &path) {
             Ok(true) => vfs.rename(&temp, &path).map_err(Error::io("rename")),
-            Ok(false) => Err(Error::InvalidInput(format!(
-                "{} no longer names this container",
-                path.display()
-            ))),
+            Ok(false) => Err(Error::Moved { path: path.clone() }),
             Err(err) => Err(Error::io("stat")(err)),
         };
         if let Err(err) = renamed {

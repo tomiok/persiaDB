@@ -553,8 +553,8 @@ mod tests {
             lines[0].contains(&cause),
             "the whole embedded message: {lines:#?}"
         );
-        // What the close of a cut file answers is not this test's: ROADMAP 13.0.26.
-        drop(db);
+        let closed = db.close().unwrap_err();
+        assert_eq!(closed.code(), ErrorCode::Corrupt, "{closed}");
     }
 
     #[test]

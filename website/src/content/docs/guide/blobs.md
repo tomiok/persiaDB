@@ -120,6 +120,8 @@ The upload and the blob are pinned while the call runs, so garbage collection ca
 
 A crash after the bind and before the document is logged leaves an orphan. No document points at it, and `persia gc` deletes it. A `Blob::Stored` reference the store does not hold is `ErrorCode::NotFound`. One that names a stored blob with another `size` or `chunk_size` is `ErrorCode::InvalidArgument` (SPEC §9.6): the reference is the caller's input. Either way nothing is logged. A document that carries a reference set by hand (`Document::set_blob_ref`) is put as `Blob::Stored`, with the same checks (ADR-0063 item 5).
 
+A pack that was moved, removed, or replaced while the database is open takes no new blobs (`ErrorCode::Conflict`) until it is back; nothing is poisoned.
+
 A failed write or sync of the pack poisons it: later blob writes fail with `ErrorCode::Poisoned` until the database is closed and opened again, and recovery decides what survived. Blobs are still read, and documents and commits are still written. `Db::is_poisoned` is `true`.
 
 ## Local pack file

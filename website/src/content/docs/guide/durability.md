@@ -63,6 +63,8 @@ These are methods of `persia::Collection` and `persia::Db`.
 
 A commit builds every segment before it writes anything, so a failure there changes nothing. A failed write, sync, or commit after that poisons the database (`ErrorCode::Poisoned`): the commit may or may not have happened, and a reopen tells.
 
+Do not move, remove, replace, or cut the file of an open database. If it happens, the database stops writing rather than acknowledge writes into a file nobody can open: an `Fsync` write, a commit, and a schema change fail with `ErrorCode::Conflict` (`ErrorCode::Corrupt` for a cut file), reads go on, and `Db::close` reports it. Nothing is poisoned: move the file back and writing goes on. `Buffered` and `Async` writes are not checked until the next commit. A write acknowledged just before the file was removed is lost with it (SPEC §4.5.3).
+
 You do not have to call `commit`. A read-write `Db` commits on its own maintenance thread (SPEC §8.2, ADR-0064): when a collection's writes have paused for `OpenOptions::idle_flush` (10 seconds by default), and when its first unflushed write is `commit_interval` old (60 seconds) while writes never pause. A memtable that reaches `memtable_bytes` (64 MiB) is committed by the next maintenance round, or by the next write to that collection if that write comes first: the `put`, `put_batch`, or `delete` makes the commit itself before it applies its operation (a batch can commit part of itself this way). `Db::close` commits what is left. A commit only bounds what a later open replays: a write is as durable as its `Durability`, committed or not.
 
 ## What is visible after a write

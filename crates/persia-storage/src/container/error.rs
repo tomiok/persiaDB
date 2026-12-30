@@ -86,6 +86,25 @@ pub enum Error {
     /// OS may have dropped the data). Every later write fails; reopening runs recovery, which decides what survived.
     #[error("an earlier write or sync of the container failed; reopen it to recover")]
     Poisoned,
+    /// The path this container was opened at names no file, or another one: it was moved, removed or replaced from
+    /// outside while a writer had it open (SPEC §4.5.3). Nothing was written, and the handle is not poisoned: it
+    /// writes again once the path names its file.
+    #[error("{} no longer names this container: it was moved, removed or replaced from outside", path.display())]
+    Moved {
+        /// The canonical path of the open.
+        path: PathBuf,
+    },
+    /// The file does not end where this container's frames do: it was cut or grown from outside while a writer had it
+    /// open (SPEC §4.5.3). Nothing was written, and the handle is not poisoned.
+    #[error(
+        "the container's frames end at {end} and its file at {len}: it was cut or grown from outside"
+    )]
+    LengthChanged {
+        /// Where the frames end.
+        end: u64,
+        /// The file's length now.
+        len: u64,
+    },
     /// The caller passed an argument the container cannot accept.
     #[error("invalid argument: {0}")]
     InvalidInput(String),
@@ -120,7 +139,8 @@ pub enum ErrorKind {
     Io,
     /// [`Error::CompactedNotDurable`]: a compaction's rename may not be durable, and the handle is poisoned.
     CompactedNotDurable,
-    /// The stored bytes are corrupt: [`Error::CorruptTail`], or [`Error::Format`] of a corruption.
+    /// The stored bytes are corrupt: [`Error::CorruptTail`], [`Error::LengthChanged`], or [`Error::Format`] of a
+    /// corruption.
     Corrupt,
     /// [`Error::Format`] of a valid input of a format or feature this build does not read.
     Unsupported,
@@ -130,6 +150,8 @@ pub enum ErrorKind {
     FormatInput,
     /// [`Error::Locked`]: another handle holds the writer lock.
     Locked,
+    /// [`Error::Moved`]: the path names no file, or another one.
+    Moved,
     /// [`Error::AlreadyExists`].
     AlreadyExists,
     /// [`Error::ReadOnly`].
@@ -148,7 +170,7 @@ impl Error {
         match self {
             Self::Io { .. } => ErrorKind::Io,
             Self::CompactedNotDurable { .. } => ErrorKind::CompactedNotDurable,
-            Self::CorruptTail { .. } => ErrorKind::Corrupt,
+            Self::CorruptTail { .. } | Self::LengthChanged { .. } => ErrorKind::Corrupt,
             Self::Format(e) => match e.kind() {
                 persia_format::ErrorKind::Corrupt => ErrorKind::Corrupt,
                 persia_format::ErrorKind::Unsupported => ErrorKind::Unsupported,
@@ -156,6 +178,7 @@ impl Error {
                 persia_format::ErrorKind::InvalidInput => ErrorKind::FormatInput,
             },
             Self::Locked => ErrorKind::Locked,
+            Self::Moved { .. } => ErrorKind::Moved,
             Self::AlreadyExists { .. } => ErrorKind::AlreadyExists,
             Self::ReadOnly { .. } => ErrorKind::ReadOnly,
             Self::Poisoned => ErrorKind::Poisoned,
@@ -169,9 +192,15 @@ impl Error {
     pub fn is_corruption(&self) -> bool {
         match self {
             Self::Format(err) => err.is_corruption(),
-            Self::CorruptTail { .. } => true,
+            Self::CorruptTail { .. } | Self::LengthChanged { .. } => true,
             _ => false,
         }
+    }
+
+    /// Whether [`Container::check_unchanged`](super::Container::check_unchanged) refused a write: the file was moved,
+    /// removed, replaced, cut or grown from outside. Nothing was written.
+    pub fn is_changed_outside(&self) -> bool {
+        matches!(self, Self::Moved { .. } | Self::LengthChanged { .. })
     }
 
     pub(super) fn io(op: &'static str) -> impl FnOnce(io::Error) -> Self {
@@ -251,6 +280,13 @@ mod tests {
                 Error::Format(persia_format::Error::OutOfBounds { index: 1, len: 0 }),
             ),
             (ErrorKind::Locked, Error::Locked),
+            (
+                ErrorKind::Moved,
+                Error::Moved {
+                    path: PathBuf::from("x"),
+                },
+            ),
+            (ErrorKind::Corrupt, Error::LengthChanged { end: 9, len: 4 }),
             (
                 ErrorKind::AlreadyExists,
                 Error::AlreadyExists {

@@ -682,12 +682,14 @@ waits for its turn among the writes, for the next message of its `Put` stream or
 then `DEADLINE_EXCEEDED`; a write
 or a read that has started is never cut by it), the flags of TLS and authentication below, and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
-is 200 while the process serves and 503 after a call was answered `PERSIA_POISONED` (13.0.43: the server needs a
+is 200 while the process serves and 503 once the database or its blob pack is poisoned (13.0.43, 13.0.46: the server needs a
 restart; where a full or broken disk is the cause, the restarted server is poisoned again), and `GET /readyz` is 200
-while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
-`PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
+while the server serves calls and 503 while the database opens, once the stop began, and once the database is poisoned. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
 it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
 then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once.
+A database file that is moved, removed or replaced under the server is not written: writes are refused with `ABORTED` and
+`PERSIA_CONFLICT` until it is back, reads go on, both checks stay 200, and a stop meanwhile exits with status 1 (13.0.26;
+SPEC §4.5.3).
 
 TLS and authentication are off until their flags are given (13.0.11; SPEC §12.3, ADR-0080), and each file is read
 once, at the start: a change needs a restart. `--tls-cert <PATH>` and `--tls-key <PATH>` (PEM, both or neither) make

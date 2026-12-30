@@ -583,8 +583,8 @@ fn a_failed_automatic_compaction_does_not_fail_the_merge_step() {
     assert_docs(&db, &docs, &[], "reopened");
 }
 
-/// On the real file system: compaction by path, a reopen, and a compaction that fails before its rename (the path
-/// no longer names the database) leaves the database writable.
+/// On the real file system: compaction by path, a reopen, and a file moved away under its writer (SPEC §4.5.3): writes
+/// and a compaction are refused, no temporary file is made, and the database writes on once the file is back.
 #[test]
 fn compaction_works_on_the_real_file_system() {
     let dir = tempfile::tempdir().unwrap();
@@ -606,16 +606,19 @@ fn compaction_works_on_the_real_file_system() {
     let mut db = Database::open(&path, options(false)).unwrap();
     assert_docs(&db, &docs, &[], "reopened");
 
-    // Moved away from under the writer: the rename is refused, and the database writes on (into the moved file).
+    let moved_away =
+        |e: DatabaseError| matches!(e, DatabaseError::Container(ContainerError::Moved { .. }));
     let moved = dir.path().join("moved.persia");
     std::fs::rename(&path, &moved).unwrap();
-    db.put("a", &doc("r", "x"), Durability::Fsync).unwrap();
-    db.commit().unwrap();
-    let err = db.compact().unwrap_err();
-    assert!(matches!(err, DatabaseError::Container(_)), "{err:?}");
-    assert_eq!(db.compaction_stats().failed, 1);
+    let refused = db.put("a", &doc("r", "x"), Durability::Fsync);
+    assert!(moved_away(refused.unwrap_err()));
+    assert!(moved_away(db.commit().unwrap_err()));
+    assert!(moved_away(db.compact().unwrap_err()));
+    assert_docs(&db, &docs, &[], "moved away");
+    std::fs::rename(&moved, &path).unwrap();
     db.put("a", &doc("r", "y"), Durability::Fsync).unwrap();
     db.commit().unwrap();
+    std::fs::rename(&path, &moved).unwrap();
     docs.insert("r".into(), "y".into());
     drop(db);
     // On Windows the writer lock is a file beside the container (ADR-0021), named after it.

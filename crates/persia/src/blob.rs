@@ -120,8 +120,8 @@ impl Db {
     /// [`ErrorCode::InvalidArgument`] for options SPEC §9.1 refuses, or bytes that do not match `expected_id` or
     /// `expected_size`; [`ErrorCode::Io`] when the reader or the pack fails; [`ErrorCode::Poisoned`] once a
     /// failed write stopped the pack, until the database is opened again (documents are written as before);
-    /// [`ErrorCode::Corrupt`] when the pack was cut or grown from outside: nothing is written; [`ErrorCode::Transient`] when the
-    /// outcome is unknown (storing again is safe: blobs are content-addressed); [`ErrorCode::ReadOnly`],
+    /// [`ErrorCode::Corrupt`] when the pack was cut or grown from outside, and [`ErrorCode::Conflict`] when it was moved,
+    /// removed or replaced: nothing is written; [`ErrorCode::Transient`] when the outcome is unknown (storing again is safe: blobs are content-addressed); [`ErrorCode::ReadOnly`],
     /// [`ErrorCode::Closed`].
     pub fn put_blob(&self, reader: impl Read, options: &PutBlobOptions) -> Result<BlobRef> {
         let (blob_ref, _pins) = self

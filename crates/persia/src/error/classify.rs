@@ -65,7 +65,8 @@ fn container_kind(kind: ContainerErrorKind) -> ErrorCode {
     match kind {
         ContainerErrorKind::Corrupt => ErrorCode::Corrupt,
         ContainerErrorKind::Unsupported => ErrorCode::Unsupported,
-        ContainerErrorKind::Locked => ErrorCode::Conflict,
+        // Another writer's lock, or another's file (or none) at the path (SPEC §4.5.3).
+        ContainerErrorKind::Locked | ContainerErrorKind::Moved => ErrorCode::Conflict,
         ContainerErrorKind::AlreadyExists => ErrorCode::AlreadyExists,
         ContainerErrorKind::ReadOnly => ErrorCode::ReadOnly,
         ContainerErrorKind::Poisoned => ErrorCode::Poisoned,
@@ -374,6 +375,7 @@ impl Classified for persia_blob::Error {
             // Another writer's bytes or lock, or a pack that is not this database's any more.
             Self::StagedChunkConflict { .. }
             | Self::PackReplaced { .. }
+            | Self::PackMoved { .. }
             | Self::PackOfAnotherDatabase { .. }
             | Self::PackLocked => ErrorCode::Conflict,
             // Binding again is safe (the blob is content-addressed), unless the store stopped writing.

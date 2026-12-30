@@ -179,6 +179,8 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// poisoning ([`Database::compaction_stats`]).
     pub fn merge_step(&mut self) -> Result<Vec<MergeOutcome>, DatabaseError> {
         self.usable()?;
+        // Before a finished merge is taken or a new one planned: refused, the merges in flight wait (SPEC §4.5.3).
+        self.check_file()?;
         let mut outcomes = Vec::new();
         while let Some(finished) = self.next_released() {
             outcomes.push(self.commit_merge(finished)?);

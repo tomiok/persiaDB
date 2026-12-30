@@ -835,3 +835,29 @@ learn of a poisoned database but to write. Approved by the owner on 2026-12-30 (
 4. The alternative for the server alone was to take a write's `Io` for the sign. It would miss the background commit,
    and an `Io` that poisons nothing (a read's, a refused rename's) would have failed the checks.
 5. Additive: one line of `crates/persia/public-api.txt` for `Db` and one for `AsyncDb`, a minor release, each with a doctest.
+
+## Amendment (2026-12-30): a file changed under its writer is `Conflict` or `Corrupt` (ROADMAP 13.0.26)
+
+A database whose file was removed, moved or replaced went on acknowledging `Fsync` writes into the open file, which no
+path named, and closed with success; a file cut under its writer was appended to past the cut, and the next open
+refused it. Approved by the owner on 2026-12-30 (part 42); the rule is SPEC §4.5.3:
+
+1. **Refused, not poisoned.** The writer compares the path's file with its own, and the file's length with the end of its
+   frames, before the first write of an `Fsync` operation, a commit, a schema change, a merge round and a compaction. No
+   write failed, so nothing is in doubt: the database goes on where it was once the file is back. Poisoning would have
+   turned a `mv` that is undone a second later into a restart, and under an orchestrator (`/livez`) into a restart that
+   creates an empty database where the file was removed.
+2. **Two codes.** A path that names another file, or none, is `Conflict`: someone else has the database's place, as with a
+   second writer or a refused refresh. A wrong length is `Corrupt`: bytes of the file are gone, or are nobody's. No new
+   code: `persia_blob::Error::PackMoved` and `persia_storage::container::Error::Moved` map to the first.
+3. **Not inside the container's `append` and `commit`.** A refusal between the writes of one commit would leave a part of it.
+   The engine asks once, before it plans.
+4. **Asked at each such write, not on a timer.** Measured on Linux (ext4 and tmpfs): about 2 µs for the path and 0.6 µs
+   for the length, beside a sync of 1.2 ms at the median (ext4). `Buffered` and `Async` writes (0.8 and 3 µs) are not
+   checked: their levels do not promise that the write lasts, and the commit that follows is. The cost on Windows, which
+   opens the path to read its identity, is UNVERIFIED.
+5. **A canonical path is part of an open database.** Renaming its directory, or changing the process's root, refuses writes
+   though the file is intact. Accepted by the owner: following the file instead would need its path from the handle,
+   which not every platform gives.
+6. **The close reports it**, and a background commit that was refused is forgotten once a later one succeeds: the close
+   answers for the state it leaves.

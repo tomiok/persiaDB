@@ -51,6 +51,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
 const PACK: &str = "/db/app.persia.blobs";
+const ASIDE: &str = "/db/aside";
 /// The pack's writer lock file beside it (ROADMAP 9.2.15), created by the first read-write open.
 const LOCK: &str = "/db/app.persia.blobs.lock";
 
@@ -933,4 +934,31 @@ fn a_rewrite_keeps_the_writer_lock_through_the_swap() {
     drop(store);
     let reopened = open(&fs, PackMode::ReadWrite).unwrap();
     assert_eq!(read_all(&reopened, &kept).unwrap(), b"kept by the mark");
+}
+
+/// A rewrite of a pack that was moved away or replaced (SPEC §9.3, §4.5.3; ROADMAP 13.0.26) is refused at its rename, takes
+/// its copy away, leaves the file at the path alone and does not poison: nothing was renamed, so nothing is in doubt.
+#[test]
+fn a_rewrite_of_a_moved_pack_is_refused_and_does_not_poison() {
+    let (pack, aside) = (Path::new(PACK), Path::new(ASIDE));
+    for replaced in [false, true] {
+        let (fs, store, mark, blobs) = crash_fixture();
+        fs.rename(pack, aside).unwrap();
+        if replaced {
+            let other = fs.create_new(pack).unwrap();
+            other.write_all_at(b"another", 0).unwrap();
+        }
+        let files = fs.files();
+        let e = sweep(&store, &mark, &Pins::default(), 0.0).unwrap_err();
+        assert!(matches!(e, Error::PackMoved { .. }), "{e:?}");
+        assert!(!store.is_poisoned());
+        assert!(fs.files() == files, "the copy is gone, the rest as it was");
+        fs.rename(aside, pack).unwrap();
+        sweep(&store, &mark, &Pins::default(), 0.0).unwrap();
+        for (data, m, kept) in blobs.values() {
+            if *kept {
+                assert_eq!(&read_all(&store, m).unwrap(), data);
+            }
+        }
+    }
 }

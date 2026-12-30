@@ -127,6 +127,13 @@ pub enum Error {
         /// The generation the path holds now.
         found: u64,
     },
+    /// The path of the pack a writer has open names no file, or another one: it was moved, removed or replaced from
+    /// outside (SPEC §9.3, §4.5.3). Nothing was written, and the handle is not poisoned.
+    #[error("{} no longer names this blob pack: it was moved, removed or replaced from outside", path.display())]
+    PackMoved {
+        /// The pack's path.
+        path: std::path::PathBuf,
+    },
     /// The pack's header names another database than the one opening it (its `db_uuid` differs from the
     /// container's): a pack copied beside another database's container. Its blobs are not this database's.
     #[error("the blob pack belongs to another database")]

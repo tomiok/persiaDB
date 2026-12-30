@@ -40,6 +40,7 @@ use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use proptest::prelude::*;
 
 const PACK: &str = "/db/app.persia.blobs";
+const ASIDE: &str = "/db/aside";
 /// The pack's writer lock file beside it (ROADMAP 9.2.15), created by the first read-write open.
 const LOCK: &str = "/db/app.persia.blobs.lock";
 
@@ -1185,4 +1186,53 @@ fn a_symlink_named_like_a_temporary_file_is_not_swept() {
             .is_symlink()
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"not the pack's");
+}
+
+/// SPEC §9.3, §4.5.3 (ROADMAP 13.0.26): a pack whose path names no file, or another one, is not appended to, at a stage or
+/// at a bind. The refusal writes nothing and does not poison; once the path names the pack again, writes go on.
+#[test]
+fn a_pack_moved_or_replaced_is_not_written() {
+    let (pack, aside) = (Path::new(PACK), Path::new(ASIDE));
+    for replaced in [false, true] {
+        for staged in [false, true] {
+            let ctx = format!("replaced {replaced}, staged {staged}");
+            let fs = sim();
+            let store = open(&fs, PackMode::ReadWrite).unwrap();
+            let bound = store_blob(&store, b"the first", 64, 1);
+            let second = b"the second blob";
+            let m = manifest_of(second, 64, 2);
+            if staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            fs.rename(pack, aside).unwrap();
+            if replaced {
+                let other = fs.create_new(pack).unwrap();
+                other.write_all_at(b"another", 0).unwrap();
+            }
+            let (files, mutations) = (fs.files(), fs.mutations());
+            for _ in 0..2 {
+                let refused = if staged {
+                    store.bind(&m).map(drop)
+                } else {
+                    stage_all(&store, &m, second)
+                };
+                assert!(
+                    matches!(&refused, Err(Error::PackMoved { path }) if path == pack),
+                    "{ctx}: {refused:?}"
+                );
+                assert!(!store.is_poisoned(), "{ctx}");
+            }
+            assert_eq!(fs.mutations(), mutations, "{ctx}: a refusal wrote");
+            assert!(fs.files() == files, "{ctx}");
+            assert_eq!(read_all(&store, &bound).unwrap(), b"the first", "{ctx}");
+            fs.rename(aside, pack).unwrap();
+            if !staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            assert_eq!(store.bind(&m).unwrap(), BindOutcome::Bound, "{ctx}");
+            drop(store);
+            let store = open(&fs.crash(CrashLoss::Nothing), PackMode::ReadWrite).unwrap();
+            assert_eq!(read_all(&store, &m).unwrap(), second, "{ctx}");
+        }
+    }
 }

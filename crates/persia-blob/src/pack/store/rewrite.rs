@@ -349,10 +349,15 @@ impl<F: ContainerFile + 'static> PackStore<F> {
                 .vfs
                 .rename(&written.temp, &self.path)
                 .map_err(io_err("rename")),
-            Ok(false) => Err(Error::PackIo {
-                op: "rename",
-                source: io::Error::other("the path no longer names this pack"),
-            }),
+            // Nothing was renamed, so nothing is in doubt: the handle goes on (SPEC §9.3).
+            Ok(false) => {
+                let temp = written.temp.clone();
+                drop(written);
+                let moved = Error::PackMoved {
+                    path: self.path.clone(),
+                };
+                return Err(self.discard(&temp, moved));
+            }
             Err(e) => Err(io_err("stat")(e)),
         };
         if let Err(e) = renamed {

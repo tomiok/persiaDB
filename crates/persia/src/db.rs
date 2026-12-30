@@ -306,7 +306,8 @@ impl Db {
     /// flight and releases the writer lock, so the next open succeeds at once (ADR-0064). It waits for that without
     /// limit, behind a write another thread is making and behind a blob upload in flight (whose bytes are stored
     /// before its document takes the writer). Returns the first error: the first failure of a background
-    /// commit or merge since the open, else the final commit's. The database is closed either way, and every
+    /// commit or merge since the open, else the final commit's. A background commit that was refused because the file was
+    /// moved away does not count once the file is back (SPEC §4.5.3). The database is closed either way, and every
     /// handle on it fails with [`ErrorCode::Closed`] from then on.
     ///
     /// Dropping a `Db` makes the same request but waits at most 5 seconds and cannot report an error (it is
@@ -329,7 +330,9 @@ impl Db {
     /// # Errors
     /// [`ErrorCode::Poisoned`] if a write had failed and stopped the writer, or a thread panicked while it wrote
     /// (nothing more was committed); otherwise as a background commit or the final commit failed:
-    /// [`ErrorCode::Io`], [`ErrorCode::Corrupt`].
+    /// [`ErrorCode::Io`], [`ErrorCode::Corrupt`], and [`ErrorCode::Conflict`] if the path no longer names the file that is
+    /// open: what `Fsync` writes acknowledged is in that file, wherever it was moved, and lost if it was removed (SPEC
+    /// §4.5.3).
     pub fn close(self) -> Result<()> {
         self.inner.shut_down(None)
     }
@@ -384,7 +387,8 @@ impl Db {
     /// Whether the database stopped writing until it is opened again (SPEC §8.4): a write, sync or commit of the database
     /// or of its blob pack failed, or a write panicked. The call that failed said so with its own error (an
     /// [`ErrorCode::Io`], say); writes of the file that failed answer [`ErrorCode::Poisoned`] from then on, and reads go
-    /// on. Close the database and open it again: recovery decides what survived.
+    /// on. Close the database and open it again: recovery decides what survived. A write refused because the file was moved,
+    /// removed, replaced or cut from outside (SPEC §4.5.3) failed nothing, and does not count.
     ///
     /// True before the call that failed returns, and also after a background commit or merge that failed, which no
     /// call reports before [`Db::close`]: a program that writes rarely, or a health check, can ask here. False on a

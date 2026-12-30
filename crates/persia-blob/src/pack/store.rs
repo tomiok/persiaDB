@@ -738,6 +738,20 @@ impl<F: ContainerFile> Pack<F> {
     }
 }
 
+impl<F: ContainerFile + 'static> PackStore<F> {
+    /// Fails if the pack was moved, removed, replaced, cut or grown from outside (SPEC §9.3, §4.5.3): asked before an
+    /// append. Nothing was written, and the handle goes on.
+    fn check_file(&self, pack: &Pack<F>) -> Result<()> {
+        // An error of the look-up itself is no answer: the append meets the file system.
+        if matches!(self.vfs.same_file(&pack.file, &self.path), Ok(false)) {
+            return Err(Error::PackMoved {
+                path: self.path.clone(),
+            });
+        }
+        pack.check_length()
+    }
+}
+
 impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
     fn stage_chunk(&self, upload_id: UploadId, index: u32, bytes: &[u8]) -> Result<()> {
         let mut w = self.writer(None)?;
@@ -754,7 +768,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (offset, end, head) = {
             let inner = self.read();
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
-            pack.check_length()?;
+            self.check_file(pack)?;
             let (frame, head) = encode_chunk(pack.take_seq()?, upload_id, index, bytes)?;
             let offset = pack.end;
             let end = offset
@@ -823,7 +837,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (frame, log_end) = {
             let inner = self.read();
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
-            pack.check_length()?;
+            self.check_file(pack)?;
             prepare_index(pack, manifest, &chunks)?
         };
         let committed = {
