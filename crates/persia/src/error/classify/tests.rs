@@ -196,7 +196,7 @@ fn container_errors_by_variant() {
         assert_eq!(DatabaseError::Container(error).code(), expected, "{shown}");
     }
     // Every variant but the one that cannot be built here (see `container_cases`).
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 12);
     assert!(!seen.contains("CompactedNotDurable"));
     for (expected, error) in container_cases() {
         let shown = crate::error::causes(&error);
@@ -406,7 +406,7 @@ fn no_storage_kind_gets_a_callers_code() {
     for (kind, _) in storages {
         codes.push((format!("storage {kind:?}"), storage_kind(kind)));
     }
-    assert_eq!(codes.len(), 4 + 12 + 7);
+    assert_eq!(codes.len(), 4 + 13 + 7);
     for (class, code) in &codes {
         assert!(
             !matches!(code, NotFound | InvalidArgument | Limit | Cancelled),

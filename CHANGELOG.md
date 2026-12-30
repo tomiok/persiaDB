@@ -407,11 +407,17 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   `Db::close`; `persia-server` answers `ABORTED` with `PERSIA_CONFLICT`, or `DATA_LOSS` with `PERSIA_CORRUPT`, and exits with
   status 1. Until now such writes were acknowledged into a file that no path named, and were gone with it. Nothing is
   poisoned: reads go on, `/livez` and `/readyz` stay 200, and writing goes on once the file is back. `Buffered` and
-  `Async` writes are checked at the next commit. `put_blob` checks the blob pack the same way. This also refuses writes
+  `Async` writes are checked at the next commit. `put_blob` checks the blob pack the same way, and the database's file
+  before the first blob creates the pack; a pack that someone put at its path before is a `Conflict` and is left alone
+  (it was `Io`, and poisoned the pack). This also refuses writes
   after the directory of an open database was renamed, or the process changed its root: the path of the open names
   nothing then.
 - A compaction of a container that its path no longer names fails as `container::Error::Moved` (was
-  `Error::InvalidInput`), before it writes its copy (ROADMAP 13.0.26). `persia-storage` and `persia-blob` have new error variants:
+  `Error::InvalidInput`); `persia_engine`'s `Database::compact`, which `persia compact` uses, fails before it writes
+  its copy (ROADMAP 13.0.26). A compaction whose
+  rename reports an error, though the path does not name the old file any more, stops the writer until the database is
+  opened again (SPEC §4.6): it went on writing the old file, which nothing named. `persia-storage` and `persia-blob`
+  have new error variants:
   `container::Error::Moved` and `LengthChanged`, `persia_blob::Error::PackMoved`; and `Container::check_unchanged`.
 - A blob pack or a database file that was cut from outside reads as `Corrupt` everywhere (ROADMAP 13.0.33; SPEC §9.3):
   `get_blob` of a blob whose bytes are gone was `ErrorCode::Io`, and is `ErrorCode::Corrupt`; `GetBlob` of

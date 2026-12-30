@@ -23,10 +23,12 @@ mod chain;
 mod pack_support;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use chain::chain;
+use pack_support::Lossy;
 use persia_blob::{
     BindOutcome, BlobManifest, BlobStore, ChunkSize, Error, PackMode, PackStore, UploadId,
     blob_id_of, read_range,
@@ -649,11 +651,11 @@ fn a_failed_creation_leaves_no_temporary_file_and_can_be_retried() {
     }
 }
 
-/// The cleanup of a creation the process survives: a link that finds the name taken removes its temporary file and
-/// stops the handle; a reopen finds the other pack. No second writer of this version can put it there, since the
+/// The cleanup of a creation the process survives: a link that finds the name taken removes its temporary file and is
+/// refused as moved, without stopping the handle (ROADMAP 13.0.26); a reopen finds the other pack. No second writer of this version can put it there, since the
 /// writer lock beside the pack is held before any pack exists (ROADMAP 9.2.15): here the file is planted.
 #[test]
-fn a_failed_link_removes_its_temporary_file_and_poisons() {
+fn a_pack_put_at_the_path_before_the_first_blob_is_refused_and_left_alone() {
     let elsewhere = sim();
     let first = store_blob(
         &open(&elsewhere, PackMode::ReadWrite).unwrap(),
@@ -669,16 +671,20 @@ fn a_failed_link_removes_its_temporary_file_and_poisons() {
         .unwrap();
     planted.sync_data().unwrap();
     fs.sync_dir(Path::new("/db")).unwrap();
-    let err = late.stage_chunk(UploadId::new(2), 0, b"x").unwrap_err();
-    assert!(matches!(err, Error::PackIo { .. }), "{err:?}");
-    assert!(late.is_poisoned());
+    let before = fs.read(Path::new(PACK)).unwrap();
+    for _ in 0..2 {
+        let err = late.stage_chunk(UploadId::new(2), 0, b"x").unwrap_err();
+        assert!(matches!(err, Error::PackMoved { .. }), "{err:?}");
+        assert!(!late.is_poisoned() && !late.exists());
+    }
+    assert_eq!(fs.read(Path::new(PACK)).unwrap(), before);
     let names: Vec<_> = fs.files().into_iter().map(|(p, _)| p).collect();
     assert_eq!(
         names,
         [Path::new(PACK), Path::new(LOCK)],
         "no temporary file left"
     );
-    // The poisoned handle still holds the writer lock.
+    // The refused handle still holds the writer lock.
     assert!(matches!(
         open(&fs, PackMode::ReadWrite),
         Err(Error::PackLocked)
@@ -688,6 +694,32 @@ fn a_failed_link_removes_its_temporary_file_and_poisons() {
         open(&fs, PackMode::ReadWrite).unwrap().blob_ids(),
         [first.blob_id()]
     );
+}
+
+/// A link that reports an error and happened, or of which that cannot be told: the handle stops, as after any failure
+/// past the link, and a reopen finds the empty pack (ADR-0049, amended). It would otherwise meet its own pack at the next
+/// blob, and refuse it as someone else's for good.
+#[test]
+fn a_link_that_may_have_happened_poisons() {
+    for link in [io::ErrorKind::AlreadyExists, io::ErrorKind::TimedOut] {
+        for blind in [false, true] {
+            let fs = sim();
+            let vfs = Lossy {
+                fs: fs.clone(),
+                link: Some(link),
+                blind: Arc::new(blind.into()),
+            };
+            let store =
+                pack_support::open_pack(Arc::new(vfs), PACK, PackMode::ReadWrite, [9; 16]).unwrap();
+            let err = store.stage_chunk(UploadId::new(1), 0, b"x").unwrap_err();
+            assert!(matches!(err, Error::PackIo { .. }), "{err:?}");
+            assert!(store.is_poisoned(), "{link} {blind}");
+            drop(store);
+            let store = open(&fs, PackMode::ReadWrite).unwrap();
+            assert!(store.exists() && store.blob_ids().is_empty());
+            store_blob(&store, b"taken", 4, 2);
+        }
+    }
 }
 
 /// ROADMAP 9.4.7: after a failed slot sync the pack refuses every write until it is reopened, and says so through
@@ -844,8 +876,6 @@ struct CountedFile {
     reads: Arc<std::sync::atomic::AtomicU64>,
     longest: Arc<std::sync::atomic::AtomicU64>,
 }
-
-use std::io;
 
 impl ContainerFile for CountedFile {
     fn file_len(&self) -> io::Result<u64> {

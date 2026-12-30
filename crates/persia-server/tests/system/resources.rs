@@ -218,6 +218,12 @@ fn a_server_whose_writer_is_poisoned_is_neither_ready_nor_alive_and_stays_so() {
         assert_eq!(load::health(addr, "/readyz", context), 503, "{context}");
 
         assert_poisoned(&runtime, &mut client, &refused, context);
+        // The first blob would create the pack: not for a database that is poisoned (SPEC §9.3), which is not taken for
+        // one that someone cut or moved.
+        let mut blobs = reading_blobs(runtime.client(addr));
+        let first = put_blob(&runtime, &mut blobs, blob_of(b"first".to_vec())).unwrap_err();
+        assert_server_side(&first, Code::Unavailable, "PERSIA_POISONED", context);
+        assert!(!dir.path().join("app.persia.blobs").exists(), "{context}");
         for round in 0..3 {
             let what = format!("{context}: round {round}");
             for method in ["GET", "HEAD"] {

@@ -426,6 +426,12 @@ impl DatabaseError {
             _ => false,
         }
     }
+
+    /// Whether the call was refused because the container's file was moved, removed, replaced, cut or grown from outside
+    /// (SPEC §4.5.3): nothing was written, nothing is poisoned, and the same call may succeed once the file is back.
+    pub fn is_changed_outside(&self) -> bool {
+        matches!(self, Self::Container(e) if e.is_changed_outside())
+    }
 }
 
 /// How a [`Database`] is opened. No option is stored in the container.
@@ -1000,7 +1006,12 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
 
     /// Refuses a write that would go to a file moved, removed, replaced, cut or grown from outside (SPEC §4.5.3).
     /// Asked before anything of a write is logged or planned, so a refusal changes nothing and poisons nothing.
-    fn check_file(&self) -> Result<(), DatabaseError> {
+    /// The writes of this type ask it themselves; a caller asks it before it creates a file beside the database's, such
+    /// as the first blob's pack.
+    ///
+    /// # Errors
+    /// [`DatabaseError::Container`] with [`container::Error::Moved`] or [`container::Error::LengthChanged`].
+    pub fn check_file(&self) -> Result<(), DatabaseError> {
         Ok(self.wal.log().check_unchanged()?)
     }
 
@@ -1165,8 +1176,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     fn ended(&mut self, durability: Durability, error: DatabaseError) -> DatabaseError {
         // A flush refused because the file was changed from outside: nothing is written there (SPEC §4.5.3), so the
         // documents before stay buffered.
-        let refused = matches!(&error, DatabaseError::Container(e) if e.is_changed_outside());
-        if self.poisoned || refused {
+        if self.poisoned || error.is_changed_outside() {
             return error;
         }
         match self.reach(durability) {

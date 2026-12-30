@@ -35,10 +35,12 @@ mod pack_support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chain::chain;
 use gc_support::{Pins, data_of, put, read_all, stage};
+use pack_support::Lossy;
 use persia_blob::gc::{GcObject, Mark, Rewrite, Sweep, SweepOptions, SweepReport};
 use persia_blob::{
     BindOutcome, BlobId, BlobManifest, BlobStore, Error, PackMode, PackStore, read_chunk_checked,
@@ -538,6 +540,35 @@ fn check_crashed(
         }
     }
     replaced
+}
+
+/// A rewrite that cannot look the pack's name up renames nothing (SPEC §9.3): the sweep fails, its temporary file is
+/// removed, and the pack is written on.
+#[test]
+fn a_rewrite_that_cannot_look_its_path_up_changes_nothing() {
+    let (fs, store, mark, blobs) = crash_fixture();
+    drop(store);
+    let blind = Arc::new(AtomicBool::new(false));
+    let vfs = Lossy {
+        fs: fs.clone(),
+        link: None,
+        blind: Arc::clone(&blind),
+    };
+    let store = pack_support::open_pack(Arc::new(vfs), PACK, PackMode::ReadWrite, [9; 16]).unwrap();
+    blind.store(true, Ordering::Relaxed);
+    let err = sweep(&store, &mark, &Pins::default(), 0.0).unwrap_err();
+    assert!(matches!(err, Error::PackIo { op: "stat", .. }), "{err:?}");
+    assert!(!store.is_poisoned());
+    only_the_pack(&fs);
+    for (data, m, _) in blobs.values() {
+        assert_eq!(&read_all(&store, m).unwrap(), data);
+    }
+    blind.store(false, Ordering::Relaxed);
+    let report = sweep(&store, &mark, &Pins::default(), 0.0).unwrap();
+    assert!(
+        matches!(report.rewrite, Some(Rewrite::Done { .. })),
+        "{report:?}"
+    );
 }
 
 fn crash_during_rewrite(seeds: u64) {

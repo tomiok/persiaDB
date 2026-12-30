@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use persia::{Collection, Db, Document, ErrorCode, OpenOptions, PutBlobOptions};
+use persia::{Blob, Collection, Db, Document, ErrorCode, OpenOptions, PutBlobOptions};
 use persia_engine::db::{Clock, ManualClock};
 
 fn clock() -> Arc<ManualClock> {
@@ -112,7 +112,13 @@ fn the_close_reports_a_file_that_is_away() {
 #[test]
 fn a_file_removed_or_replaced_or_in_a_renamed_directory() {
     type Change = fn(&Path);
-    let changes: [Change; 3] = [
+    let changes: [Change; 4] = [
+        // The path's directory is a file now: the path names nothing, though no "no such file" says so.
+        |path| {
+            let dir = path.parent().unwrap();
+            std::fs::rename(dir, dir.with_file_name("renamed")).unwrap();
+            std::fs::write(dir, b"a file").unwrap();
+        },
         |path| std::fs::remove_file(path).unwrap(),
         |path| {
             let other = path.with_extension("other");
@@ -158,24 +164,209 @@ fn a_cut_file_is_corrupt_and_not_written() {
     assert_eq!(std::fs::metadata(&path).unwrap().len(), cut);
 }
 
-/// A refusal that is over is forgotten: when the file, back since, is then cut, the close says that, not the conflict.
-/// Unix only, as above.
+/// The close answers for the file as it is: when the file, back since, is then cut, it says that and not the refusal that is
+/// over, whether or not a round ran between. Unix only, as above.
 #[cfg(unix)]
 #[test]
 fn the_close_reports_the_change_that_is_there() {
+    for round_between in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, aside) = (dir.path().join("app.persia"), dir.path().join("aside"));
+        let clock = clock();
+        let (db, _c) = open(&path, &clock);
+        std::fs::rename(&path, &aside).unwrap();
+        clock.advance(Duration::from_secs(120));
+        assert!(db.maintain_now().is_err());
+        std::fs::rename(&aside, &path).unwrap();
+        if round_between {
+            db.maintain_now().unwrap();
+        }
+        let len = std::fs::metadata(&path).unwrap().len();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(len - 1).unwrap();
+        let e = db.close().unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Corrupt, "{round_between}: {e}");
+    }
+}
+
+/// A file that grew by a byte and lost it again: the refused round is over like one of a moved file, though its code is
+/// `Corrupt`, and the close is clean. Unix only, as above.
+#[cfg(unix)]
+#[test]
+fn a_length_that_is_right_again_is_forgotten() {
+    for round_between in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let clock = clock();
+        let (db, c) = open(&path, &clock);
+        let len = std::fs::metadata(&path).unwrap().len();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(len + 1).unwrap();
+        clock.advance(Duration::from_secs(120));
+        let e = db.maintain_now().unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Corrupt, "{e}");
+        file.set_len(len).unwrap();
+        if round_between {
+            db.maintain_now().unwrap();
+        }
+        c.put(&Document::new("after")).unwrap();
+        db.close().unwrap();
+        let db = Db::open(&path).unwrap();
+        let c = db.collection("c").unwrap();
+        assert!(c.get("before").unwrap().is_some() && c.get("after").unwrap().is_some());
+    }
+}
+
+/// The database never stored a blob, so the first one would create the pack: not beside a file that is not the
+/// database's any more, where it would keep the next open from its own. Nothing is created, the refusal poisons
+/// nothing, and the blob is taken once the file is back. Unix only, as above.
+#[cfg(unix)]
+#[test]
+fn the_first_blob_creates_no_pack_beside_another_file() {
+    type Change = fn(&Path, &Path);
+    let changes: [(Change, ErrorCode); 4] = [
+        (|_, _| {}, ErrorCode::Conflict),
+        (
+            // Another database takes the path.
+            |path, _| Db::open(path).unwrap().close().unwrap(),
+            ErrorCode::Conflict,
+        ),
+        (
+            // Another database with its blobs, as a restore puts it there.
+            |path, _| {
+                let db = Db::open(path).unwrap();
+                db.put_blob(&b"theirs"[..], &PutBlobOptions::new()).unwrap();
+                db.close().unwrap();
+            },
+            ErrorCode::Conflict,
+        ),
+        (
+            // The file is there and cut.
+            |path, aside| {
+                std::fs::rename(aside, path).unwrap();
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+            },
+            ErrorCode::Corrupt,
+        ),
+    ];
+    for (i, (change, code)) in changes.into_iter().enumerate() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, renamed) = (root.path().join("data"), root.path().join("renamed"));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("app.persia");
+        let (db, c) = open(&path, &clock());
+        // The directory, with the locks of this database, is not where it was: another one can be opened there.
+        std::fs::rename(&dir, &renamed).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        change(&path, &renamed.join("app.persia"));
+        let pack = dir.join("app.persia.blobs");
+        let theirs = std::fs::read(&pack).ok();
+        let options = PutBlobOptions::new();
+        let refused = [
+            db.put_blob(&b"refused"[..], &options).unwrap_err(),
+            c.put_with_blob(
+                &Document::new("refused"),
+                Blob::from_reader(&b"refused"[..]),
+            )
+            .unwrap_err(),
+        ];
+        for e in refused {
+            assert_eq!(e.code(), code, "change {i}: {e}");
+        }
+        assert!(!db.is_poisoned(), "change {i}");
+        assert_eq!(std::fs::read(&pack).ok(), theirs, "change {i}");
+        if code == ErrorCode::Conflict {
+            std::fs::remove_dir_all(&dir).unwrap();
+            std::fs::rename(&renamed, &dir).unwrap();
+            let stored = db.put_blob(&b"taken"[..], &options).unwrap();
+            assert_eq!(db.get_blob_range(&stored, 0..5).unwrap(), b"taken");
+            db.close().unwrap();
+        } else {
+            assert_eq!(db.close().unwrap_err().code(), code);
+        }
+    }
+}
+
+/// The bytes of a blob, during which the test does something to the files.
+struct Meanwhile<'a> {
+    then: Option<Box<dyn FnOnce() + 'a>>,
+    bytes: &'static [u8],
+}
+
+impl std::io::Read for Meanwhile<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(then) = self.then.take() {
+            then();
+        }
+        self.bytes.read(buf)
+    }
+}
+
+/// The directory of the database is replaced while the first blob is read, however long that takes: the blob is
+/// refused, and there is no pack beside the database that took the place. Unix only, as above.
+#[cfg(unix)]
+#[test]
+fn a_file_replaced_while_the_first_blob_is_read() {
+    let root = tempfile::tempdir().unwrap();
+    let (dir, renamed) = (root.path().join("data"), root.path().join("renamed"));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("app.persia");
+    let (db, _c) = open(&path, &clock());
+    let reader = Meanwhile {
+        then: Some(Box::new(|| {
+            std::fs::rename(&dir, &renamed).unwrap();
+            std::fs::create_dir(&dir).unwrap();
+            Db::open(&path).unwrap().close().unwrap();
+        })),
+        bytes: b"refused",
+    };
+    let e = db.put_blob(reader, &PutBlobOptions::new()).unwrap_err();
+    assert_eq!(e.code(), ErrorCode::Conflict, "{e}");
+    assert!(!db.is_poisoned());
+    assert!(!dir.join("app.persia.blobs").exists());
+    Db::open(&path).unwrap().close().unwrap();
+    assert_eq!(db.close().unwrap_err().code(), ErrorCode::Conflict);
+}
+
+/// A first blob that is not stored leaves no pack: a bad option, a file that is missing, a reader that fails, bytes of
+/// another id.
+#[test]
+fn a_first_blob_that_fails_leaves_no_pack() {
     let dir = tempfile::tempdir().unwrap();
-    let (path, aside) = (dir.path().join("app.persia"), dir.path().join("aside"));
-    let clock = clock();
-    let (db, _c) = open(&path, &clock);
-    std::fs::rename(&path, &aside).unwrap();
-    clock.advance(Duration::from_secs(120));
-    assert!(db.maintain_now().is_err());
-    std::fs::rename(&aside, &path).unwrap();
-    db.maintain_now().unwrap();
-    let len = std::fs::metadata(&path).unwrap().len();
-    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_len(len - 1).unwrap();
-    assert_eq!(db.close().unwrap_err().code(), ErrorCode::Corrupt);
+    let path = dir.path().join("app.persia");
+    let pack = dir.path().join("app.persia.blobs");
+    let (db, c) = open(&path, &clock());
+    let options = PutBlobOptions::new();
+    let e = db
+        .put_blob(&b"x"[..], &PutBlobOptions::new().mime(""))
+        .unwrap_err();
+    assert_eq!(e.code(), ErrorCode::InvalidArgument, "{e}");
+    let missing = Blob::from_path(dir.path().join("missing"));
+    let e = c.put_with_blob(&Document::new("d"), missing).unwrap_err();
+    assert_eq!(e.code(), ErrorCode::NotFound, "{e}");
+    let e = db.put_blob(FailingReader, &options).unwrap_err();
+    assert_eq!(e.code(), ErrorCode::Io, "{e}");
+    let other = PutBlobOptions::new().expected_size(3);
+    let e = db.put_blob(&b"four"[..], &other).unwrap_err();
+    assert_eq!(e.code(), ErrorCode::InvalidArgument, "{e}");
+    assert!(!pack.exists() && !db.is_poisoned());
+    // Longer than one window of these chunks (64 of 64 KiB): it is stored whole.
+    let long: Vec<u8> = (0_u32..1_300_000).flat_map(u32::to_le_bytes).collect();
+    let small_chunks = PutBlobOptions::new().chunk_size(64 << 10);
+    let stored = db.put_blob(&long[..], &small_chunks).unwrap();
+    assert!(db.get_blob_range(&stored, 0..stored.size()).unwrap() == long);
+    let stored = db.put_blob(&b"taken"[..], &options).unwrap();
+    assert_eq!(db.get_blob_range(&stored, 0..5).unwrap(), b"taken");
+    db.close().unwrap();
+}
+
+struct FailingReader;
+
+impl std::io::Read for FailingReader {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the peer went away"))
+    }
 }
 
 /// The blob pack alone moved away: a `put_blob` is a conflict, a stored blob still reads, and documents are written.

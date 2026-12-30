@@ -306,8 +306,9 @@ impl Db {
     /// flight and releases the writer lock, so the next open succeeds at once (ADR-0064). It waits for that without
     /// limit, behind a write another thread is making and behind a blob upload in flight (whose bytes are stored
     /// before its document takes the writer). Returns the first error: the first failure of a background
-    /// commit or merge since the open, else the final commit's. A background commit that was refused because the file was
-    /// moved away does not count once the file is back (SPEC §4.5.3). The database is closed either way, and every
+    /// commit or merge since the open, else the final commit's. One that was refused because the file was
+    /// changed from outside does not count: the final commit asks about the file again (SPEC §4.5.3). The database is
+    /// closed either way, and every
     /// handle on it fails with [`ErrorCode::Closed`] from then on.
     ///
     /// Dropping a `Db` makes the same request but waits at most 5 seconds and cannot report an error (it is

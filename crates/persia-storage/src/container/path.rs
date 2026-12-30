@@ -337,7 +337,9 @@ impl<F: ContainerFile + 'static> Container<F> {
     /// [`Relocation`]. Handles that opened the old file keep reading it.
     ///
     /// The path names a complete old or new container at every instant. On an error before the rename, the
-    /// temporary file is removed and this handle is as [`Container::compact_into`] left it. The rename goes to the
+    /// temporary file is removed and this handle is as [`Container::compact_into`] left it. A rename that reports an
+    /// error may have happened: if the path is not seen to name this handle's file then, the handle is poisoned. The
+    /// rename goes to the
     /// canonical path found at open (a symbolic link to the container keeps pointing at it; other hard links to the
     /// file are not supported: they keep the old contents), and is refused if that path no longer names this file
     /// (same device and inode on Unix, same volume and file id on Windows; ADR-0021). If the directory
@@ -381,14 +383,24 @@ impl<F: ContainerFile + 'static> Container<F> {
                 Err(err) => return Err(discard(err)),
             };
         // Never rename over a path that no longer names this file (replaced from outside): that file is not ours.
-        let renamed = match vfs.same_file(&self.file, &path) {
-            Ok(true) => vfs.rename(&temp, &path).map_err(Error::io("rename")),
-            Ok(false) => Err(Error::Moved { path: path.clone() }),
-            Err(err) => Err(Error::io("stat")(err)),
+        let refused = match vfs.same_file(&self.file, &path) {
+            Ok(true) => None,
+            Ok(false) => Some(Error::Moved { path: path.clone() }),
+            Err(err) => Some(Error::io("stat")(err)),
         };
-        if let Err(err) = renamed {
+        if let Some(refused) = refused {
             drop(new);
-            return Err(discard(err));
+            return Err(discard(refused));
+        }
+        if let Err(err) = vfs.rename(&temp, &path).map_err(Error::io("rename")) {
+            drop(new);
+            if matches!(vfs.same_file(&self.file, &path), Ok(true)) {
+                return Err(discard(err));
+            }
+            // A rename that reported an error may still have happened: what this handle writes may be in a file that no
+            // path names, and never will again. Only a reopen tells (SPEC §4.6).
+            self.poisoned = true;
+            return Err(err);
         }
         let synced = vfs.sync_dir(&dir);
         new.location = Some(Location {

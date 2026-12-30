@@ -344,23 +344,21 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
             self.vfs.same_file(&pack.file, &self.path)
         };
-        let renamed = match same {
-            Ok(true) => self
-                .vfs
-                .rename(&written.temp, &self.path)
-                .map_err(io_err("rename")),
-            // Nothing was renamed, so nothing is in doubt: the handle goes on (SPEC §9.3).
-            Ok(false) => {
-                let temp = written.temp.clone();
-                drop(written);
-                let moved = Error::PackMoved {
-                    path: self.path.clone(),
-                };
-                return Err(self.discard(&temp, moved));
-            }
-            Err(e) => Err(io_err("stat")(e)),
+        let refused = match same {
+            Ok(true) => None,
+            Ok(false) => Some(Error::PackMoved {
+                path: self.path.clone(),
+            }),
+            Err(e) => Some(io_err("stat")(e)),
         };
-        if let Err(e) = renamed {
+        if let Some(refused) = refused {
+            // Nothing was renamed, so nothing is in doubt: the handle goes on (SPEC §9.3).
+            let temp = written.temp.clone();
+            drop(written);
+            return Err(self.discard(&temp, refused));
+        }
+        let renamed = self.vfs.rename(&written.temp, &self.path);
+        if let Err(e) = renamed.map_err(io_err("rename")) {
             // A rename that reported an error may still have happened: unless the path is seen to name this handle's
             // file, a blob bound into it would be lost at the next open, so the handle stops writing.
             let still_ours = {

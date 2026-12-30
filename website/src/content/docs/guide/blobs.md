@@ -116,13 +116,13 @@ persia = "=0.1.0-alpha"
 
 Document durability, the WAL, and what an open replays are [Durability and crash recovery](/guide/durability/). `Collection::put_with_blob` stores the blob first and logs the document second (SPEC §9.5). The blob is durable when the store has bound it: in the local pack, its index frame and then the superblock slot that covers it are synced (SPEC §9.3, [ADR-0049](https://github.com/tomiok/persiaDB/blob/main/docs/adr/0049-blob-pack-layout-and-durability.md)).
 
-The upload and the blob are pinned while the call runs, so garbage collection cannot take them, and the pins are held until the document that names the blob is durable: at once for `Durability::Fsync`, and at the next commit or `Fsync` write otherwise. The bytes are read before the writer is taken, so a large blob does not hold up other writes. A reader passed to `put_blob` or `put_with_blob` must not call back into the same `Db`.
+The upload and the blob are pinned while the call runs, so garbage collection cannot take them, and the pins are held until the document that names the blob is durable: at once for `Durability::Fsync`, and at the next commit or `Fsync` write otherwise. The bytes are read before the writer is taken (the first blob of a database also takes it for a moment, before it creates the pack), so a large blob does not hold up other writes. A reader passed to `put_blob` or `put_with_blob` must not call back into the same `Db`.
 
 A crash after the bind and before the document is logged leaves an orphan. No document points at it, and `persia gc` deletes it. A `Blob::Stored` reference the store does not hold is `ErrorCode::NotFound`. One that names a stored blob with another `size` or `chunk_size` is `ErrorCode::InvalidArgument` (SPEC §9.6): the reference is the caller's input. Either way nothing is logged. A document that carries a reference set by hand (`Document::set_blob_ref`) is put as `Blob::Stored`, with the same checks (ADR-0063 item 5).
 
-A pack that was moved, removed, or replaced while the database is open takes no new blobs (`ErrorCode::Conflict`) until it is back; nothing is poisoned.
+A pack that was moved, removed, or replaced while the database is open takes no new blobs (`ErrorCode::Conflict`) until it is back; nothing is poisoned. The first blob, which creates the pack, checks the database file instead.
 
-A failed write or sync of the pack poisons it: later blob writes fail with `ErrorCode::Poisoned` until the database is closed and opened again, and recovery decides what survived. Blobs are still read, and documents and commits are still written. `Db::is_poisoned` is `true`.
+A failed write or sync of the pack poisons it (not one of the temporary file a new pack is made from: storing the blob again tries again). Later blob writes fail with `ErrorCode::Poisoned` until the database is closed and opened again, and recovery decides what survived. Blobs are still read, and documents and commits are still written. `Db::is_poisoned` is `true`.
 
 ## Local pack file
 

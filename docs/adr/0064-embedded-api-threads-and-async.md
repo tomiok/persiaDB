@@ -32,7 +32,9 @@ decisions d, e and o).
 1. **A writer mutex.** A read-write `Db` holds its engine database behind one mutex. `put`, `put_batch`, `delete`,
    `commit`, and the collection changes each take it for one call: writes are ordered, not transactional. Reads
    never take it: `get` loads the published snapshot, which the engine swaps atomically (SPEC §8.4), and blob reads
-   go through a shared handle on the pack. A blob's bytes are read and stored before the mutex is taken.
+   go through a shared handle on the pack. A blob's bytes are read and stored before the mutex is taken. (Since ROADMAP
+   13.0.26 the first blob of a database takes it for a check of the database's file, between reading and storing its first window,
+   and a close that comes there ends it as `Closed`: ADR-0049, amended 2026-12-30, item 4.)
 2. **One maintenance thread per read-write `Db`**, started by the open and named `persia-maintenance`. None per
    collection. None on a read-only `Db`, whose `refresh()` is explicit. Merge workers stay the engine's pool
    (`merge_threads`); the maintenance thread is what drives them.

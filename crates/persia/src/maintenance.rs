@@ -13,6 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use persia_engine::db::DatabaseError;
+
 use crate::db::{Inner, Writer};
 use crate::{Error, ErrorCode, Result};
 
@@ -264,10 +266,27 @@ impl Drop for Dead<'_> {
     }
 }
 
-/// Whether a round was refused because the path names another file, or none (SPEC §4.5.3): nothing failed, and the
-/// next rounds ask again.
+/// Whether a round was refused because the file was changed from outside (SPEC §4.5.3): nothing failed, and the next
+/// rounds ask again. Not told from the code: other failures are `Conflict` or `Corrupt` too.
 fn refused(error: &Error) -> bool {
-    error.code() == ErrorCode::Conflict
+    std::error::Error::source(error)
+        .and_then(|source| source.downcast_ref::<DatabaseError>())
+        .is_some_and(DatabaseError::is_changed_outside)
+}
+
+/// Whether there is work after a round that ended as `outcome`, given whether there was before it: what the round says,
+/// and after a refusal what waits for the file to come back. Any other failure leaves it as it was.
+fn busy_after(busy: bool, outcome: &Result<bool>) -> bool {
+    match outcome {
+        Ok(more) => *more,
+        Err(error) => busy || refused(error),
+    }
+}
+
+/// Whether `error` is the one for the close to report, given the `first` one kept: a refusal gives way to a failure, as
+/// it is forgotten once the file is back.
+fn counts_more(first: Option<&Error>, error: &Error) -> bool {
+    first.is_none_or(|first| refused(first) && !refused(error))
 }
 
 /// The thread's body: rounds until a stop, then the last step ([`Inner::finish`]).
@@ -293,25 +312,20 @@ fn run(inner: &Inner, send: &SyncSender<Result<()>>) {
         } else {
             inner.with_writer(round)
         };
+        busy = busy_after(busy, &outcome);
         let shared = match outcome {
-            Ok(more) => {
-                busy = more;
-                // The file is back at its path, and nothing was lost meanwhile: not an error of the close any more.
+            Ok(_) => {
+                // The file is as it was: not an error of the close any more.
                 if first_error.as_ref().is_some_and(refused) {
-                    tracing::info!(path = %inner.path().display(), "the path names the database again: writing goes on");
+                    tracing::info!(path = %inner.path().display(), "the database's file is back: writing goes on");
                     first_error = None;
                 }
                 Ok(())
             }
             Err(error) => {
                 stopped |= error.code() == ErrorCode::Poisoned;
-                // What waits for the file to come back is still to do.
-                busy |= refused(&error);
                 let shared = Err((error.code(), error.message().to_owned()));
-                if first_error
-                    .as_ref()
-                    .is_none_or(|first| refused(first) && !refused(&error))
-                {
+                if counts_more(first_error.as_ref(), &error) {
                     tracing::error!(path = %inner.path().display(), %error, "a background commit or merge failed");
                     first_error = Some(error);
                 }
@@ -323,8 +337,8 @@ fn run(inner: &Inner, send: &SyncSender<Result<()>>) {
         }
     }
     let last = inner.finish();
-    // The final commit checked the file too: a refusal before it that it did not meet is over.
-    let first_error = first_error.filter(|first| last.is_err() || !refused(first));
+    // The final commit asked about the file too, so it answers for a refusal before it, whatever it answers.
+    let first_error = first_error.filter(|first| !refused(first));
     let result = match (first_error, last) {
         (Some(first), Err(last)) => {
             tracing::error!(path = %inner.path().display(), error = %last, "the final commit failed too");
@@ -396,6 +410,55 @@ mod tests {
             assert_eq!(err.code(), ErrorCode::Poisoned, "{err}");
         });
         assert_eq!(signals.round_now().unwrap_err().code(), ErrorCode::Poisoned);
+    }
+
+    /// A refused round is one that the file's change from outside refused, whatever its code (SPEC §4.5.3): the thread goes
+    /// on asking. A failure with the same code is none.
+    #[test]
+    fn a_refused_round_leaves_work_and_no_other_failure_does() {
+        let away =
+            DatabaseError::Container(persia_storage::container::Error::Moved { path: "x".into() });
+        let cut = DatabaseError::Container(persia_storage::container::Error::LengthChanged {
+            end: 9,
+            len: 4,
+        });
+        for e in [away, cut] {
+            let e = Error::wrap(e);
+            assert!(refused(&e), "{e}");
+            assert!(busy_after(false, &Err(e)));
+        }
+        let locked = DatabaseError::Container(persia_storage::container::Error::Locked);
+        for e in [Error::wrap(locked), Error::new(ErrorCode::Corrupt, "x")] {
+            assert!(!refused(&e), "{e}");
+            let failed = Err(e);
+            assert!(!busy_after(false, &failed) && busy_after(true, &failed));
+        }
+        assert!(busy_after(false, &Ok(true)) && !busy_after(true, &Ok(false)));
+    }
+
+    /// The error a close reports: the first failure, and a refusal never hides one that came after it.
+    #[test]
+    fn a_failure_counts_more_than_a_refusal_and_the_first_of_two_is_kept() {
+        let refusal = || {
+            Error::wrap(DatabaseError::Container(
+                persia_storage::container::Error::Moved { path: "x".into() },
+            ))
+        };
+        let failure = || Error::new(ErrorCode::Io, "x");
+        for (first, next, kept) in [
+            (None, refusal(), true),
+            (None, failure(), true),
+            (Some(refusal()), failure(), true),
+            (Some(refusal()), refusal(), false),
+            (Some(failure()), failure(), false),
+            (Some(failure()), refusal(), false),
+        ] {
+            assert_eq!(
+                counts_more(first.as_ref(), &next),
+                kept,
+                "{first:?}, {next}"
+            );
+        }
     }
 
     #[test]

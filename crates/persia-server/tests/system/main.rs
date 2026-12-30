@@ -12,6 +12,8 @@
 //!   `Put` streams that never end, bytes that are not the protocol, connections that are not HTTP/2.
 //! - `files`: a second server on the same file, paths that name no database, a file removed or cut under the
 //!   server, a search of a cut file, and a blob of a cut pack.
+//! - `moved`: the file, or the blob pack, moved away and back under clients that write, with a clean stop and with
+//!   `kill -9` around the moves (ROADMAP 13.0.26, 13.0.33).
 //! - `resources`: a write the file system refuses (a create's, a `Put`'s, a `PutBlob`'s), a server out of file
 //!   descriptors, and the peak memory of blob calls of the cap, measured.
 //! - `limits`: the message limits under the binary's flags (ROADMAP 13.0.12): a raw peer (`peer`) that declares a
@@ -62,6 +64,7 @@ mod hostile;
 mod in_flight;
 mod limits;
 mod load;
+mod moved;
 mod peer;
 mod resources;
 mod security;

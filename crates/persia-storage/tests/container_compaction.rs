@@ -690,7 +690,8 @@ fn compact_refuses_a_path_replaced_from_outside() {
     let err = c
         .compact(&[range(b.live)], new_manifest(b.live), NONE)
         .unwrap_err();
-    assert!(matches!(err, Error::InvalidInput(_)), "{}", chain(&err));
+    assert!(matches!(err, Error::Moved { .. }), "{}", chain(&err));
+    assert!(!c.is_poisoned(), "nothing was renamed: a refusal");
     assert_eq!(std::fs::read(&path).unwrap(), b"someone else's file");
     assert_eq!(names(dir.path()), ["app.persia"]);
 }

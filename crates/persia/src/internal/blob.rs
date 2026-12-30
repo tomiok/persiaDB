@@ -6,7 +6,7 @@
 //! ROADMAP 9.2.2) and pinned until the caller drops the returned [`Pins`].
 
 use core::ops::Range;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -91,6 +91,32 @@ pub struct PutBlobOptions {
     /// its start and `expected_id` or `expected_size` set. `None` (the default) starts a new upload. The local blob
     /// pack cannot resume: there, a token is `Unsupported` before any byte is read.
     pub resume: Option<ResumeToken>,
+}
+
+impl PutBlobOptions {
+    /// The chunk size to store with, once every rule that needs no byte of the blob holds: a bad option reads, stages
+    /// and creates nothing.
+    pub(crate) fn check(&self) -> Result<ChunkSize> {
+        // A resumed blob keeps the chunk size it was staged with: the chunk objects do not record it (SPEC §9.4).
+        let chunk_size = self
+            .resume
+            .map_or(self.chunk_size, |token| token.chunk_size);
+        if chunk_size.get() < ChunkSize::MIN {
+            return Err(Error::ChunkSizeBelowMin {
+                chunk_size: chunk_size.get(),
+                min: ChunkSize::MIN,
+            });
+        }
+        if self.bind_budget > MAX_BIND_BUDGET {
+            return Err(Error::BindBudgetAboveMax {
+                budget: self.bind_budget,
+                max: MAX_BIND_BUDGET,
+            });
+        }
+        // The rules of `mime` and `user_meta`, checked on an empty blob.
+        reference(blob_id_of(&[]), 0, chunk_size, self)?;
+        Ok(chunk_size)
+    }
 }
 
 impl Default for PutBlobOptions {
@@ -243,24 +269,7 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
     /// - [`Error::Corrupt`] when the manifest bound under the id does not name it or another size;
     /// - the store's errors, after which nothing this call returned references the blob.
     pub fn put_blob(&self, reader: impl Read, options: &PutBlobOptions) -> Result<(BlobRef, Pins)> {
-        // A resumed blob keeps the chunk size it was staged with: the chunk objects do not record it (SPEC §9.4).
-        let chunk_size = options
-            .resume
-            .map_or(options.chunk_size, |token| token.chunk_size);
-        if chunk_size.get() < ChunkSize::MIN {
-            return Err(Error::ChunkSizeBelowMin {
-                chunk_size: chunk_size.get(),
-                min: ChunkSize::MIN,
-            });
-        }
-        if options.bind_budget > MAX_BIND_BUDGET {
-            return Err(Error::BindBudgetAboveMax {
-                budget: options.bind_budget,
-                max: MAX_BIND_BUDGET,
-            });
-        }
-        // The rules of `mime` and `user_meta` checked on an empty blob, so a bad option reads and stages nothing.
-        reference(blob_id_of(&[]), 0, chunk_size, options)?;
+        let chunk_size = options.check()?;
         if let Some(token) = options.resume {
             // ROADMAP 9.3.7: a reader that ends where the kept run ends is a whole, shorter blob; only the caller's
             // id or size tells it from the one the upload staged.
@@ -642,6 +651,62 @@ fn size_bound(options: &PutBlobOptions) -> u64 {
         .map_or(u64::MAX, |size| size.saturating_add(1))
 }
 
+/// A blob's reader with the bytes read already that [`Blobs::put_blob`] reads before its first write: a whole blob, or
+/// the first window of a longer one. What is read of it is freed, so the upload holds no second window.
+pub(crate) struct ReadAhead<R> {
+    read: VecDeque<io::Cursor<Vec<u8>>>,
+    /// `None` once it ended: it is not asked again.
+    rest: Option<R>,
+}
+
+impl<R: Read> ReadAhead<R> {
+    /// How many bytes are freed at a time.
+    const BLOCK: u64 = 1 << 20;
+
+    /// # Errors
+    /// The option errors of [`Blobs::put_blob`], before anything is read, and [`Error::Read`].
+    pub(crate) fn of(mut reader: R, options: &PutBlobOptions) -> Result<Self> {
+        let chunk_size = options.check()?;
+        let window = u64::from(window_chunk_count(chunk_size)) * u64::from(chunk_size.get());
+        let mut left = window.min(size_bound(options));
+        let mut read = VecDeque::new();
+        while left > 0 {
+            let len = left.min(Self::BLOCK);
+            let mut block = Vec::new();
+            (&mut reader)
+                .take(len)
+                .read_to_end(&mut block)
+                .map_err(Error::Read)?;
+            let ended = u64::try_from(block.len()) != Ok(len);
+            read.push_back(io::Cursor::new(block));
+            if ended {
+                return Ok(Self { read, rest: None });
+            }
+            left -= len;
+        }
+        Ok(Self {
+            read,
+            rest: Some(reader),
+        })
+    }
+}
+
+impl<R: Read> Read for ReadAhead<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        while let Some(block) = self.read.front_mut() {
+            let n = block.read(buf)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            self.read.pop_front();
+        }
+        self.rest.as_mut().map_or(Ok(0), |rest| rest.read(buf))
+    }
+}
+
 /// The blob read against `expected_id` and `expected_size` (SPEC §9.6, ROADMAP 9.3.7). A reader longer than
 /// `expected_size` was cut one byte past it ([`size_bound`]), so its id is a prefix's: that is a size mismatch, found
 /// first. Otherwise the id is checked first, then the size.
@@ -786,5 +851,64 @@ mod tests {
         assert_eq!(count(4 << 20), 8);
         assert_eq!(count(ChunkSize::MAX), 1);
         assert_eq!(count(ChunkSize::MIN), WINDOW_MAX_CHUNKS);
+    }
+
+    /// Yields `data`, a few thousand bytes at a time, and fails when it is asked again after its end.
+    struct Once<'a> {
+        data: &'a [u8],
+        given: &'a std::cell::Cell<usize>,
+        ended: bool,
+    }
+
+    impl Read for Once<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            assert!(!self.ended, "asked again after its end");
+            let most = buf.len().min(5_000);
+            let n = self.data.read(&mut buf[..most])?;
+            self.ended = n == 0;
+            self.given.set(self.given.get() + n);
+            Ok(n)
+        }
+    }
+
+    /// What is read before the first write: the whole blob, or one window of it, and never past `expected_size` and one
+    /// byte. The bytes come out as they went in, and what was read is freed on the way.
+    #[test]
+    fn a_read_ahead_is_a_window_at_most_and_yields_the_same_bytes() {
+        let window = (WINDOW_MAX_CHUNKS * ChunkSize::MIN) as usize;
+        for (len, expected_size, ahead) in [
+            (0, None, 0),
+            (100, None, 100),
+            (1 << 20, None, 1 << 20),
+            (window, None, window),
+            (window + 7_000, None, window),
+            (window, Some(9), 10),
+            (9, Some(9), 9),
+        ] {
+            let data: Vec<u8> = (0..len)
+                .map(|i| ((i / 1_000 + i) % 251).try_into().unwrap())
+                .collect();
+            let given = std::cell::Cell::new(0);
+            let options = PutBlobOptions {
+                chunk_size: ChunkSize::new(ChunkSize::MIN).unwrap(),
+                expected_size,
+                ..PutBlobOptions::default()
+            };
+            let reader = Once {
+                data: &data,
+                given: &given,
+                ended: false,
+            };
+            let mut read = ReadAhead::of(reader, &options).unwrap();
+            assert_eq!(given.get(), ahead, "{len} {expected_size:?}");
+            let bound = usize::try_from(size_bound(&options)).unwrap_or(usize::MAX);
+            let mut bytes = Vec::new();
+            (&mut read)
+                .take(size_bound(&options))
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert!(bytes == data[..len.min(bound)], "{len} {expected_size:?}");
+            assert!(read.read.len() <= 1, "what was read is freed");
+        }
     }
 }

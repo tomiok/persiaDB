@@ -183,14 +183,14 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         self.check_file()?;
         let mut outcomes = Vec::new();
         while let Some(finished) = self.next_released() {
-            outcomes.push(self.commit_merge(finished)?);
+            outcomes.push(self.commit_checked(finished)?);
         }
         self.start_merges()?;
         if self.options.merge.threads == 0 && !self.merges.held {
             // The merge just ran inline. A worker's result waits for the next step, so a step never commits a
             // merge it started.
             while let Some(finished) = self.merges.workers.try_next() {
-                outcomes.push(self.commit_merge(finished)?);
+                outcomes.push(self.commit_checked(finished)?);
             }
         }
         if self.options.compaction.automatic {
@@ -218,7 +218,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             let progressed = !step.is_empty();
             outcomes.extend(step);
             match self.merges.workers.next() {
-                Some(finished) => outcomes.push(self.commit_merge(finished)?),
+                Some(finished) => outcomes.push(self.commit_checked(finished)?),
                 None if !progressed => return Ok(outcomes),
                 None => {}
             }
@@ -260,7 +260,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     pub fn release_merge(&mut self) -> Result<Option<MergeOutcome>, DatabaseError> {
         self.usable()?;
         match self.merges.workers.next() {
-            Some(finished) => self.commit_merge(finished).map(Some),
+            Some(finished) => self.commit_checked(finished).map(Some),
             None => Ok(None),
         }
     }
@@ -371,6 +371,16 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             write_options: self.options.write_options,
             cancel: Arc::new(AtomicBool::new(false)),
         }))
+    }
+
+    /// [`Self::commit_merge`] of a merge just taken from the workers, unless the file was changed from outside (SPEC §4.5.3)
+    /// while it ran or was waited for: then it goes back to wait.
+    fn commit_checked(&mut self, finished: Finished) -> Result<MergeOutcome, DatabaseError> {
+        if let Err(refused) = self.check_file() {
+            self.merges.workers.put_back(finished);
+            return Err(refused);
+        }
+        self.commit_merge(finished)
     }
 
     /// Commits a finished merge if its inputs are still what the plan read; a failed commit poisons the database.

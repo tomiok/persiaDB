@@ -391,13 +391,16 @@ has open (the identity §4.6 compares before its rename), and that the file is a
   commit, whatever asked for it (`commit`, a full memtable, `tick`, the close, and one that has nothing to flush); before a
   collection is created, changed or dropped; before each round of merges and each compaction. A `Buffered` or `Async` write
   is not checked, unless it finds its memtable full: those levels do not promise that the write survives (§8.2.1), and the
-  next commit is checked. The check costs two `stat` calls, small beside the sync it precedes.
+  next commit is checked. The check costs a `stat` of the path and two of the open file on Unix, and an open of the path on
+  Windows: small beside the sync it precedes.
 - **What a refusal is.** A path that names no file, or another one, is a conflict (`Conflict`): "moved, removed or
   replaced". A file that is shorter or longer than its frames is corruption (`Corrupt`), at the offset where they end.
   Nothing was written and nothing failed, so the writer is not poisoned (§8.4, `Db::is_poisoned`): reads go on from the file
   that is open, each later write checks again, and writing resumes once the path names the file again. A `put_batch`
   refused by a flush inside it keeps the documents before that point as `Buffered` writes are kept: visible, and
-  durable only with a later commit. Merges in flight wait. The writer never writes to a file that took the path.
+  durable only with a later commit. A blob put with its document is stored first (§9.4), in the pack, which has its own
+  check: when the document is refused, the blob stays there with nothing that references it, until a garbage
+  collection (§9.5). Merges in flight wait. The writer never writes to a file that took the path.
 - **The close** makes a last commit, so it reports the refusal. What `Fsync` writes acknowledged before is in the file that
   was open, which a move leaves at its new name and a removal loses when the writer lets go of it; until then its
   documents can still be read. `Buffered` writes since the last commit are lost with the close, as a crash would lose
@@ -405,14 +408,15 @@ has open (the identity §4.6 compares before its rename), and that the file is a
 - **What it does not see.** A write acknowledged before the mistake, and one that races it: the check comes before the write,
   not with it. A file of the right length with other bytes (the CRCs find those when they are read). A cut that later
   `Buffered` or `Async` writes grow over before a check: they leave a hole below the frames, which the next read of it, or
-  the next open, finds corrupt. An error of the check itself other than "no such file" (a permission, an
-  unreachable network file system) counts as no answer, and the write goes on. A read-only open that maps the file ends
+  the next open, finds corrupt. An error of the check itself other than "no such file" and "not a directory"
+  (a permission, an unreachable network file system) counts as no answer, and the write goes on. A read-only open that
+  maps the file ends
   by SIGBUS when the file is cut (§4.7). On a platform that is neither Unix nor Windows there is no file identity: only a
   path that names nothing is refused.
 - **What is refused though nothing was lost.** The directory of the database renamed, or the process moved into another root
   (`chroot`), after the open: the canonical path names nothing, so writes are refused until it does.
 
-The blob pack has the same two checks before each append (§9.3).
+The blob pack has the same two checks before each append, and the first blob, which creates the pack, asks these (§9.3).
 
 ### 4.6 Compaction of the container
 Dead frames (replaced segments, superseded tombstone sidecars, old manifests, consumed WAL chunks) are reclaimed by
@@ -431,8 +435,9 @@ follows it: the manifest, the positions of the WAL chunks that hold `wal_start` 
 segments hold their bytes (read, or mapped from the old file, §4.7), so snapshots and merges in flight read on. A
 compaction runs on request, and on its own at each merge step when it is due: dead bytes reach the dead-space ratio
 **and** a floor (`compaction.min_dead_bytes`, default 1 MiB), so a small file is not rewritten for a few dead
-frames (`compaction.automatic` turns that off). One that fails before its rename leaves the database usable (unless
-syncing the old file failed, §4.5): it is counted, and does not fail the merge step, whose merges are committed. A
+frames (`compaction.automatic` turns that off). One that fails leaves the database usable (unless
+syncing the old file failed, §4.5, or its rename may have happened, below): it is counted, and does not fail the merge
+step, whose merges are committed. A
 container opened without a path (on a bare file) cannot be renamed over, and is not compacted.
 A compaction is not a WAL write-out (§8.2 "Writing"): its commit holds the snapshot already committed, so it copies
 only the frames in the file, and the in-memory WAL chunk stays buffered, to be written after the new `log_end`. A
@@ -486,7 +491,10 @@ synced, renamed over the container, and the directory synced. The old file is ne
 the rename leaves the old container (and a stale temporary file); the rename replaces the name atomically, so the
 path names a complete old or new container at every instant. Readers that opened the old file keep reading it
 (§4.7). If the directory sync fails after the rename, the writer continues on the new file but stops writing until
-reopened, since the rename may not be durable; it still learns where the frames moved. The rename goes to the
+reopened, since the rename may not be durable; it still learns where the frames moved. A rename that reports an error may
+have happened all the same (a network file system that lost the answer): the writer asks what the path names. If it
+still names the old file, the compaction failed and the writer goes on with it. If not, or if that cannot be told, the
+writer stops until reopened (§4.5): the next open finds what the path names. The rename goes to the
 canonical path resolved at open, so a symbolic link to the container keeps pointing at it; other hard links to the
 file are not supported (they keep the old contents). The writer refuses to rename if that path no longer names its
 file: same device and inode on Unix, same volume serial number and file id on Windows (ADR-0021). It asks before the
@@ -2948,7 +2956,9 @@ for all), and a batch of two or more *holds* the memtable while it runs (ROADMAP
 sees the collection as it was before the batch, and the batch becomes visible only once it is durable at its level
 (at `Buffered` and `Async`, the level a single `put` reaches before it is visible). A batch whose document is
 rejected keeps the ones before it, made durable at the batch's level and then visible. A flush commit inside
-a batch (the size threshold) syncs the WAL first and publishes the prefix it flushed, durable. A sync that
+a batch (the size threshold) syncs the WAL first and publishes the prefix it flushed, durable. One that is refused
+because the file was changed from outside (§4.5.3) ends the batch: the documents before it become visible, and are only as
+durable as `Buffered` writes, since the file must not be written; a later commit makes them durable. A sync that
 fails poisons the database before any reader saw the part of the batch that is not durable; a reopen decides
 what survived. When a batch ends early (a rejected document) and the sync of the ones before it then fails too, the
 error is the first failure, with the sync failure added to it, never replacing it; the database is poisoned as
@@ -3075,7 +3085,8 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
   the write returned. A `put_batch` that returns `Ok` is seen whole from then on, and none of it before, except
   a prefix that a flush commit inside it publishes once it is durable (§8.2.1); one that fails shows the documents before the
-  rejected one, as its error says. A read-only `Db` sees a write
+  rejected one, as its error says, and one refused for a file changed from outside those before the refused flush, not yet
+  durable (§4.5.3). A read-only `Db` sees a write
   after a `refresh` that starts once the write is in the file (`Async` or `Fsync`, or a later sync or commit).
 
 ### 8.5 Compaction (merge policy)
@@ -3576,9 +3587,12 @@ handle's file, syncs the directory, and swaps the handle's file and index at onc
 anything dropped defers the rewrite, and the file is removed. A failed directory sync, or a rename that reported an
 error but happened, poisons the handle (§18.10 (b)).
 
-**When the pack stops being written** (ROADMAP 13.0.33). A failed write or sync of the pack, its creation and a rewrite's
-included, stops it from writing until the database is opened again, as §4.5 has it for the container: what reached the
-disk is not known. Every `put_blob` from then on fails as `Poisoned`, also one of bytes the pack holds, and
+**When the pack stops being written** (ROADMAP 13.0.33). A failed append, slot write or sync of the pack stops it from
+writing until the database is opened again, as §4.5 has it for the container: what reached the disk is not known. So does
+a creation that fails once the new file may have the pack's name, and a rewrite (§9.5) that fails once its rename may
+have happened, the directory sync after either included. A failure before that is one of the temporary file, which is
+removed: the pack is as it was, or there is still none, and the next `put_blob` tries again.
+Once a pack stopped, every `put_blob` fails as `Poisoned`, also one of bytes the pack holds, and
 `Db::is_poisoned` is true (§8.4). Reads of blobs go on. So do the container's writes: a document, a commit and a new
 collection are made as before, since the container's file has not failed, and none of them needs the pack; a document that
 references a new blob cannot be put, as its blob comes first (§9.4). The open that follows decides what survived.
@@ -3596,6 +3610,15 @@ appends the writer checks that the pack's path names the file it has open, as §
 `put_blob` fails as `Conflict`, nothing was written, the handle is not poisoned, and blobs go on being read from the open
 file. A rewrite (§9.5) refused for the same reason does not poison it. A document that references a blob the pack held is
 put without this check: what it asks is whether the blob is bound, which the open file answers.
+
+The **first blob** of a database has no pack to check, and creates one. So once the bytes that come before its first write
+are read (the whole blob, or its first window), it takes the writer for the time of the checks of §4.5.3 of the
+container, and fails as they do, `Conflict` or `Corrupt`, with nothing created: a pack beside a file that is not this
+database's would keep whatever is opened there next from its own. On a poisoned database it fails as `Poisoned`, since the
+length of a file whose write failed says nothing. A close that comes between the reading and the write ends the upload as
+`Closed`, where it waits for any other upload in flight. A pack that is
+at the name already, though this writer opened none, was put there from outside: `Conflict` too, it is left alone, and
+the handle is not poisoned.
 
 The pack is created **lazily**, by the first `put_blob` (ROADMAP 9.2.1): opening or creating a database creates no
 pack, a database that never stored a blob has none, and an open that finds none has no blobs (a document that
@@ -4602,7 +4625,9 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     documents before the rejected one, durable and visible, as §8.2.1 says of a batch whose document is rejected.
     A failed write or sync leaves the message unseen, apart from a prefix that a flush inside it published, and
     undecided until the server restarts (§8.2.1); until then a later write that reaches the writer answers
-    `UNAVAILABLE` with `PERSIA_POISONED`.
+    `UNAVAILABLE` with `PERSIA_POISONED`. A message refused because the database's file was changed from outside
+    (§4.5.3) leaves nothing, unless the change came while it was put and a flush inside it met it: then the documents
+    before that flush are seen, and are durable only with a later commit.
   - **The count.** A failed call returns no `PutResponse`. Every status the `Put` handler returns carries the
     metadata key `persia-put-count`: in decimal, the number of documents of the messages put before the failing
     one, `0` included. That many documents, the first of the stream, were put as a `PutResponse` means it; a
@@ -4899,7 +4924,8 @@ body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any 
   503 or the end of its connection, never 200), and once the database is poisoned, for as long as the process
   lives.
 - Both checks ask the database each time (ROADMAP 13.0.46). So they fail from the write that failed on: its own
-  answer is `PERSIA_IO`, and a check that starts after it reads 503, with no further call. A background commit or
+  answer is `PERSIA_IO` (`PERSIA_POISONED` for a `PutBlob` whose outcome is not known), and a check that starts after it
+  reads 503, with no further call. A background commit or
   merge that failed, which no client is told of, fails them too. A check waits for no write that runs: beside a
   long commit it answers what was true before it.
 - A health check is not a call: it has no request id, needs no API key and no client certificate (§12.3), and

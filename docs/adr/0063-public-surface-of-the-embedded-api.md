@@ -859,5 +859,6 @@ refused it. Approved by the owner on 2026-12-30 (part 42); the rule is SPEC §4.
 5. **A canonical path is part of an open database.** Renaming its directory, or changing the process's root, refuses writes
    though the file is intact. Accepted by the owner: following the file instead would need its path from the handle,
    which not every platform gives.
-6. **The close reports it**, and a background commit that was refused is forgotten once a later one succeeds: the close
-   answers for the state it leaves.
+6. **The close reports it**, and what a background round was refused for is not what it reports, `Conflict` or
+   `Corrupt`: its own final commit asks again and answers for the state it leaves. Any other failure of a round is kept,
+   as before.

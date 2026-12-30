@@ -93,7 +93,8 @@ impl Collection {
     /// with one exception: a document that finds the memtable full
     /// ([`OpenOptions::memtable_bytes`](crate::OpenOptions::memtable_bytes)) flushes it first, which syncs and publishes
     /// the documents of the batch before that one, so readers see them before this returns. A reader never sees a
-    /// document of the batch that is not durable.
+    /// document of the batch that is not durable, unless that flush is refused because the database's file was changed
+    /// from outside (SPEC §4.5.3): the documents before it are then visible, and durable only with a later commit.
     ///
     /// ```
     /// use persia::Document;
@@ -190,7 +191,7 @@ impl Collection {
     /// ([`Blob::from_reader`], [`Blob::from_path`]), which are stored and durable before the document is logged, or a
     /// [`Blob::Stored`] reference [`Db::put_blob`] returned, which must be in this database's store. Returns the
     /// reference the document carries. The bytes are read before the writer is taken, so a large blob does not hold
-    /// up other writes.
+    /// up other writes (the first blob of a database takes it for a moment too, before it creates the blob pack).
     /// As for [`Db::put_blob`], a reader must not call back into this database.
     ///
     /// ```
@@ -210,7 +211,8 @@ impl Collection {
     /// As [`Db::put_blob`] for bytes (nothing is logged); [`ErrorCode::NotFound`](crate::ErrorCode::NotFound) for a
     /// reference the store does not hold (nothing is logged), and
     /// [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for one that names a stored blob with another
-    /// size or chunk size (nothing is logged); then as [`put`](Self::put).
+    /// size or chunk size (nothing is logged); then as [`put`](Self::put). A document refused after its bytes were
+    /// stored leaves the blob in the store, with nothing that references it, until a garbage collection.
     pub fn put_with_blob(&self, doc: &Document, blob: Blob<'_>) -> Result<BlobRef> {
         let durability = self.durability();
         self.db.check_writable("put a document")?;

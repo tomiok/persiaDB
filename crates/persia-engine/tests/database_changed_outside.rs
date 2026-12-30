@@ -14,8 +14,9 @@
     missing_docs
 )] // Tests: inputs are fixed.
 
-use std::path::Path;
-use std::sync::Arc;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use persia_engine::db::{
@@ -27,8 +28,8 @@ use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder};
 use persia_engine::wal::Durability;
 use persia_storage::container::sim::CrashLoss;
 use persia_storage::container::{Container, ContainerFile, Error, Mode};
-use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
+use persia_storage::vfs::{DirEntry, EntryKind, Vfs};
 
 const PATH: &str = "/db.persia";
 const ASIDE: &str = "/aside.persia";
@@ -358,5 +359,202 @@ fn a_crash_after_a_refusal_keeps_what_was_acknowledged() {
             assert!(has(&db, "committed") && has(&db, "logged"), "{what}");
             assert!(!has(&db, "refused") && !has(&db, "buffered"), "{what}");
         }
+    }
+}
+
+/// How the [`Scripted`] file system behaves from now on.
+#[derive(Debug, Default)]
+struct Script {
+    /// The next rename reports an error: after it happened (`Some(true)`), or without it.
+    rename: Mutex<Option<bool>>,
+    /// After this many more answers, no path names the file asked about.
+    away_after: Mutex<Option<u32>>,
+    /// After this many more answers, no path can be looked up.
+    blind_after: Mutex<Option<u32>>,
+}
+
+/// A [`SimFs`] with one lie at a time.
+#[derive(Debug, Clone)]
+struct Scripted {
+    fs: SimFs,
+    script: Arc<Script>,
+}
+
+impl Vfs for Scripted {
+    type File = SimFsFile;
+    fn open(&self, path: &Path, write: bool) -> io::Result<SimFsFile> {
+        Vfs::open(&self.fs, path, write)
+    }
+    fn create_new(&self, path: &Path) -> io::Result<SimFsFile> {
+        self.fs.create_new(path)
+    }
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        self.fs.create_dir(path)
+    }
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        match self.script.rename.lock().unwrap().take() {
+            None => self.fs.rename(from, to),
+            Some(happens) => {
+                if happens {
+                    self.fs.rename(from, to)?;
+                }
+                Err(io::Error::other("the rename's answer was lost"))
+            }
+        }
+    }
+    fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.fs.hard_link(from, to)
+    }
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.fs.remove_file(path)
+    }
+    fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+        self.fs.sync_dir(dir)
+    }
+    fn entry_kind(&self, path: &Path) -> io::Result<EntryKind> {
+        self.fs.entry_kind(path)
+    }
+    fn is_dir(&self, path: &Path) -> io::Result<bool> {
+        self.fs.is_dir(path)
+    }
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        self.fs.read_dir(dir)
+    }
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.fs.canonicalize(path)
+    }
+    fn same_file(&self, file: &SimFsFile, path: &Path) -> io::Result<bool> {
+        match self.script.away_after.lock().unwrap().as_mut() {
+            Some(0) => return Ok(false),
+            Some(more) => *more -= 1,
+            None => {}
+        }
+        match self.script.blind_after.lock().unwrap().as_mut() {
+            Some(0) => return Err(io::ErrorKind::PermissionDenied.into()),
+            Some(more) => *more -= 1,
+            None => {}
+        }
+        self.fs.same_file(file, path)
+    }
+    fn lock_beside(&self, path: &Path) -> io::Result<Option<SimFsFile>> {
+        self.fs.lock_beside(path)
+    }
+}
+
+fn scripted(options: DatabaseOptions) -> (Scripted, Db) {
+    let vfs = Scripted {
+        fs: SimFs::new(),
+        script: Arc::default(),
+    };
+    let container = Container::create_in(Arc::new(vfs.clone()), PATH).unwrap();
+    let mut db = Database::create_container(container, options).unwrap();
+    db.create_collection(schema("a")).unwrap();
+    (vfs, db)
+}
+
+/// A compaction that cannot look its path up before the rename makes none (SPEC §4.6): nothing is in doubt, so its copy is
+/// removed and the database writes on.
+#[test]
+fn a_compaction_that_cannot_look_its_path_up_changes_nothing() {
+    for answers in [0, 1] {
+        let (vfs, mut db) = scripted(options(&clock()));
+        for _ in 0..3 {
+            put(&mut db, "x", Durability::Fsync).unwrap();
+            db.commit().unwrap();
+        }
+        *vfs.script.blind_after.lock().unwrap() = Some(answers);
+        let e = db.compact().unwrap_err();
+        assert!(
+            matches!(&e, DatabaseError::Container(Error::Io { op: "stat", .. })),
+            "{answers}: {e:?}"
+        );
+        assert!(!db.is_poisoned());
+        assert_eq!(vfs.fs.files().len(), 1, "{answers}: no copy is left");
+        // A look-up that fails is no answer: writes go on (SPEC §4.5.3).
+        put(&mut db, "y", Durability::Fsync).unwrap();
+        *vfs.script.blind_after.lock().unwrap() = None;
+        db.compact().unwrap();
+        assert!(has(&db, "x") && has(&db, "y"));
+    }
+}
+
+/// A compaction's rename that reports an error (SPEC §4.6): if it happened, the database is on a file that no path names
+/// any more and never will be, so it is poisoned and says so, rather than refuse every write as if someone had moved
+/// the file. If it did not happen, the database writes on.
+#[test]
+fn a_compaction_whose_rename_reports_an_error() {
+    for happened in [false, true] {
+        let (vfs, mut db) = scripted(options(&clock()));
+        for _ in 0..3 {
+            put(&mut db, "x", Durability::Fsync).unwrap();
+            db.commit().unwrap();
+        }
+        *vfs.script.rename.lock().unwrap() = Some(happened);
+        let e = db.compact().unwrap_err();
+        assert!(
+            matches!(&e, DatabaseError::Container(Error::Io { op: "rename", .. })),
+            "{happened}: {e:?}"
+        );
+        assert_eq!(db.is_poisoned(), happened);
+        let next = put(&mut db, "y", Durability::Fsync);
+        if happened {
+            assert!(matches!(next, Err(DatabaseError::Poisoned)), "{next:?}");
+        } else {
+            next.unwrap();
+        }
+        assert_eq!(vfs.fs.files().len(), 1, "{happened}: no copy is left");
+        drop(db);
+        let container = Container::open_in(Arc::new(vfs), PATH, Mode::ReadWrite).unwrap();
+        let db = Database::open_container(container, options(&clock())).unwrap();
+        assert!(has(&db, "x"), "{happened}: whichever file the path names");
+        assert_eq!(has(&db, "y"), !happened);
+    }
+}
+
+/// The file goes away while a merge runs or is waited for, after the round's first look at it: the finished merge is not
+/// committed and not lost, by each call that commits merges.
+#[test]
+fn a_merge_that_finishes_after_the_file_went_away_waits() {
+    type Step = fn(&mut Db) -> Result<usize, DatabaseError>;
+    let steps: [(&str, usize, bool, u32, Step); 3] = [
+        // The merge runs inline, inside the step.
+        ("merge_step", 0, false, 1, |db| {
+            db.merge_step().map(|o| o.len())
+        }),
+        // Held, so that only the wait of `finish_merges` finds it.
+        ("finish_merges", 1, true, 1, |db| {
+            db.finish_merges().map(|o| o.len())
+        }),
+        ("release_merge", 1, true, 0, |db| {
+            db.release_merge().map(|o| usize::from(o.is_some()))
+        }),
+    ];
+    for (name, threads, held, looks, step) in steps {
+        let mut options = options(&clock());
+        options.merge.threads = threads;
+        let (vfs, mut db) = scripted(options);
+        for id in ["x", "y"] {
+            put(&mut db, id, Durability::Fsync).unwrap();
+            db.commit().unwrap();
+        }
+        db.hold_merges(held);
+        if held {
+            db.merge_step().unwrap();
+            assert_eq!(db.merges_running(), 1, "{name}");
+        }
+        let segments = |db: &Db| db.snapshot().collection("a").unwrap().segments().len();
+        for _ in 0..2 {
+            *vfs.script.away_after.lock().unwrap() = Some(looks);
+            let mutations = vfs.fs.mutations();
+            let e = step(&mut db).unwrap_err();
+            assert!(Change::Moved.is(&e), "{name}: {e:?}");
+            assert!(!db.is_poisoned(), "{name}");
+            assert_eq!(vfs.fs.mutations(), mutations, "{name}: nothing written");
+            assert_eq!((db.merges_running(), segments(&db)), (1, 2), "{name}");
+        }
+        *vfs.script.away_after.lock().unwrap() = None;
+        assert_eq!(step(&mut db).unwrap(), 1, "{name}");
+        assert_eq!((db.merges_running(), segments(&db)), (0, 1), "{name}");
+        assert!(has(&db, "x") && has(&db, "y"), "{name}");
     }
 }

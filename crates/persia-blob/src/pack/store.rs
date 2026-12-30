@@ -181,8 +181,9 @@ impl WriterState {
 /// A blob is durable when [`BlobStore::bind`] returns [`BindOutcome::Bound`]: its `BlobIndex` frame is synced, then
 /// the superblock slot that covers it (SPEC §18.9, decided per blob). The pack is created by the first
 /// [`stage_chunk`](BlobStore::stage_chunk) or `bind`, durably (file, then directory), and a database that never
-/// stored a blob has none. Any failed write or sync stops the handle from writing ([`Error::PackPoisoned`]); reopen
-/// it, and its recovery decides what survived.
+/// stored a blob has none. A failed write or sync of the pack stops the handle from writing
+/// ([`Error::PackPoisoned`]); reopen it, and its recovery decides what survived. One of the temporary file that a
+/// creation or a rewrite makes first does not: the pack is as it was, and the call can be repeated.
 ///
 /// ```
 /// use persia_blob::pack::{PackMode, PackStore, pack_path};
@@ -493,9 +494,10 @@ impl<F: ContainerFile + 'static> PackStore<F> {
 /// Why [`create_pack`] failed: before any pack existed at the name, or after (or beside) one.
 #[derive(Debug)]
 enum Created {
-    /// No pack was linked to the name, and the temporary name was removed (or its removal reported).
+    /// This handle linked no pack to the name, and the temporary name was removed (or its removal reported): the
+    /// handle goes on, and its next append tries again.
     NoPack(Error),
-    /// The link succeeded and a later step failed, or another pack already held the name: the handle stops writing,
+    /// The link succeeded and a later step failed, or the link failed and may have happened: the handle stops writing,
     /// and a reopen finds what the path holds.
     MaybePack(Error),
 }
@@ -545,13 +547,19 @@ fn create_pack<F: ContainerFile>(
     // A crash before the link leaves only the temporary file (no pack); after it, a complete empty pack.
     let linked = written.and_then(|()| {
         vfs.hard_link(&temp, path).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                // Something else put a file there although this handle holds the writer lock: not a pack writer of
-                // this version (ROADMAP 9.2.15). The handle stops writing; a reopen finds what the path holds.
-                Created::MaybePack(io_err("link: a pack already exists at the path")(e))
-            } else {
-                Created::NoPack(io_err("link")(e))
+            // A link that reports an error may have happened: a network file system loses the answer, or repeats the
+            // link and finds the name taken by it. Only a name seen not to be this file tells that it did not.
+            if !matches!(vfs.same_file(&file, path), Ok(false)) {
+                return Created::MaybePack(io_err("link")(e));
             }
+            // This handle holds the writer lock, so no pack writer of this version put a file there (ROADMAP 9.2.15):
+            // someone changed files from outside, and nothing of this handle was written (SPEC §9.3).
+            Created::NoPack(match e.kind() {
+                io::ErrorKind::AlreadyExists => Error::PackMoved {
+                    path: path.to_owned(),
+                },
+                _ => io_err("link")(e),
+            })
         })
     });
     // One directory sync covers the link and the removal, and runs even if the removal failed.
