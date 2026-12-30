@@ -64,6 +64,8 @@ session for the next batch.
 - Report the progress delta to the user (milestone %, what is now ready next).
 - Update `SPEC.md`, ADRs, `CHANGELOG.md`, docs/examples if behavior is user-visible.
 - Run `just check` (it also formats and lints `fuzz/`, which `cargo fmt --all` misses) before pushing.
+- A change of `persia-server`, or of what its tests time: run `just server-release` too. A pull request's CI tests a debug
+  build only, and the nightly an optimized one (ROADMAP 13.0.57).
 - Output a PR description: **Context** (issue + SPEC §), **What changed**, **How it was tested** (layers + commands + seeds,
   mutation-check results), **Risks / follow-ups** (including any failure seen and not explained), **Reviewer notes**
   (what `code-reviewer` found, what was fixed, what was declined and why).

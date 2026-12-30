@@ -191,39 +191,51 @@ fn assert_tonics_deadline(status: &Status, call: &str) {
 /// When it passes, the client reads tonic's status with no key of the service, and for the server the call ended
 /// as one its client reset: a write whose job had started runs to its end and is applied.
 ///
-/// The write is a `Commit` of 5 000 documents with 72 words each, under a deadline of 100 ms: no hook holds it,
-/// and a machine that commits them inside the deadline fails the test where it reads the answer. No background
-/// commit runs (`Served::start_with`), so the seq moves only by that `Commit`.
+/// The write is a `Commit` of 5 000 documents with 72 words each, under a deadline of 100 ms. No hook holds it: a
+/// commit that is answered inside the deadline says nothing, and the next one has twice the documents, up to
+/// 160 000 (an optimized build writes 5 000 in some 40 ms; ROADMAP 13.0.57). The memtable takes them all, so no
+/// flush writes them before the commit does. No background commit runs (`Served::start_with`), so the seq moves
+/// only by that `Commit`.
 #[test]
 fn a_passed_client_deadline_is_tonics_answer_and_a_write_that_started_is_applied() {
     let schema = r#"{"name": "notes", "fields": {"t": {"type": "text", "stored": true}}}"#;
-    let served = Served::start_schema(OpenOptions::new().async_threads(1), schema);
+    let options = OpenOptions::new().async_threads(1).memtable_bytes(1 << 30);
+    let served = Served::start_schema(options, schema);
     let rt = &served.runtime;
     let mut client = served.client();
-    let ids: Vec<usize> = (0..5_000).collect();
-    let messages = ids
-        .chunks(500)
-        .map(|ids| {
-            let documents: Vec<String> = ids
-                .iter()
-                .map(|n| {
-                    let words: Vec<String> = (0..72)
-                        .map(|word| format!("w{:02}", (word + n) % 24))
-                        .collect();
-                    format!(r#"{{"id":"d{n}","t":"{}"}}"#, words.join(" "))
-                })
-                .collect();
-            batch("notes", &documents)
-        })
-        .collect();
-    let before = put(&served, &mut client, messages).unwrap();
-    assert_eq!(served.stats(&mut client).manifest_seq, before);
+    let (mut first, mut documents) = (0, 5_000);
+    let (before, status) = loop {
+        let ids: Vec<usize> = (first..first + documents).collect();
+        let messages = ids
+            .chunks(500)
+            .map(|ids| {
+                let documents: Vec<String> = ids
+                    .iter()
+                    .map(|n| {
+                        let words: Vec<String> = (0..72)
+                            .map(|word| format!("w{:02}", (word + n) % 24))
+                            .collect();
+                        format!(r#"{{"id":"d{n}","t":"{}"}}"#, words.join(" "))
+                    })
+                    .collect();
+                batch("notes", &documents)
+            })
+            .collect();
+        let before = put(&served, &mut client, messages).unwrap();
+        assert_eq!(served.stats(&mut client).manifest_seq, before);
 
-    let mut request = tonic::Request::new(proto::CommitRequest {});
-    request.set_timeout(Duration::from_millis(100));
-    let status = rt
-        .within(LIMIT, client.commit(request))
-        .expect_err("the commit ended inside a deadline of 100 ms: the test needs a longer write");
+        let mut request = tonic::Request::new(proto::CommitRequest {});
+        request.set_timeout(Duration::from_millis(100));
+        match rt.within(LIMIT, client.commit(request)) {
+            Err(status) => break (before, status),
+            Ok(_) => assert!(
+                documents < 160_000,
+                "a commit of {documents} documents ended inside a deadline of 100 ms"
+            ),
+        }
+        first += documents;
+        documents *= 2;
+    };
     assert_tonics_deadline(&status, "Commit");
 
     // The handler was dropped, and its job runs on: the seq moves, by no other call.
@@ -245,8 +257,12 @@ fn a_passed_client_deadline_is_tonics_answer_and_a_write_that_started_is_applied
     let (path, _collection, _dir) = served.stop();
     let found = on_disk(&path);
     let notes = found.collection("notes").unwrap();
-    for id in ["d0", "d4999"] {
-        assert!(notes.get(id).unwrap().is_some(), "{id}");
+    for id in [
+        "d0".to_owned(),
+        format!("d{first}"),
+        format!("d{}", first + documents - 1),
+    ] {
+        assert!(notes.get(&id).unwrap().is_some(), "{id}");
     }
 }
 
