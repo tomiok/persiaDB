@@ -1025,8 +1025,19 @@ impl<F: ContainerFile> Container<F> {
         }
     }
 
+    /// Reads bytes of a frame this handle knows. The file ends before them only if it was cut from outside (SPEC §4.7), so
+    /// that is corruption; but a read-only handle holds no lock, and past the committed `log_end` a writer's recovery
+    /// may truncate under it, which stays the short read it is.
     fn read(&self, offset: u64, len: u64) -> Result<ByteSource> {
-        let bytes = read_at(&self.file, offset, len)?;
+        let kept = self.mode == Mode::ReadWrite
+            || offset.saturating_add(len) <= self.active.superblock.log_end;
+        let bytes = read_at(&self.file, offset, len).map_err(|e| {
+            if kept {
+                cut_from_outside(e, &self.file, offset, len)
+            } else {
+                e
+            }
+        })?;
         Ok(ByteSource::with_base_offset(bytes.into(), offset))
     }
 
@@ -1278,6 +1289,27 @@ fn read_at<F: ContainerFile>(file: &F, offset: u64, len: u64) -> Result<Vec<u8>>
     Ok(buf)
 }
 
+/// `error`, of a read of `len` bytes at `offset` that the file must hold: a file that ends before them was cut from
+/// outside, which no Persia writer does (SPEC §4.7), so a short read is corruption and not a failure of the device.
+fn cut_from_outside<F: ContainerFile>(error: Error, file: &F, offset: u64, len: u64) -> Error {
+    match error {
+        Error::Io { source, .. } if source.kind() == io::ErrorKind::UnexpectedEof => {
+            // What the file still holds of them (best effort: its length now, which may have moved again).
+            let available = file
+                .file_len()
+                .map_or(0, |now| now.saturating_sub(offset).min(len));
+            Error::Format(persia_format::Error::Corrupt {
+                offset,
+                reason: Corruption::UnexpectedEof {
+                    needed: len,
+                    available,
+                },
+            })
+        }
+        e => e,
+    }
+}
+
 /// Scans the range of `scanner` in `file` with bounded memory (ROADMAP 2.4.12), appending the valid frames to
 /// `frames`; returns the stopped scanner and why it stopped.
 fn scan<F: ContainerFile>(
@@ -1485,8 +1517,12 @@ impl<G: ContainerFile> Rewriter<'_, G> {
         let target = self.target;
         // Through `pread`, not the mapped window: compaction reads each byte once, so a mapping would only add page
         // faults, and frames past `log_end` are not mapped anyway.
-        let mut read =
-            |o, buf: &mut [u8]| from.file.read_exact_at(buf, o).map_err(Error::io("read"));
+        let mut read = |o, buf: &mut [u8]| {
+            from.file
+                .read_exact_at(buf, o)
+                .map_err(Error::io("read"))
+                .map_err(|e| cut_from_outside(e, &from.file, o, u64_from_usize(buf.len())))
+        };
         let mut write = |bytes: &[u8]| {
             target
                 .write_all_at(bytes, at)

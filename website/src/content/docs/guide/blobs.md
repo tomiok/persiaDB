@@ -120,7 +120,7 @@ The upload and the blob are pinned while the call runs, so garbage collection ca
 
 A crash after the bind and before the document is logged leaves an orphan. No document points at it, and `persia gc` deletes it. A `Blob::Stored` reference the store does not hold is `ErrorCode::NotFound`. One that names a stored blob with another `size` or `chunk_size` is `ErrorCode::InvalidArgument` (SPEC §9.6): the reference is the caller's input. Either way nothing is logged. A document that carries a reference set by hand (`Document::set_blob_ref`) is put as `Blob::Stored`, with the same checks (ADR-0063 item 5).
 
-A failed write or sync of the pack poisons it: later blob writes fail with `ErrorCode::Poisoned` until the database is closed and opened again, and recovery decides what survived.
+A failed write or sync of the pack poisons it: later blob writes fail with `ErrorCode::Poisoned` until the database is closed and opened again, and recovery decides what survived. Blobs are still read, and documents and commits are still written. `Db::is_poisoned` is `true`.
 
 ## Local pack file
 
@@ -158,6 +158,7 @@ Damaged bytes are an error, not a panic.
 | What is wrong | `ErrorCode` |
 |---|---|
 | A pack header, slot, or frame fails its check | `Corrupt` |
+| The pack file was cut: a read of what is gone, and every new blob (nothing is written) | `Corrupt` |
 | The blob stored under the id names another blob, or is damaged | `Corrupt` |
 | A chunk is missing, the wrong length, or the wrong CRC32C | `Corrupt` |
 | The bytes do not hash to `expected_id`, or run past `expected_size` | `InvalidArgument` (a caller error; nothing is bound) |

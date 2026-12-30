@@ -256,7 +256,8 @@ fn a_background_commit_that_fails_makes_the_server_neither_ready_nor_alive() {
     let mut rng = Rng::new(seed(), 0x4613_0046);
     // Text that compression does not make much shorter.
     let mut text = |id: usize| {
-        let noise: String = (0..25).map(|_| format!("{:016x}", rng.next())).collect();
+        let words: Vec<String> = (0..25).map(|_| format!("{:016x}", rng.next())).collect();
+        let noise = words.concat();
         format!(r#"{{"id":"d{id}","s":"{noise}"}}"#)
     };
     let mut put_texts = Vec::new();
@@ -642,10 +643,10 @@ fn assert_blobs_read_back(
 ///
 /// What `Put` is held to above, for blobs. The call that meets the refusal answers a failure of the server's own,
 /// with no path in its message, and the server neither ends nor hangs: it goes on answering `Stats` and reading
-/// every blob it answered. The pack stops writing, as the container's writer does after a refused write (§4.5):
-/// every later `PutBlob` answers `UNAVAILABLE` as `PERSIA_POISONED`. The SPEC does not state that rule for blobs
-/// (§12.2 "Errors" says it of a poisoned writer, and §4.5 of the container's): the test pins what the server does
-/// today, until ROADMAP 13.0.33 states the rule. The cause is in the log under the call's id. A server without the
+/// every blob it answered. The pack stops being written (§9.3; ROADMAP 13.0.33): every later `PutBlob` answers
+/// `UNAVAILABLE` as `PERSIA_POISONED`, also of bytes the pack holds. The container is written as before, where the limit
+/// leaves it room; but the node needs a restart, so both health checks are 503 from the refused write on. The cause is
+/// in the log under the call's id. A server without the
 /// limit then finds every answered blob, and stores blobs again.
 fn refused_blob_at(blocks: u64, seed: u64) -> usize {
     let context = format!("seed {seed}, {blocks} blocks, blobs");
@@ -661,18 +662,48 @@ fn refused_blob_at(blocks: u64, seed: u64) -> usize {
     let runtime = support::Runtime::new();
     let mut client = reading_blobs(runtime.client(server.addr));
     let refused = put_blobs_until_refused(&runtime, &mut client, &mut rng, largest, &context);
+    for check in ["/readyz", "/livez"] {
+        let answer = load::health(server.addr, check, &context);
+        assert_eq!(
+            answer, 503,
+            "{context}: {check}, with no call after the refused write"
+        );
+    }
     // Twice: the answers do not change with the calls.
     for _ in 0..2 {
-        let later = put_blob(&runtime, &mut client, blob_of(drawn_bytes(&mut rng, 100)));
-        let what = format!("{context}: a later PutBlob");
-        assert_server_side(
-            &later.unwrap_err(),
-            Code::Unavailable,
-            "PERSIA_POISONED",
-            &what,
-        );
+        let held = refused.kept.first().map(|(_, data)| data.clone());
+        for data in [Some(drawn_bytes(&mut rng, 100)), held]
+            .into_iter()
+            .flatten()
+        {
+            let later = put_blob(&runtime, &mut client, blob_of(data)).unwrap_err();
+            let what = format!("{context}: a later PutBlob");
+            assert_server_side(&later, Code::Unavailable, "PERSIA_POISONED", &what);
+        }
         assert_blobs_read_back(&runtime, &mut client, &refused.kept, &context);
         stats(&runtime, &mut client).unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    }
+    // The container's own writes: from 64 blocks on it has room for these.
+    let container_writes = blocks >= 64;
+    if container_writes {
+        let create = client.create_collection(named("after"));
+        runtime
+            .within(LIMIT, create)
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        put(
+            &runtime,
+            &mut client,
+            vec![putting("after", vec![bare("d")])],
+        )
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        runtime
+            .within(LIMIT, client.commit(proto::CommitRequest {}))
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+        assert_eq!(
+            load::health(server.addr, "/readyz", &context),
+            503,
+            "{context}"
+        );
     }
     drop(client);
     drop(runtime);
@@ -684,6 +715,11 @@ fn refused_blob_at(blocks: u64, seed: u64) -> usize {
         let runtime = support::Runtime::new();
         let mut client = reading_blobs(runtime.client(server.addr));
         assert_blobs_read_back(&runtime, &mut client, &refused.kept, &context);
+        if container_writes {
+            let found = get(&runtime, &mut client, "after", "d")
+                .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+            assert_eq!(found, Some(bare("d")), "{context}");
+        }
         let data = drawn_bytes(&mut rng, 10_000);
         let answer = put_blob(&runtime, &mut client, blob_of(data.clone()))
             .unwrap_or_else(|status| panic!("{context}: no writer after the restart: {status:?}"));

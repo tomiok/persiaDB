@@ -33,6 +33,7 @@ use persia_blob::{
 };
 use persia_format::BlobRef;
 use persia_format::checksum::crc32c;
+use persia_storage::container::ContainerFile;
 use persia_storage::container::sim::{CrashLoss, SimFault};
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
@@ -250,6 +251,83 @@ fn a_failed_write_poisons_the_handle() {
         store.stage_chunk(UploadId::new(2), 0, b"x"),
         Err(Error::PackPoisoned)
     ));
+}
+
+/// SPEC §9.3 (ROADMAP 13.0.33): a pack whose file does not end where its frames do was cut or grown from outside, and the
+/// writer appends nothing to it. Asked before a chunk is staged and again before a blob is bound, so also for a file
+/// that changed between the two. The refusal is corruption at that end; it writes nothing and does not poison: once
+/// the file is as long as it was, writes go on. A read of a frame that was cut is corruption too, never `PackIo`.
+#[test]
+fn a_pack_cut_or_grown_from_outside_is_not_written() {
+    let first: Vec<u8> = (0..1000_u32).map(|i| (i % 251) as u8).collect();
+    let second = b"the second blob";
+    let lengths: [fn(u64) -> u64; 5] = [
+        |end| end - 1,
+        |end| end - 200,
+        |_| 12_288,
+        |_| 0,
+        |end| end + 1,
+    ];
+    for (case, length) in lengths.into_iter().enumerate() {
+        for staged in [false, true] {
+            let ctx = format!("case {case}, staged before the change: {staged}");
+            let fs = sim();
+            let store = open(&fs, PackMode::ReadWrite).unwrap();
+            let bound = store_blob(&store, &first, 256, 1);
+            let m = manifest_of(second, 64, 2);
+            if staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            let whole = fs.read(Path::new(PACK)).unwrap();
+            let end = whole.len() as u64;
+            let outside = Vfs::open(&fs, Path::new(PACK), true).unwrap();
+            outside.set_len(length(end)).unwrap();
+            let changed = fs.read(Path::new(PACK)).unwrap();
+            let mutations = fs.mutations();
+            for _ in 0..2 {
+                let refused = if staged {
+                    store.bind(&m).map(drop)
+                } else {
+                    stage_all(&store, &m, second)
+                };
+                match refused {
+                    Err(Error::CorruptAt { offset, .. }) => assert_eq!(offset, end, "{ctx}"),
+                    other => panic!("{ctx}: {other:?}"),
+                }
+                assert!(!store.is_poisoned(), "{ctx}");
+            }
+            assert_eq!(fs.mutations(), mutations, "{ctx}: a refusal wrote");
+            assert_eq!(fs.read(Path::new(PACK)).unwrap(), changed, "{ctx}");
+            match read_all(&store, &bound) {
+                // The cut by one byte spares the bound blob when a staged chunk ends the file.
+                Ok(read) => {
+                    assert!(
+                        read == first && (case == 4 || (case == 0 && staged)),
+                        "{ctx}"
+                    );
+                }
+                Err(err) => {
+                    assert!(case != 4 && err.is_corruption(), "{ctx}: {}", chain(&err));
+                }
+            }
+            if case == 2 || case == 3 {
+                // A chunk by a manifest read before the cut: its frame is gone as well.
+                let err = store.read_chunk(&bound, 0).unwrap_err();
+                assert!(err.is_corruption(), "{ctx}: {}", chain(&err));
+            }
+            // The file as it was: nothing of the refusals is left in the handle.
+            outside.set_len(0).unwrap();
+            outside.write_all_at(&whole, 0).unwrap();
+            if !staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            assert_eq!(store.bind(&m).unwrap(), BindOutcome::Bound, "{ctx}");
+            drop(store);
+            let store = open(&fs.crash(CrashLoss::All), PackMode::ReadWrite).unwrap();
+            assert_eq!(read_all(&store, &bound).unwrap(), first, "{ctx}");
+            assert_eq!(read_all(&store, &m).unwrap(), second, "{ctx}");
+        }
+    }
 }
 
 #[test]
@@ -766,7 +844,6 @@ struct CountedFile {
     longest: Arc<std::sync::atomic::AtomicU64>,
 }
 
-use persia_storage::container::ContainerFile;
 use std::io;
 
 impl ContainerFile for CountedFile {

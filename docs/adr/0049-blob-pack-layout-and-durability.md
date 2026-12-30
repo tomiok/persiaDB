@@ -178,3 +178,22 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
   commit would publish a cut bind's index frame behind the writer's back, out of `blob_count`'s count.
 - **Sync per batch** (§18.9 (a)'s alternative): fewer syncs, but the WAL and the container commit must then sync the
   pack before themselves; the user chose per blob.
+
+## Amendment (2026-12-30): when the pack stops being written, and a pack changed from outside (ROADMAP 13.0.33)
+
+Approved by the owner on 2026-12-30 (part 42). The layout does not change.
+
+1. **The poison is the pack's alone, and the node's too.** Item 6's poisoned handle refuses every blob write and reads
+   on, and the container beside it keeps writing: its file has not failed. `Db::is_poisoned` is true all the same
+   (ADR-0063, amended), so both health checks of `persia-server` fail: what helps is a restart, and only a failed
+   liveness check brings one. The alternative, a node that stays healthy and answers no `PutBlob`, needs an operator
+   who reads its log.
+2. **The length is checked before a chunk and before a `BlobIndex`**: the file must end where the handle's frames do. A
+   blob put into a pack that was cut was answered as durable, and the next open refused the whole pack: the append
+   had left a hole below the new `log_end`. The refusal is `CorruptAt` that end, writes nothing and does not poison.
+   It costs an `fstat` (0.6 µs measured) beside a write and two syncs. A file changed between the check and the
+   append is not seen, nor one whose length is right: nothing short of reading the pack would.
+3. **A short read is corruption**, as a range read of the container has it (ADR-0073): a handle reads only frames it
+   knows, so a file that ends before one was cut. It was `PackIo`, so the same event had two codes, `PERSIA_IO` for a blob
+   and `PERSIA_CORRUPT` for a document. A read-only container handle is the exception past the committed
+   `log_end`, where a writer's recovery may truncate under it.

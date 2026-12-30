@@ -401,6 +401,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- A blob pack or a database file that was cut from outside reads as `Corrupt` everywhere (ROADMAP 13.0.33; SPEC §9.3):
+  `get_blob` of a blob whose bytes are gone was `ErrorCode::Io`, and is `ErrorCode::Corrupt`; `GetBlob` of
+  `persia-server` answered `INTERNAL` with `PERSIA_IO`, and answers `DATA_LOSS` with `PERSIA_CORRUPT`, as `Get` and
+  `Search` do.
+- `put_blob`, and `PutBlob` of `persia-server`, write nothing to a pack that was cut or grown from outside and fail as
+  `Corrupt` (ROADMAP 13.0.33; SPEC §9.3). They answered OK, and the next open refused the whole pack.
+- `persia-server` is neither ready nor alive once its blob pack stopped being written (ROADMAP 13.0.33; SPEC §12.2
+  "Health"): a refused write of the pack fails every later `PutBlob` until a restart, while the other calls are
+  served. SPEC §9.3 now states when the pack stops being written, and what goes on.
 - `persia-server` refuses a request over HTTP/2 that is no health check and has not gRPC's content type (ROADMAP
   13.0.11; SPEC §12.2 "Health", ADR-0080 item 8): HTTP status 415, with no gRPC status and no request id. The
   content type is `application/grpc`, in any case, alone or followed by `+` or `;`. Until now the transport's

@@ -366,17 +366,21 @@ fn a_search_of_a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause(
 /// closed; then the server is started on it, and the pack is cut twice: to 100 000 bytes, which keeps the frames of
 /// the first three blobs and cuts the fourth's, and to 12 288, the length of a pack with no frame.
 ///
-/// A `GetBlob` of a blob whose frames lie past the cut answers `INTERNAL` as `PERSIA_IO`, the row of `Io` in the
-/// SPEC's table: the read of bytes the file no longer has is the storage layer's failure, and the server's. Its
-/// message is the fixed text with the request id, with no path and no offset. A blob whose frames lie before the
+/// A `GetBlob` of a blob whose frames lie past the cut answers `DATA_LOSS` as `PERSIA_CORRUPT`, as a read of a cut
+/// container does (§9.3; ROADMAP 13.0.33): the bytes are gone, and the failure is the server's. Its message is the fixed
+/// text with the request id, with no path and no offset. A blob whose frames lie before the
 /// cut reads back whole. The empty blob has no chunk, so after the second cut it is not judged beyond that: its
 /// bytes, or the same failure. After each call the server answers `Stats`, and the cause is in its log, one
 /// `ERROR` line under the id of the call.
 ///
+/// A `PutBlob` is answered the same after each cut, of new bytes and of bytes the pack held: the server appends nothing
+/// to a pack that does not end where its frames do, so it never answers for a blob that the next start would refuse
+/// with the whole pack. Nothing is poisoned: both health checks stay 200, and the container is written as before.
+///
 /// Then the pack is as the second cut left it, and a server started on it does not serve: the open fails on
 /// corrupt bytes, exit status 3 (SPEC §14), with one line.
 #[test]
-fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_cause() {
+fn a_blob_whose_pack_was_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
     let context = "a cut pack";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
@@ -420,7 +424,12 @@ fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_caus
                         assert!(n < past, "{what}: answered, with its frames past the cut");
                     }
                     Err(status) => {
-                        resources::assert_server_side(&status, Code::Internal, "PERSIA_IO", &what);
+                        resources::assert_server_side(
+                            &status,
+                            Code::DataLoss,
+                            "PERSIA_CORRUPT",
+                            &what,
+                        );
                         assert!(!status.message().contains(&directory), "{what}: {status}");
                         assert!(!status.message().contains("offset"), "{what}: {status}");
                         assert!(
@@ -433,15 +442,34 @@ fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_caus
                 stats(&runtime, &mut client)
                     .unwrap_or_else(|status| panic!("{what}: no Stats after it: {status:?}"));
             }
+            let new = drawn_bytes(&mut rng, 1000);
+            for data in [&new, &blobs[1].1] {
+                let what = format!("{context}: cut to {cut}, a PutBlob of {} bytes", data.len());
+                let refused = put_blob(&runtime, &mut client, blob_of(data.clone())).unwrap_err();
+                resources::assert_server_side(&refused, Code::DataLoss, "PERSIA_CORRUPT", &what);
+                failed.push(request_id(refused.metadata()).unwrap());
+                assert_eq!(std::fs::metadata(&pack).unwrap().len(), cut, "{what}");
+            }
+            let name = format!("after-{cut}");
+            runtime
+                .within(LIMIT, client.create_collection(named(&name)))
+                .unwrap_or_else(|status| panic!("{context}: {name}: {status:?}"));
+            for check in ["/readyz", "/livez"] {
+                assert_eq!(
+                    load::health(server.addr, check, context),
+                    200,
+                    "{context}: {check}"
+                );
+            }
         }
     }
     assert!(
-        failed.len() >= 6,
+        failed.len() >= 10,
         "{context}: {} reads failed",
         failed.len()
     );
     assert!(server.is_running(), "{context}: {}", server.log());
-    let exit = stop_after_the_cut(server, &failed, "PERSIA_IO", context);
+    let exit = stop_after_the_cut(server, &failed, "PERSIA_CORRUPT", context);
 
     // The pack that the cut left: no server serves it.
     assert_eq!(std::fs::metadata(&pack).unwrap().len(), 12_288, "{context}");
@@ -456,7 +484,7 @@ fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_caus
         "{context}: one line for people: {log}"
     );
     println!(
-        "files: {context}: {} of 10 reads answered INTERNAL, the others their blob; {exit}; then the open: {refused}",
+        "files: {context}: {} of the 10 reads and 4 puts answered DATA_LOSS; {exit}; then the open: {refused}",
         failed.len()
     );
 }

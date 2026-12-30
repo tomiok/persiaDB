@@ -23,8 +23,8 @@ use persia_format::source::ByteSource;
 use persia_format::{Corruption, Error as FormatError};
 
 use super::{
-    Container, ContainerFile, Error, FIRST_FRAME_OFFSET, FrameRef, FrameSource, Result, read_at,
-    u64_from_usize,
+    Container, ContainerFile, Error, FIRST_FRAME_OFFSET, FrameRef, FrameSource, Result,
+    cut_from_outside, read_at, u64_from_usize,
 };
 
 /// The payload of one committed frame, read by ranges (see the module docs).
@@ -288,23 +288,9 @@ impl<F: ContainerFile> FrameRanges<F> {
         {
             return Ok(w.slice(from..to)?);
         }
-        let bytes = read_at(&*self.file, from, to.saturating_sub(from)).map_err(|e| match e {
-            Error::Io { source, .. } if source.kind() == io::ErrorKind::UnexpectedEof => {
-                // What the file still holds of the range (best effort: its length now, which may have moved again).
-                let available = self.file.file_len().map_or(0, |len| {
-                    len.saturating_sub(from).min(to.saturating_sub(from))
-                });
-                FormatError::Corrupt {
-                    offset: from,
-                    reason: Corruption::UnexpectedEof {
-                        needed: to.saturating_sub(from),
-                        available,
-                    },
-                }
-                .into()
-            }
-            e => e,
-        })?;
+        let len = to.saturating_sub(from);
+        let bytes = read_at(&*self.file, from, len)
+            .map_err(|e| cut_from_outside(e, &*self.file, from, len))?;
         Ok(ByteSource::with_base_offset(bytes.into(), from))
     }
 
@@ -323,7 +309,8 @@ impl<F: ContainerFile> FrameRanges<F> {
                 w.slice(offset..end)?
             }
             _ => {
-                let bytes = read_at(&*self.file, offset, len)?;
+                let bytes = read_at(&*self.file, offset, len)
+                    .map_err(|e| cut_from_outside(e, &*self.file, offset, len))?;
                 ByteSource::with_base_offset(bytes.into(), offset)
             }
         };
@@ -610,9 +597,44 @@ mod tests {
             .unwrap()
             .set_len(f.offset + 24 + 10)
             .unwrap();
+        let e = r.read_whole(1 << 20).unwrap_err();
+        assert!(e.is_corruption(), "{e:?}");
         let e = r.read(5..20).unwrap_err();
         assert!(e.is_corruption(), "{e:?}");
         assert_eq!(&*r.read(0..10).unwrap(), b"0123456789");
+    }
+
+    /// The same for a frame read whole (ROADMAP 13.0.33): a cut frame that was committed is corruption, for a reader
+    /// and a writer. Past the committed `log_end` a reader holds nothing: a writer's recovery may truncate there, so a
+    /// short read stays an I/O error, while a writer knows that nobody else may.
+    #[test]
+    fn a_cut_frame_read_whole_is_corrupt_unless_a_writer_may_have_truncated_it() {
+        for mode in [Mode::ReadOnly, Mode::ReadWrite] {
+            let (_dir, path, f) = fixture(Compression::None);
+            let mut c = Container::open(&path, Mode::ReadWrite).unwrap();
+            let logged = c
+                .append(FrameKind::WalChunk, b"logged", Compression::None)
+                .unwrap();
+            c.sync().unwrap();
+            if mode == Mode::ReadOnly {
+                drop(c);
+                c = Container::open(&path, Mode::ReadOnly).unwrap();
+            }
+            assert_eq!(c.read_frame(logged.offset, 100).unwrap().payload, b"logged");
+            let file = OpenOptions::new().write(true).open(&path).unwrap();
+            for (offset, corrupt) in [(logged.offset, mode == Mode::ReadWrite), (f.offset, true)] {
+                // Its header stays, then nothing does.
+                for left in [25, 0] {
+                    file.set_len(offset + left).unwrap();
+                    for e in [
+                        c.read_frame(offset, 100).unwrap_err(),
+                        c.read_frame_source(offset, 100).unwrap_err(),
+                    ] {
+                        assert_eq!(e.is_corruption(), corrupt, "{mode:?}, {left} left: {e:?}");
+                    }
+                }
+            }
+        }
     }
 
     /// A committed container on a simulated file that records what it is asked to read ahead, with one Segment frame.

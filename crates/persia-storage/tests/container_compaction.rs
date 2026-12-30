@@ -695,6 +695,26 @@ fn compact_refuses_a_path_replaced_from_outside() {
     assert_eq!(names(dir.path()), ["app.persia"]);
 }
 
+/// A live frame that the file no longer holds was cut from outside: the compaction that would copy it fails as
+/// corruption, not as a failed device (ROADMAP 13.0.33), and leaves the container and its path as they were.
+#[test]
+fn compact_of_a_cut_file_is_corruption_and_replaces_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let b = build(Container::create(&path).unwrap());
+    let mut c = b.c;
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(b.live.offset + 30).unwrap();
+    let cut = std::fs::read(&path).unwrap();
+    let err = c
+        .compact(&[range(b.live)], new_manifest(b.live), NONE)
+        .unwrap_err();
+    assert!(err.is_corruption(), "{}", chain(&err));
+    assert!(!c.is_poisoned());
+    assert_eq!(std::fs::read(&path).unwrap(), cut);
+    assert_eq!(names(dir.path()), ["app.persia"]);
+}
+
 #[test]
 fn compacting_twice_keeps_numbering_and_offsets_stable() {
     let mut b = sim();

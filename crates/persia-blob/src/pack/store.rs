@@ -588,6 +588,17 @@ fn io_err(op: &'static str) -> impl FnOnce(io::Error) -> Error {
     move |source| Error::PackIo { op, source }
 }
 
+/// The error of a read of the frame at `offset`, which the pack holds: a file that ends before it was cut from outside,
+/// which is corruption and not a failed device (SPEC §9.3).
+fn read_err(offset: u64) -> impl FnOnce(io::Error) -> Error {
+    move |source| match source.kind() {
+        io::ErrorKind::UnexpectedEof => {
+            corrupt_at("the pack file ends before a frame it holds", offset)
+        }
+        _ => io_err("read")(source),
+    }
+}
+
 impl<F: ContainerFile> Pack<F> {
     /// A pack just created: the new-pack state.
     fn new(file: F, db_uuid: [u8; 16], pack_id: u128) -> Self {
@@ -625,7 +636,7 @@ impl<F: ContainerFile> Pack<F> {
         buf.resize(len, 0);
         self.file
             .read_exact_at(&mut buf, offset)
-            .map_err(io_err("read"))?;
+            .map_err(read_err(offset))?;
         Ok(ByteSource::with_base_offset(buf.into(), offset))
     }
 
@@ -698,8 +709,22 @@ impl<F: ContainerFile> Pack<F> {
             .ok_or_else(|| corrupt_at("a frame too large to read", offset))?;
         self.file
             .read_exact_at(buf, offset)
-            .map_err(io_err("read"))?;
+            .map_err(read_err(offset))?;
         Ok(FrameBytes::Read(buf))
+    }
+
+    /// Fails if the file does not end where this pack's frames do, so if it was cut or grown from outside (SPEC §9.3):
+    /// asked before an append, which would leave a hole or a stranger's bytes below the next `log_end`.
+    fn check_length(&self) -> Result<()> {
+        let len = self.file.file_len().map_err(io_err("stat"))?;
+        if len == self.end {
+            Ok(())
+        } else {
+            Err(corrupt_at(
+                "the pack file does not end where its frames do: it was changed from outside",
+                self.end,
+            ))
+        }
     }
 
     /// The `frame_seq` of the next frame; never `u64::MAX` (SPEC §4.4).
@@ -729,6 +754,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (offset, end, head) = {
             let inner = self.read();
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
+            pack.check_length()?;
             let (frame, head) = encode_chunk(pack.take_seq()?, upload_id, index, bytes)?;
             let offset = pack.end;
             let end = offset
@@ -797,6 +823,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (frame, log_end) = {
             let inner = self.read();
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
+            pack.check_length()?;
             prepare_index(pack, manifest, &chunks)?
         };
         let committed = {

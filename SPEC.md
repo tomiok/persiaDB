@@ -3540,6 +3540,21 @@ handle's file, syncs the directory, and swaps the handle's file and index at onc
 anything dropped defers the rewrite, and the file is removed. A failed directory sync, or a rename that reported an
 error but happened, poisons the handle (§18.10 (b)).
 
+**When the pack stops being written** (ROADMAP 13.0.33). A failed write or sync of the pack, its creation and a rewrite's
+included, stops it from writing until the database is opened again, as §4.5 has it for the container: what reached the
+disk is not known. Every `put_blob` from then on fails as `Poisoned`, also one of bytes the pack holds, and
+`Db::is_poisoned` is true (§8.4). Reads of blobs go on. So do the container's writes: a document, a commit and a new
+collection are made as before, since the container's file has not failed, and none of them needs the pack; a document that
+references a new blob cannot be put, as its blob comes first (§9.4). The open that follows decides what survived.
+
+A pack that was **cut or grown from outside** is not written either. Before the writer appends a chunk, and again
+before it appends the `BlobIndex` that binds a blob, it compares the file's length with the end of the frames it knows.
+If they differ the `put_blob` fails as `Corrupt`, naming that end: nothing was written, and appending would have left a
+hole, or frames of nobody, below a committed `log_end`, which the next open refuses. This does not poison the handle,
+since no write failed, and each `put_blob` checks again. A read that finds the file ending before a frame the pack
+holds is `Corrupt` too, not `Io`: the bytes are gone, and the call that repeats it fails as well. Neither check sees a
+file whose length is right and whose bytes are not; the CRC of what is read does.
+
 The pack is created **lazily**, by the first `put_blob` (ROADMAP 9.2.1): opening or creating a database creates no
 pack, a database that never stored a blob has none, and an open that finds none has no blobs (a document that
 references one is dangling, which `verify` reports, §9.5). A read-only database opens its pack read-only and never creates it: with
@@ -4828,9 +4843,10 @@ over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/read
 body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any other path is the gRPC service's.
 
 - `/livez` is 200 while the process runs and serves its connections, and 503 once the database is poisoned
-  (`Db::is_poisoned`, §8.4), for as long as the process lives (ROADMAP 13.0.43; owner, 2026-12-28). A poisoned writer
-  needs a restart ("Errors", below), and an orchestrator such as Kubernetes restarts a container on its liveness
-  check only: on a failed readiness check it takes the node out and leaves it running, so a poisoned node would
+  (`Db::is_poisoned`, §8.4), for as long as the process lives (ROADMAP 13.0.43; owner, 2026-12-28). The blob
+  pack counts (ROADMAP 13.0.33; owner, 2026-12-30): a node whose pack stopped being written still answers every other
+  call, but no `PutBlob` until it is restarted. A poisoned writer needs a restart ("Errors", below), and an
+  orchestrator such as Kubernetes restarts a container on its liveness check only: on a failed readiness check it takes the node out and leaves it running, so a poisoned node would
   never come back by itself. The cost: where the poison comes from a disk that is full or broken, the restarted
   server is poisoned again at its first write, or fails its open, and the orchestrator restarts it in a loop, at
   its own backoff, until the disk is seen to. `/livez` says nothing else about the database: a server that is
