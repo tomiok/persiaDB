@@ -343,6 +343,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   valid at that time, fails the handshake. With a key file too a call needs both. A certificate maps to no identity:
   any certificate of those CAs may call everything, and no revocation list is read. With a client CA the server
   resumes no TLS session. The flag satisfies the listen rule below, and `--allow-unauthenticated` is refused with it.
+- Peers with no credentials no longer keep clients out of a `persia-server` that authenticates (ROADMAP 13.0.53;
+  SPEC §12.3 "What authentication bounds"): at `--max-connections` a new connection takes the place of one that has
+  authenticated nothing, the oldest of the address that holds the most. A connection on which a call was admitted is
+  never replaced; a client that connects and makes no call may find its connection closed at the limit.
 - A handshake with `persia-server` costs it less (ROADMAP 13.0.53; SPEC §12.3): it takes X25519 for the key exchange
   from a client that offers it, before P-256 and P-384 (0.39 ms of processor time a handshake with a P-256
   certificate, where it was 1.34 ms), and a client that sends more than 3 certificates beside its own fails its

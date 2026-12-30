@@ -1,0 +1,259 @@
+//! The peers of a server that authenticates (SPEC §12.3 "What authentication bounds"; ROADMAP 13.0.53; ADR-0080
+//! item 12): which open connections have authenticated nothing yet.
+//!
+//! The listener gives every connection a [`Peer`] at its accept, and [`Strangers`] holds the ones of the limit until
+//! they authenticate or end. When `--max-connections` is held, the listener makes room for a new connection by
+//! ending one of those ([`Strangers::replace_one`]). So a table holds no more than the open connections, and nothing
+//! is kept of a peer that has gone.
+
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::oneshot;
+
+/// Whose connection it is, for the choice of the one to end: an IPv4 address, also one mapped into IPv6, or the
+/// first 64 bits of an IPv6 address, since a peer with one address of a /64 usually has all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Origin(IpAddr);
+
+impl Origin {
+    fn of(address: IpAddr) -> Self {
+        Self(match address.to_canonical() {
+            IpAddr::V4(v4) => IpAddr::V4(v4),
+            IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & (u128::MAX << 64))),
+        })
+    }
+}
+
+/// One open connection that has authenticated nothing.
+#[derive(Debug)]
+struct Stranger {
+    origin: Origin,
+    /// Ends the connection: it fails its next read or write.
+    end: oneshot::Sender<()>,
+}
+
+#[derive(Debug, Default)]
+struct Table {
+    /// The place the next connection gets.
+    next: u64,
+    /// By their places, so the oldest first.
+    open: BTreeMap<u64, Stranger>,
+}
+
+/// The open connections of the limit that have authenticated nothing.
+#[derive(Debug, Default)]
+pub(crate) struct Strangers(Mutex<Table>);
+
+impl Strangers {
+    /// The peer of a connection just accepted from `address`, and what tells the connection that it was replaced:
+    /// an error there means that it never will be.
+    pub(crate) fn admit(self: &Arc<Self>, address: IpAddr) -> (Arc<Peer>, oneshot::Receiver<()>) {
+        let (end, ended) = oneshot::channel();
+        let origin = Origin::of(address);
+        let mut table = self.table();
+        let place = table.next;
+        // 2^64 accepts do not happen.
+        table.next = place.wrapping_add(1);
+        table.open.insert(place, Stranger { origin, end });
+        drop(table);
+        let peer = Peer {
+            place: Some((place, Arc::clone(self))),
+            ..Peer::default()
+        };
+        (Arc::new(peer), ended)
+    }
+
+    /// Ends one connection that has authenticated nothing, and says whether there was one: of the origin that holds
+    /// the most of them, the oldest. Of two origins that hold as many, the one with the oldest connection.
+    ///
+    /// It looks at every such connection, under the lock: at most `--max-connections` of them.
+    pub(crate) fn replace_one(&self) -> bool {
+        let mut table = self.table();
+        loop {
+            // How many each origin holds, and its oldest: the first that is met.
+            let mut held: HashMap<Origin, (usize, u64)> = HashMap::new();
+            for (place, stranger) in &table.open {
+                held.entry(stranger.origin).or_insert((0, *place)).0 += 1;
+            }
+            let most = held
+                .values()
+                .max_by_key(|(count, oldest)| (*count, std::cmp::Reverse(*oldest)));
+            let Some((_, oldest)) = most else {
+                return false;
+            };
+            // A send that fails is a connection that is ending by itself, whose place comes free all the same: the
+            // next one is asked.
+            if let Some(stranger) = table.open.remove(oldest)
+                && stranger.end.send(()).is_ok()
+            {
+                return true;
+            }
+        }
+    }
+
+    /// The table. Nothing panics while it is held, and it is whole between any two of its changes.
+    fn table(&self) -> MutexGuard<'_, Table> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many connections have authenticated nothing.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.table().open.len()
+    }
+}
+
+/// The peer of one connection. The connection holds it, and each of its calls. The default is the peer of a
+/// connection that nothing replaces: one of the health checks' reserve.
+#[derive(Debug, Default)]
+pub(crate) struct Peer {
+    /// Its place among the strangers, and the table: `None` for a connection that has none.
+    place: Option<(u64, Arc<Strangers>)>,
+    /// Set once the peer has authenticated, under the table's lock.
+    proven: AtomicBool,
+}
+
+impl Peer {
+    /// The peer authenticated: from here on nothing replaces its connection. Whether the connection is
+    /// still its own: `false` is one that was replaced a moment before, which ends at its next read or write, so
+    /// nothing may start on it.
+    pub(crate) fn prove(&self) -> bool {
+        let Some((place, strangers)) = &self.place else {
+            return true;
+        };
+        if self.proven.load(Ordering::Acquire) {
+            return true;
+        }
+        let mut table = strangers.table();
+        if table.open.remove(place).is_some() {
+            self.proven.store(true, Ordering::Release);
+        }
+        // Read under the lock: of two calls at once, one removed the place and both are the peer's.
+        self.proven.load(Ordering::Acquire)
+    }
+
+    /// The connection ended: its place is given back.
+    fn leave(&self) {
+        if let Some((place, strangers)) = &self.place {
+            strangers.table().open.remove(place);
+        }
+    }
+}
+
+/// The connection's own hold of its [`Peer`]: dropped with the connection, whatever ended it, and with it the
+/// peer's place, also when a call still holds the peer.
+#[derive(Debug)]
+pub(crate) struct Seat(pub(crate) Arc<Peer>);
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.0.leave();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
+
+    use super::*;
+
+    type Admitted = (Seat, oneshot::Receiver<()>);
+
+    fn admitted(strangers: &Arc<Strangers>, address: &str) -> Admitted {
+        let (peer, ended) = strangers.admit(address.parse().unwrap());
+        (Seat(peer), ended)
+    }
+
+    /// Which of `peers` were told to end, by their index.
+    fn ended(peers: &mut [Admitted]) -> Vec<usize> {
+        let told =
+            |(at, (_, ended)): (usize, &mut Admitted)| ended.try_recv().is_ok().then_some(at);
+        peers.iter_mut().enumerate().filter_map(told).collect()
+    }
+
+    /// The oldest connection of the origin that holds the most, one a time: however many one origin opens, another
+    /// keeps its own until both hold as many, and then the oldest of all goes.
+    #[test]
+    fn the_oldest_of_the_origin_that_holds_the_most_is_replaced() {
+        let strangers = Arc::new(Strangers::default());
+        // 0 is older than every connection of the origin that holds three.
+        let mut peers: Vec<Admitted> = [
+            "192.0.2.1",
+            "198.51.100.7",
+            "198.51.100.7",
+            "192.0.2.2",
+            "198.51.100.7",
+        ]
+        .map(|address| admitted(&strangers, address))
+        .into();
+        let mut order = Vec::new();
+        while strangers.replace_one() {
+            order.extend(ended(&mut peers));
+        }
+        // 1 and 2 of the three, then of three origins with one each the oldest: 0, 3, 4.
+        assert_eq!(order, [1, 2, 0, 3, 4]);
+        assert_eq!(strangers.count(), 0);
+        assert!(!strangers.replace_one(), "nobody is left");
+    }
+
+    /// An origin is an IPv4 address, the same one mapped into IPv6, or a /64 of IPv6.
+    #[test]
+    fn an_origin_is_an_address_or_an_ipv6_network_of_64_bits() {
+        let of = |address: &str| Origin::of(address.parse().unwrap());
+        assert_eq!(of("192.0.2.1"), of("::ffff:192.0.2.1"));
+        assert_ne!(of("192.0.2.1"), of("192.0.2.2"));
+        assert_ne!(of("::ffff:192.0.2.1"), of("::ffff:192.0.2.2"));
+        assert_eq!(
+            of("2001:db8:0:1::1"),
+            of("2001:db8:0:1:ffff:ffff:ffff:ffff")
+        );
+        assert_ne!(of("2001:db8:0:1::1"), of("2001:db8:0:2::1"));
+        assert_ne!(of("2001:db8:0:1::1"), of("2001:db9:0:1::1"));
+    }
+
+    /// A peer that authenticated is never replaced, and one that was replaced before it did is told so.
+    #[test]
+    fn a_peer_that_authenticated_is_never_replaced() {
+        let strangers = Arc::new(Strangers::default());
+        let mut peers = [
+            admitted(&strangers, "192.0.2.1"),
+            admitted(&strangers, "192.0.2.1"),
+        ];
+        assert!(peers[0].0.0.prove());
+        assert!(peers[0].0.0.prove(), "every call after the first");
+        assert_eq!(strangers.count(), 1);
+        assert!(strangers.replace_one());
+        assert_eq!(ended(&mut peers), [1]);
+        assert!(
+            !strangers.replace_one(),
+            "only the one that authenticated is left"
+        );
+        assert!(!peers[1].0.0.prove(), "it authenticated too late");
+        assert!(peers[0].0.0.prove());
+        // One of the reserve has no place, and authenticates.
+        assert!(Peer::default().prove());
+    }
+
+    /// The place goes with the connection, also while a call still holds the peer, and one that ends by itself is
+    /// passed over.
+    #[test]
+    fn a_connection_that_ended_holds_no_place() {
+        let strangers = Arc::new(Strangers::default());
+        let (seat, _ended) = admitted(&strangers, "192.0.2.1");
+        let of_a_call = Arc::clone(&seat.0);
+        assert_eq!(strangers.count(), 1);
+        drop(seat);
+        assert_eq!(strangers.count(), 0);
+        assert!(!of_a_call.prove());
+
+        // Its receiver is gone and its place is not yet: the next one is ended in its stead.
+        let (_leaving, told) = admitted(&strangers, "192.0.2.1");
+        drop(told);
+        let mut peers = [admitted(&strangers, "192.0.2.1")];
+        assert!(strangers.replace_one());
+        assert_eq!(ended(&mut peers), [0]);
+    }
+}

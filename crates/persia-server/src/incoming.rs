@@ -11,6 +11,9 @@
 //! 13.0.44; ADR-0079 item 14): a [`Conn`] of the reserve says so in its [`ConnInfo`], which the transport gives each
 //! of its requests, and fails its read [`RESERVE_LIFETIME`] after its accept, so that no peer holds the reserve.
 //!
+//! On a server that authenticates, a connection that has authenticated nothing gives its place to a new one when the
+//! limit is held (SPEC §12.3 "What authentication bounds"; ROADMAP 13.0.53; ADR-0080 item 12): [`make_room`].
+//!
 //! With TLS (SPEC §12.3; ROADMAP 13.0.11; ADR-0080 item 2) the listener also makes each connection's handshake, in
 //! a task of its own, and yields the connection once the handshake has finished: an [`Io`] is the accepted socket
 //! or a TLS stream over it. The handshake and the first byte of a request share the silent-peer bound, counted from
@@ -19,6 +22,7 @@
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
@@ -26,13 +30,15 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::Sleep;
 use tokio_rustls::server::TlsStream;
 use tonic::codegen::tokio_stream::Stream;
 use tonic::transport::server::Connected;
 
+use crate::peers::{Peer, Seat, Strangers};
+use crate::security::Security;
 use crate::tls::Tls;
 
 /// How long the listener waits after an accept that the operating system refused (SPEC §12.2): long enough that a
@@ -48,14 +54,20 @@ pub(crate) const RESERVE: usize = 8;
 /// a probe and its answer, short enough that peers which keep their connections do not keep the reserve.
 pub(crate) const RESERVE_LIFETIME: Duration = Duration::from_secs(1);
 
+/// How long a new connection waits for the place of the one that was ended for it (SPEC §12.3): that one ends at its
+/// next poll, so this is for a server whose threads are all busy. Past it the new one is of the reserve.
+const ROOM_WAIT: Duration = Duration::from_millis(100);
+
 /// What the transport tells each request about its connection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ConnInfo {
     /// Whether the connection is one of the reserve: it serves the health checks and nothing else.
     pub(crate) reserve: bool,
     /// Whether the peer presented a certificate in its handshake, which the handshake verified (SPEC §12.3
     /// "Client certificates"). Never over cleartext, and never when the server asks for none.
     pub(crate) client_cert: bool,
+    /// The connection's peer, on a server that authenticates.
+    pub(crate) peer: Option<Arc<Peer>>,
 }
 
 /// One accepted connection: its socket, the permit that counts it against `--max-connections` or against the
@@ -68,8 +80,24 @@ pub(crate) struct Conn {
     silent: Option<Pin<Box<Sleep>>>,
     /// Set for a connection of the reserve: past it a read fails, whatever the peer has sent.
     reserve: Option<Pin<Box<Sleep>>>,
+    /// The connection's peer, on a server that authenticates. Its place among those that have authenticated nothing
+    /// goes with the connection.
+    peer: Option<Seat>,
+    /// Whether another connection takes this one's place.
+    replaced: Replaced,
     /// Given back when the transport drops the connection, whatever ended it.
     _permit: OwnedSemaphorePermit,
+}
+
+/// What a connection knows of being replaced (SPEC §12.3 "What authentication bounds").
+#[derive(Debug)]
+enum Replaced {
+    /// It never is: the server authenticates nobody, or its peer has authenticated.
+    Never,
+    /// It may be: this completes when it is, and fails once its peer has authenticated.
+    When(oneshot::Receiver<()>),
+    /// It was.
+    Now,
 }
 
 impl Conn {
@@ -84,8 +112,29 @@ impl Conn {
             stream,
             silent: Some(Box::pin(tokio::time::sleep(silent_bound))),
             reserve: reserve.map(|lifetime| Box::pin(tokio::time::sleep(lifetime))),
+            peer: None,
+            replaced: Replaced::Never,
             _permit: permit,
         }
+    }
+
+    /// The same connection, of a server that authenticates, accepted from `address`: one of the limit has a place
+    /// among `strangers` until its peer authenticates, and one of the reserve has none, since it ends by itself.
+    fn of_a_stranger(mut self, strangers: &Arc<Strangers>, address: IpAddr) -> Self {
+        let peer = if self.reserve.is_some() {
+            Arc::new(Peer::default())
+        } else {
+            let (peer, ended) = strangers.admit(address);
+            self.replaced = Replaced::When(ended);
+            peer
+        };
+        self.peer = Some(Seat(peer));
+        self
+    }
+
+    /// The connection's peer, on a server that authenticates.
+    fn peer(&self) -> Option<&Arc<Peer>> {
+        self.peer.as_ref().map(|seat| &seat.0)
     }
 
     /// When the silent-peer bound passes for a peer that has sent nothing yet: the time the listener gives a TLS
@@ -94,11 +143,25 @@ impl Conn {
         self.silent.as_ref().map(|timer| timer.deadline())
     }
 
-    /// The failure of a connection of the reserve that has reached its time, whatever it has read or has to write
-    /// (SPEC §12.2 "Load limits"). Asked at every read, write and flush, which also wakes the transport when the
-    /// time passes: at the reads alone, a peer that reads nothing would keep its connection, since a transport with
+    /// The failure of a connection that was replaced (SPEC §12.3 "What authentication bounds"), and of a connection of
+    /// the reserve that has reached its time, whatever it has read or has to write (SPEC §12.2 "Load limits"). Asked at every read, write and flush, which also wakes the transport when it
+    /// happens: at the reads alone, a peer that reads nothing would keep its connection, since a transport with
     /// an answer it cannot write does not read (found in the review of part 39, by a run).
-    fn past_its_time(&mut self, cx: &mut Context<'_>) -> Option<io::Error> {
+    fn is_over(&mut self, cx: &mut Context<'_>) -> Option<io::Error> {
+        if let Replaced::When(ended) = &mut self.replaced
+            && let Poll::Ready(told) = Pin::new(ended).poll(cx)
+        {
+            self.replaced = match told {
+                Ok(()) => Replaced::Now,
+                Err(_) => Replaced::Never,
+            };
+        }
+        if matches!(self.replaced, Replaced::Now) {
+            return Some(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "a connection that had authenticated nothing gave its place to a new one",
+            ));
+        }
         let timer = self.reserve.as_mut()?;
         timer.as_mut().poll(cx).is_ready().then(|| {
             io::Error::new(
@@ -115,7 +178,7 @@ impl AsyncRead for Conn {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        if let Some(err) = self.past_its_time(cx) {
+        if let Some(err) = self.is_over(cx) {
             return Poll::Ready(Err(err));
         }
         let before = buf.filled().len();
@@ -146,14 +209,14 @@ impl AsyncWrite for Conn {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        if let Some(err) = self.past_its_time(cx) {
+        if let Some(err) = self.is_over(cx) {
             return Poll::Ready(Err(err));
         }
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if let Some(err) = self.past_its_time(cx) {
+        if let Some(err) = self.is_over(cx) {
             return Poll::Ready(Err(err));
         }
         Pin::new(&mut self.stream).poll_flush(cx)
@@ -168,7 +231,7 @@ impl AsyncWrite for Conn {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        if let Some(err) = self.past_its_time(cx) {
+        if let Some(err) = self.is_over(cx) {
             return Poll::Ready(Err(err));
         }
         Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
@@ -186,6 +249,7 @@ impl Connected for Conn {
         ConnInfo {
             reserve: self.reserve.is_some(),
             client_cert: false,
+            peer: self.peer().cloned(),
         }
     }
 }
@@ -314,8 +378,12 @@ impl Connected for Io {
 /// The TLS handshake of one accepted connection (SPEC §12.3): the connection as the transport gets it, or why the
 /// handshake failed. It has the time that is left of the silent-peer bound, which then also bounds the first byte
 /// of a request. A connection of the reserve fails its reads and writes at its own time, so its handshake ends
-/// there too.
-async fn handshake(tls: Tls, conn: Conn) -> io::Result<Io> {
+/// there too, and so does the
+/// handshake of one that is replaced.
+///
+/// `proves` says that a client's certificate is all the server asks for: a peer that presented one has then
+/// authenticated (SPEC §12.3 "What authentication bounds").
+async fn handshake(tls: Tls, conn: Conn, proves: bool) -> io::Result<Io> {
     let deadline = conn.silent_deadline();
     let stream = match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, tls.accept(conn))
@@ -328,6 +396,14 @@ async fn handshake(tls: Tls, conn: Conn) -> io::Result<Io> {
             })??,
         None => tls.accept(conn).await?,
     };
+    let (conn, session) = stream.get_ref();
+    if proves
+        && session.peer_certificates().is_some()
+        && let Some(peer) = conn.peer()
+    {
+        // `false` is a connection that was replaced a moment before: its next read says so.
+        peer.prove();
+    }
     Ok(Io::Tls {
         stream: Box::new(stream),
         silent: deadline.map(|deadline| Box::pin(tokio::time::sleep_until(deadline))),
@@ -357,6 +433,22 @@ struct Places {
     reserve: Arc<Semaphore>,
     silent_bound: Duration,
     reserve_lifetime: Duration,
+    /// The connections of the limit that have authenticated nothing: `None` when the server authenticates nobody.
+    strangers: Option<Arc<Strangers>>,
+}
+
+/// A place of the limit, which is held, for a new connection on a server that authenticates (SPEC §12.3 "What
+/// authentication bounds"; ROADMAP 13.0.53): a connection that has authenticated nothing is ended, and its place
+/// waited for, so the server never holds more than the limit. `None` when every connection has authenticated, and
+/// always on a server that authenticates nobody.
+async fn make_room(places: &Places) -> Option<OwnedSemaphorePermit> {
+    if !places.strangers.as_ref()?.replace_one() {
+        return None;
+    }
+    let place = Arc::clone(&places.gate).acquire_owned();
+    let place = tokio::time::timeout(ROOM_WAIT, place).await.ok()?.ok();
+    tracing::debug!("a connection that had authenticated nothing gave its place to a new one");
+    place
 }
 
 /// The next connection: a permit first, so that nothing is accepted when the limit and the reserve are both held,
@@ -376,18 +468,30 @@ async fn next_conn(listener: Arc<TcpListener>, places: Places) -> Conn {
     let mut failing = false;
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => {
+            Ok((stream, address)) => {
                 if let Err(err) = stream.set_nodelay(true) {
                     tracing::debug!("setting TCP_NODELAY on a connection: {err}");
                 }
                 // Which kind it is, is decided here, at the accept: a place of the limit that came free while
                 // this accept waited is taken, and the reserve's given back.
-                if reserved && let Ok(place) = Arc::clone(&places.gate).try_acquire_owned() {
-                    permit = place;
-                    reserved = false;
+                // With none free, a connection that has authenticated nothing may have to give it one.
+                if reserved {
+                    let free = Arc::clone(&places.gate).try_acquire_owned().ok();
+                    let place = match free {
+                        Some(place) => Some(place),
+                        None => make_room(&places).await,
+                    };
+                    if let Some(place) = place {
+                        permit = place;
+                        reserved = false;
+                    }
                 }
                 let lifetime = reserved.then_some(places.reserve_lifetime);
-                return Conn::new(stream, permit, places.silent_bound, lifetime);
+                let conn = Conn::new(stream, permit, places.silent_bound, lifetime);
+                return match &places.strangers {
+                    Some(strangers) => conn.of_a_stranger(strangers, address.ip()),
+                    None => conn,
+                };
             }
             Err(err) if is_the_peers(&err) => {
                 tracing::debug!("a connection ended before it was accepted: {err}");
@@ -418,6 +522,8 @@ pub(crate) struct Incoming {
     stopped: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
     /// What makes a connection's TLS handshake; `None` serves cleartext (SPEC §12.3).
     tls: Option<Tls>,
+    /// Whether a client's certificate is all the server asks for.
+    certificate_proves: bool,
     /// The handshakes in progress, one task a connection, so that a slow peer delays no other. At most the limit
     /// and the reserve together: each holds its connection, and with it the connection's place. Dropped at the
     /// stop, with their connections.
@@ -444,6 +550,7 @@ impl Incoming {
             reserve: Arc::new(Semaphore::new(RESERVE)),
             silent_bound,
             reserve_lifetime: RESERVE_LIFETIME,
+            strangers: None,
         };
         let next = Box::pin(next_conn(Arc::clone(&listener), places.clone()));
         Self {
@@ -452,14 +559,26 @@ impl Incoming {
             next,
             stopped: Some(Box::pin(stopped)),
             tls: None,
+            certificate_proves: false,
             handshakes: JoinSet::new(),
         }
     }
 
-    /// The same stream, whose connections are TLS when `tls` is given (SPEC §12.3): each is yielded once its
-    /// handshake has finished, and a connection whose handshake fails is dropped and logged at `debug`.
-    pub(crate) fn secured(mut self, tls: Option<&Tls>) -> Self {
-        self.tls = tls.cloned();
+    /// The same stream, as `security` asks (SPEC §12.3). With TLS each connection is yielded once its handshake has
+    /// finished, and one whose handshake fails is dropped and logged at `debug`. When a call must authenticate, a
+    /// connection that has authenticated nothing gives its place to a new one at the limit.
+    pub(crate) fn secured(mut self, security: &Security) -> Self {
+        self.tls.clone_from(&security.tls);
+        self.certificate_proves = security.asks_client_certificate() && security.api_keys.is_none();
+        self.places.strangers = security.authenticates().then(Arc::default);
+        self.accept_anew()
+    }
+
+    /// The same stream after a change of its places, which the accept that waits had copied: nothing polled it yet.
+    fn accept_anew(mut self) -> Self {
+        if let Some(listener) = &self.listener {
+            self.next = Box::pin(next_conn(Arc::clone(listener), self.places.clone()));
+        }
         self
     }
 
@@ -479,10 +598,7 @@ impl Incoming {
     #[cfg(test)]
     fn living(mut self, lifetime: Duration) -> Self {
         self.places.reserve_lifetime = lifetime;
-        if let Some(listener) = &self.listener {
-            self.next = Box::pin(next_conn(Arc::clone(listener), self.places.clone()));
-        }
-        self
+        self.accept_anew()
     }
 }
 
@@ -527,7 +643,8 @@ impl Stream for Incoming {
                 return Poll::Ready(Some(Ok(Io::Plain(conn))));
             };
             // Polled at the top of the loop, which also registers this task for the handshake's end.
-            self.handshakes.spawn(handshake(tls, conn));
+            let proves = self.certificate_proves;
+            self.handshakes.spawn(handshake(tls, conn, proves));
         }
     }
 }
@@ -726,7 +843,7 @@ mod tests {
         runtime().block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let (stop, stopped) = oneshot::channel::<()>();
             let mut incoming = Incoming::new(listener, 2, Duration::from_secs(3600), async move {
                 stopped.await.ok();
             });
@@ -776,6 +893,130 @@ mod tests {
             // Three bounds later the peer that spoke is still only waited for.
             let idle = tokio::time::timeout(bound * 3, speaking_conn.read(&mut byte)).await;
             assert!(idle.is_err(), "a peer that spoke was cut: {idle:?}");
+        });
+    }
+
+    fn asks_for_a_key() -> Security {
+        Security {
+            api_keys: Some(crate::api_keys::ApiKeys::of_keys(&[
+                "TEST-KEY-not-a-credential-0123456789",
+            ])),
+            ..Security::NONE
+        }
+    }
+
+    /// Reads `conn` as the transport does, in a task, until a read fails; then the connection is dropped.
+    fn served(mut conn: Io) -> tokio::task::JoinHandle<io::ErrorKind> {
+        tokio::spawn(async move {
+            let mut byte = [0_u8; 1];
+            loop {
+                if let Err(err) = conn.read(&mut byte).await {
+                    return err.kind();
+                }
+            }
+        })
+    }
+
+    /// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53): on a server that authenticates, a new connection
+    /// at the limit takes the place of the oldest one that has authenticated nothing, and is of the limit, not of
+    /// the reserve. The server never holds more than the limit meanwhile. One that has authenticated is kept, and
+    /// once all have, a new one is of the reserve.
+    #[test]
+    fn a_new_connection_takes_the_place_of_one_that_authenticated_nothing() {
+        runtime().block_on(async {
+            let (incoming, addr) = listening(2, Duration::from_secs(3600)).await;
+            let mut incoming = incoming.secured(&asks_for_a_key());
+            let (gate, reserve) = (incoming.gate(), incoming.reserve());
+            let strangers = incoming.places.strangers.clone().unwrap();
+            let mut peers = Vec::new();
+            let mut open = Vec::new();
+            for _ in 0..2 {
+                peers.push(TcpStream::connect(addr).await.unwrap());
+                let conn = accepted(&mut incoming).await;
+                let peer = conn.connect_info().peer.unwrap();
+                open.push((peer, served(conn)));
+            }
+            assert_eq!(strangers.count(), 2);
+            // The older one authenticates: the other is the one that goes, and then each newcomer in its turn.
+            assert!(open[0].0.prove());
+            for _ in 0..3 {
+                peers.push(TcpStream::connect(addr).await.unwrap());
+                let conn = accepted(&mut incoming).await;
+                assert!(!conn.connect_info().reserve);
+                assert_eq!(gate.available_permits(), 0);
+                assert_eq!(reserve.available_permits(), RESERVE);
+                assert_eq!(strangers.count(), 1);
+                let peer = conn.connect_info().peer.unwrap();
+                let (replaced, ended) = open.pop().unwrap();
+                assert_eq!(ended.await.unwrap(), io::ErrorKind::ConnectionAborted);
+                assert!(!replaced.prove(), "it has no connection to authenticate");
+                open.push((peer, served(conn)));
+            }
+            assert!(!open[0].1.is_finished(), "one that authenticated was ended");
+
+            // Everyone has authenticated: the limit refuses, as on a server that authenticates nobody.
+            assert!(open[1].0.prove());
+            peers.push(TcpStream::connect(addr).await.unwrap());
+            let conn = accepted(&mut incoming).await;
+            assert!(conn.connect_info().reserve);
+            // One of the reserve has no place to lose, and its peer is counted all the same.
+            assert_eq!(strangers.count(), 0);
+            assert!(conn.connect_info().peer.unwrap().prove());
+            assert!(!open[0].1.is_finished() && !open[1].1.is_finished());
+        });
+    }
+
+    /// The same for a connection whose peer reads nothing, which the transport only writes to, and for one that
+    /// nothing polls: that one keeps its place, and the new connection is of the reserve after [`ROOM_WAIT`].
+    #[test]
+    fn a_connection_that_is_replaced_fails_its_writes_and_one_that_is_stuck_keeps_its_place() {
+        runtime().block_on(async {
+            let (incoming, addr) = listening(1, Duration::from_secs(3600)).await;
+            let mut incoming = incoming.secured(&asks_for_a_key());
+            let _deaf = TcpStream::connect(addr).await.unwrap();
+            let mut conn = accepted(&mut incoming).await;
+            let writes = tokio::spawn(async move {
+                let chunk = vec![0_u8; 1 << 16];
+                loop {
+                    if let Err(err) = conn.write_all(&chunk).await {
+                        return err.kind();
+                    }
+                }
+            });
+            let _second = TcpStream::connect(addr).await.unwrap();
+            let mut stuck = accepted(&mut incoming).await;
+            assert!(!stuck.connect_info().reserve);
+            assert_eq!(writes.await.unwrap(), io::ErrorKind::ConnectionAborted);
+
+            // Nothing polls `stuck`, so its place does not come free in time.
+            let _third = TcpStream::connect(addr).await.unwrap();
+            let third = accepted(&mut incoming).await;
+            assert!(third.connect_info().reserve);
+            // It ends all the same, whenever it is polled, at a read, a write and a flush.
+            let read = stuck.read(&mut [0_u8; 1]).await.unwrap_err();
+            let written = stuck.write(b"x").await.unwrap_err();
+            let flushed = stuck.flush().await.unwrap_err();
+            for err in [read, written, flushed] {
+                assert_eq!(err.kind(), io::ErrorKind::ConnectionAborted);
+            }
+        });
+    }
+
+    /// A server that authenticates nobody replaces no connection: the limit refuses a new one, as it did.
+    #[test]
+    fn a_server_that_authenticates_nobody_replaces_no_connection() {
+        runtime().block_on(async {
+            let (incoming, addr) = listening(1, Duration::from_secs(3600)).await;
+            let mut incoming = incoming.secured(&Security::NONE);
+            let _first = TcpStream::connect(addr).await.unwrap();
+            let first = accepted(&mut incoming).await;
+            assert!(first.connect_info().peer.is_none());
+            let first = served(first);
+            let _second = TcpStream::connect(addr).await.unwrap();
+            let second = accepted(&mut incoming).await;
+            assert!(second.connect_info().reserve);
+            assert!(second.connect_info().peer.is_none());
+            assert!(!first.is_finished());
         });
     }
 

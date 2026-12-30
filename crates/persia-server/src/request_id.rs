@@ -247,21 +247,32 @@ impl<S> WithRequestId<S> {
     }
 
     /// Authentication (SPEC §12.3; ADR-0080 item 4): the answer of a call that is refused for its credentials,
-    /// with its id, and nothing for a call that may run. The `authorization` header leaves the request here,
-    /// whatever it held: no handler and nothing after this sees a key. The cause is logged by its kind.
+    /// with its id, and nothing for a call that may run. A call that may run proves its connection's peer, so
+    /// nothing replaces the connection from here on (ADR-0080 item 12); on one that was replaced a moment before, the
+    /// call is refused as one at the limit on connections is, rather than started on a connection that is ending.
+    /// The `authorization` header leaves the request here, whatever it held: no handler and nothing after this sees
+    /// a key. The cause is logged by its kind.
     fn unauthenticated<ReqBody, ResBody: Default>(
         &self,
         request: &mut Request<ReqBody>,
         span: &tracing::Span,
         id: &RequestId,
     ) -> Option<Response<ResBody>> {
-        let certified = request
-            .extensions()
-            .get::<ConnInfo>()
-            .is_some_and(|conn| conn.client_cert);
+        let conn = request.extensions().get::<ConnInfo>();
+        let certified = conn.is_some_and(|conn| conn.client_cert);
+        let peer = conn.and_then(|conn| conn.peer.clone());
         let checked = self.auth.check(request.headers(), certified);
         request.headers_mut().remove(AUTHORIZATION);
-        let refused = checked.err()?;
+        let Err(refused) = checked else {
+            if peer.is_none_or(|peer| peer.prove()) {
+                return None;
+            }
+            span.in_scope(|| {
+                tracing::debug!("refused: the connection gave its place to a new one");
+            });
+            let refusal = status::reserved(id).into_http();
+            return Some(answered(refusal, self.limits, id));
+        };
         span.in_scope(|| tracing::debug!(cause = refused.kind(), "refused: not authenticated"));
         let refusal = status::unauthenticated(id).into_http();
         Some(answered(refusal, self.limits, id))
@@ -1966,6 +1977,50 @@ mod tests {
                 crate::test_log::lines(key)
             );
         }
+    }
+
+    /// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53): a call that is admitted proves its connection's
+    /// peer, so nothing replaces the connection from then on; a refused call and a health check do not. A call with
+    /// the key on a connection that was replaced a moment before is refused as at the limit, and never reaches the
+    /// service.
+    #[test]
+    fn an_admitted_call_keeps_its_connection_and_one_on_a_replaced_connection_is_refused() {
+        let seen = SeesHeaders::default();
+        let mut service = WithRequestId::new(seen.clone(), Limits::DEFAULT)
+            .authenticated(asks_for_the_test_key())
+            .probed(Arc::new(Node::opening(1)));
+        let strangers = Arc::new(crate::peers::Strangers::default());
+        let bearer = format!("Bearer {TEST_KEY}");
+        let on = |peer: &Arc<crate::peers::Peer>, mut request: Request<Body>| {
+            request.extensions_mut().insert(ConnInfo {
+                peer: Some(Arc::clone(peer)),
+                ..ConnInfo::default()
+            });
+            request
+        };
+        let keyed = || with_authorization(commit_request("a"), &[&bearer]);
+        block_on(async {
+            let (kept, _ended) = strangers.admit([192, 0, 2, 1].into());
+            let mut probe = Request::new(Body::default());
+            *probe.uri_mut() = "/livez".parse().unwrap();
+            let answer = service.call(on(&kept, probe)).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            let refused = service.call(on(&kept, commit_request("a"))).await.unwrap();
+            assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "16");
+            assert_eq!(strangers.count(), 1, "nothing of it authenticated the peer");
+            for _ in 0..2 {
+                let served = service.call(on(&kept, keyed())).await.unwrap();
+                assert_eq!(served.headers().get(GRPC_STATUS), None);
+                assert_eq!(strangers.count(), 0);
+            }
+            assert_eq!(seen.0.lock().unwrap().len(), 2);
+
+            let (replaced, _ended) = strangers.admit([192, 0, 2, 1].into());
+            assert!(strangers.replace_one());
+            let refused = service.call(on(&replaced, keyed())).await.unwrap();
+            assert_eq!(refused.headers().get(GRPC_STATUS).unwrap(), "14");
+            assert_eq!(seen.0.lock().unwrap().len(), 2, "it reached the service");
+        });
     }
 
     /// SPEC §12.2 "Health", §12.3: a health check needs no key, over either version of HTTP. It is not a call.

@@ -632,7 +632,9 @@ critic that checked their claims against the sources) laid out the options; the 
       information, where the request-id service refuses everything but the two checks. A reserve connection is
       closed 1 s after its accept, or 8 idle peers would hold the reserve as they held the limit. Rejected: a
       second listener (a flag, a socket and a second thing to secure, item 13), and a bound on every idle
-      connection, which would cut the pooled connections of clients.
+      connection, which would cut the pooled connections of clients. Narrowed in part 41 (ADR-0080
+      item 12): on a server that authenticates, a new connection at the limit takes the place of one that has
+      authenticated nothing, and the reserve is for when there is none.
     - **The signal lost at the start stays** (13.0.25; owner, 2026-12-28): no new operating-system call and no
       manifest change. SPEC §14 states the loss and what ends such a server.
 

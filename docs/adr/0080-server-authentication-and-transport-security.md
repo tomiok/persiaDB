@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-29
 - Related: SPEC §12.2 ("Load limits", "Health", "Errors"), §12.3, §14, §17; ROADMAP 13.0.11, 13.0.27, 13.0.51,
-  13.0.52, 11.4.1, 11.4.10–11.4.12; ADR-0001, ADR-0002, ADR-0063, ADR-0078, ADR-0079 (items 12, 13, 14, 15)
+  13.0.52, 13.0.53, 11.4.1, 11.4.10–11.4.12; ADR-0001, ADR-0002, ADR-0063, ADR-0078, ADR-0079 (items 12, 13, 14, 15)
 
 ## Context
 
@@ -139,6 +139,23 @@ Three facts shaped it.
     two changes a flood of 16 hostile handshakes at a time left a client's 99th percentile at 3.7 ms, where it was
     86 ms, and a second pool of threads would add a queue whose length needs a bound of its own.
 
+12. **At the limit a new connection replaces one that has authenticated nothing** (owner, 2026-12-30; ROADMAP
+    13.0.53). `--max-connections` was one limit for every peer, so whoever opened that many connections and sent one
+    byte on each kept every client out for as long as they liked. This narrows ADR-0079 item 14, "refused at the
+    limit": it still holds on a server that authenticates nobody, and where every connection has authenticated.
+    - Which one goes: the oldest of the address that holds the most. Oldest first alone would let one address with
+      many connections push out a client that has just connected from another. The addresses are those of the open
+      connections, so the table has the size of the limit and nothing is kept of a peer that has gone. An IPv6
+      address counts by its /64, which one host usually has whole.
+    - What authenticates a connection: a call that was admitted, or the certificate where that is all the server
+      asks for. A call on a connection that was ended a moment before is refused, so no write starts there.
+    - The new connection waits for the place of the ended one, at most 100 ms, so the server never holds more than
+      the limit and its reserve.
+    - Rejected: a share of the limit for connections that have not authenticated (a number to choose, and the peers
+      fill the share, which keeps new clients out as before); a time in which a connection must authenticate (it
+      ends clients that connect early and call late, also when there is room, and 512 connections every few seconds
+      cost a peer little).
+
 ## Alternatives
 
 - **tonic's own TLS** (`tls-ring`): less code, but `h2` only, a second handshake bound beside the server's, and
@@ -161,9 +178,9 @@ Three facts shaped it.
 - The server parses three new inputs: the key file, the `authorization` header, and PEM files (the last by
   rustls). The first two are added to the fuzz targets ROADMAP 13.0.27 asks for.
 - Certificates and keys are read once: replacing them needs a restart until ROADMAP 13.0.51.
-- A peer with no key still holds a connection, and failed attempts are not counted (ROADMAP 13.0.52; SPEC §12.3
-  "What authentication does not bound"). The connections are one limit for every peer, and a handshake's cost is
-  paid before a peer has authenticated anything (ROADMAP 13.0.53).
+- A peer with no key still holds a connection while there is room, and failed attempts are not counted (ROADMAP
+  13.0.52; SPEC §12.3 "What authentication does not bound"). A handshake's cost is paid before a peer has
+  authenticated anything.
 - A client certificate is verified at the handshake only: a connection that stays open is served after its
   certificate expired.
 - `ErrorCode` has 16 codes. It is `#[non_exhaustive]`, so the new one breaks no caller.

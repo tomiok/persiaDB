@@ -4775,7 +4775,8 @@ server queues none of it.
   connects again, and peers that keep their connections cannot keep the reserve. Whether a connection is of the
   reserve is decided at its accept and never changes: a connection accepted under the limit is never one. So the
   server holds at most `--max-connections` plus 8 connections, and a connection waits in the listen queue only
-  when the reserve is held too.
+  when the reserve is held too. On a server that authenticates, a connection that has authenticated nothing gives
+  its place to a new one before the reserve is used (§12.3 "What authentication bounds").
 - **Concurrent requests.** The server serves at most `--max-concurrent-requests` calls at a time, over all
   connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
   request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). What the client
@@ -5199,14 +5200,28 @@ IPv4 address mapped into IPv6 are not loopback. Two starts log a warning: a key 
 is not loopback (the keys travel in cleartext), and `--allow-unauthenticated` on such an address (whoever reaches
 it may call everything). On loopback the server starts with no authentication, as before: the default.
 
-**What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection for
-as long as it likes once it has spoken, up to `--max-connections` of them, and on each the request bytes its
+**What authentication bounds.** On a server that authenticates (a key file or a client CA), a connection that has
+authenticated nothing keeps its place only while there is room (ROADMAP 13.0.53). When the server holds
+`--max-connections` and a new connection comes, the server ends one that has authenticated nothing, and the new one
+takes its place: of the address that has the most such connections, the oldest; of two addresses that have as many,
+the one whose oldest connection is older. An address is an IPv4 address, also one mapped into IPv6, or the first 64
+bits of an IPv6 address. A connection has authenticated once one of its calls has been admitted (its key, and its
+certificate where one is asked for); where a certificate is all the server asks for, once its handshake has verified
+one. From then on it is never ended for another, for as long as it lives. So peers with no credentials keep no client
+out, however many connections they open, as long as the client makes its first call before `--max-connections` newer
+connections have come from as many addresses. The connection that is ended is closed with no word, whatever it was
+doing: a handshake, a health check. When every connection has authenticated, a new one is of the health checks'
+reserve, as on a server that authenticates nobody, where nothing changes (§12.2 "Load limits"). It is also of the
+reserve when the place does not come free within 100 ms. Behind a proxy every connection has the proxy's address, so
+the oldest goes.
+
+**What authentication does not bound.** A peer with no key, or with no certificate, still holds a connection once it
+has spoken, for as long as nobody takes its place, up to `--max-connections` of them, and on each the request bytes its
 flow-control windows admit unread (§12.2 "Load limits"); it can open calls, each refused at its headers; and it
 can ask the health checks. It takes no place among the calls, and of a refused call's
-message the server reads and drops at most 64 KiB (§12.2 "Load"). The
-connections are one limit for every peer, so a peer with no credentials that holds `--max-connections` of them
-keeps every client with a key out, until one of its connections ends; a client CA does not prevent it, as the
-handshake admits a peer with no certificate (ROADMAP 13.0.53). Each handshake costs the server a signature with
+message the server reads and drops at most 64 KiB (§12.2 "Load"). A
+client that has not made its first call is one of those a new connection may replace: a client that connects long
+before it calls may find its connection closed, and connects again. Each handshake costs the server a signature with
 its private key, and with a client CA the verification of the chain the peer presents, before the peer has
 authenticated anything. That work runs on the threads that serve the calls, and the server does not bound how many
 handshakes it makes at a time beyond its connections. Measured on 2026-12-30 (one core of a desktop x86-64, a

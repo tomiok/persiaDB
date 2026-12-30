@@ -49,6 +49,7 @@ mod config;
 mod health;
 mod incoming;
 mod limits;
+mod peers;
 mod request_id;
 mod security;
 mod service;
@@ -566,7 +567,7 @@ fn transport(
         options.silent_peer_bound,
         async move { stopped.stopping().await },
     )
-    .secured(options.security.tls.as_ref());
+    .secured(&options.security);
     // One receive limit for the whole service: tonic's generated server has no limit per method. tonic refuses a
     // longer message from its five-byte prefix, and the request-id service turns that refusal into the service's
     // own (SPEC §12.2 "Message sizes"). tonic's send limit (`max_encoding_message_size`) is never set: its refusal

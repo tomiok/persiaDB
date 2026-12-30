@@ -931,3 +931,49 @@ fn with_a_client_ca_no_session_is_resumed() {
         served.stop();
     }
 }
+
+/// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53): where a client certificate is all the server asks for,
+/// a peer has authenticated once its handshake has verified one, before any call. Its connection is kept at the
+/// limit, idle as it is; one with no certificate gives its place to the next. Where a key is asked for too, the
+/// certificate alone keeps nothing.
+#[test]
+fn a_connection_with_a_certificate_is_kept_at_the_limit_before_its_first_call() {
+    for keys in [false, true] {
+        let served = Served::start_loaded(Load {
+            max_connections: 2,
+            security: mtls(keys),
+            ..Load::DEFAULT
+        });
+        let rt = &served.runtime;
+        let addr = served.addr;
+        let certified = Peer {
+            identity: Some(tls::CLIENT),
+            ..Peer::default()
+        };
+        rt.block_on(async {
+            let mut kept = certified.connect(addr).await.unwrap();
+            // The answer shows that the server has verified the certificate: a TLS 1.3 client ends its own side first.
+            assert_eq!(tls::get(&mut kept, "/livez").await, 200);
+            let mut others = Vec::new();
+            for _ in 0..5 {
+                let mut other = Peer::default().connect(addr).await.unwrap();
+                // Of the limit: an answer on a connection of the reserve ends it.
+                assert_eq!(tls::get(&mut other, "/livez").await, 200);
+                assert_eq!(tls::get(&mut other, "/livez").await, 200);
+                others.push(other);
+            }
+            // Two are open at the end: the certified one and the last, or the last two.
+            let open = others.split_off(if keys { 3 } else { 4 });
+            for mut other in others {
+                tls::until_closed(&mut other).await;
+            }
+            if keys {
+                tls::until_closed(&mut kept).await;
+            } else {
+                assert_eq!(tls::get(&mut kept, "/livez").await, 200);
+            }
+            drop((kept, open));
+        });
+        served.stop();
+    }
+}

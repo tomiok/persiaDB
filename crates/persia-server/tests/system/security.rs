@@ -101,6 +101,23 @@ fn secured(path: &Path, asked: Asked, more: &[&str], context: &str) -> Server {
     started_with(path, &flags, context)
 }
 
+/// A server over the database at `path` that serves TLS and authenticates nobody, with the flags `more` after its
+/// two.
+fn unauthenticated(path: &Path, more: &[&str], context: &str) -> Server {
+    let (cert, key) = (
+        tls::fixture_path(tls::SERVER.0),
+        tls::fixture_path(tls::SERVER.1),
+    );
+    let mut flags = vec![
+        "--tls-cert",
+        cert.to_str().unwrap(),
+        "--tls-key",
+        key.to_str().unwrap(),
+    ];
+    flags.extend(more);
+    started_with(path, &flags, context)
+}
+
 /// A client over TLS that presents `identity`, connected on the runtime that polls this: a channel's connection is
 /// a task of the runtime it was made on, and the clients of a load run on threads of their own.
 async fn over_tls(
@@ -1459,14 +1476,15 @@ fn a_stop_drops_the_handshakes_in_progress_when_it_begins_and_a_peer_that_never_
 /// The bound of a peer that has not spoken (SPEC §12.3: the handshake and the first byte of a request).
 const SILENT_BOUND: Duration = Duration::from_secs(10);
 
-/// A server at its limit by stalled handshakes (SPEC §12.2 "Load limits" and "Health", §12.3): a prober with no
-/// certificate and no key reads 200 from both checks over TLS; a client with the TEST certificate and the TEST
-/// key is refused at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, for the limit on connections; and on the same
-/// kind of connection a call with no key is refused for its key, `PERSIA_UNAUTHENTICATED`: "before the refusal of
-/// a call on a connection of the health checks' reserve".
+/// A server at its limit by connections that nothing replaces (SPEC §12.2 "Load limits" and "Health", §12.3): a
+/// prober with no certificate and no key reads 200 from both checks over TLS; a client with the TEST certificate
+/// and the TEST key is refused at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, for the limit on connections; and on
+/// the same kind of connection a call with no key is refused for its key, `PERSIA_UNAUTHENTICATED`, when the server
+/// is one of `asked`: "before the refusal of a call on a connection of the health checks' reserve".
 fn assert_probed_and_refused_at_the_limit(
     runtime: &support::Runtime,
     addr: SocketAddr,
+    asked: Option<Asked>,
     context: &str,
 ) {
     // A connection for each check: an answer over HTTP/1.1 on a connection of the reserve carries
@@ -1492,7 +1510,11 @@ fn assert_probed_and_refused_at_the_limit(
         let unkeyed = runtime
             .within(LIMIT, client.stats(proto::StatsRequest {}))
             .unwrap_err();
-        assert_unauthenticated(&unkeyed, context);
+        if asked.is_some() {
+            assert_unauthenticated(&unkeyed, context);
+        } else {
+            assert_refused_for_the_reserve(&unkeyed, context);
+        }
     });
 }
 
@@ -1602,18 +1624,18 @@ fn assert_closed_at_the_silent_bound(closed: Duration, which: &str, context: &st
 /// and sent the first byte of a request 10 seconds after the accept is closed. A connection of the health checks'
 /// reserve still lives 1 second, handshake included"; §12.2 "Load limits" and "Health").
 ///
-/// A server with `--max-connections 3`, TLS, client certificates and keys. Three peers take its three places and
-/// never finish: one connects and sends nothing, one sends half a `ClientHello`, and one finishes its handshake,
-/// with the TEST certificate, and sends no byte of a request. The third's handshake shows that the server
+/// A server with `--max-connections 3` and TLS that authenticates nobody: on one that authenticates, a new connection
+/// takes the place of such a peer (`a_client_with_a_key_is_served_beside_peers_that_hold_every_connection`). Three
+/// peers take its three places and never finish: one connects and sends nothing, one sends half a `ClientHello`,
+/// and one finishes its handshake and sends no byte of a request. The third's handshake shows that the server
 /// accepted all three: it accepts in the order of the connects. Then:
 ///
 /// 1. At the limit ([`assert_probed_and_refused_at_the_limit`]): the health checks are answered over TLS with no
-///    certificate and no key, and a call with the TEST certificate and key is refused, `PERSIA_TRANSIENT`: it
-///    neither hangs nor waits for a place.
+///    certificate and no key, and a call is refused, `PERSIA_TRANSIENT`: it neither hangs nor waits for a place.
 /// 2. The reserve ([`assert_the_reserve_frees_stalled_handshakes`]): eight more stalled handshakes hold it for
 ///    their second and no longer, and the three of the limit are still open when the last of the eight was closed.
-/// 3. The three of the limit are closed by the server at least 10 s after their connects, and then a client with
-///    the TEST certificate and key is served, a write included.
+/// 3. The three of the limit are closed by the server at least 10 s after their connects, and then a client is
+///    served, a write included.
 ///
 /// The server's log, at the default level, holds nothing of the ten handshakes that never ended, and no key; and
 /// the stop is clean.
@@ -1626,7 +1648,7 @@ fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_f
     let context = "stalled handshakes under --max-connections 3";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
-    let server = secured(&path, Asked::Both, &["--max-connections", "3"], context);
+    let server = unauthenticated(&path, &["--max-connections", "3"], context);
     let addr = server.addr;
     let runtime = support::Runtime::new();
     let hello = Peer::default().hello();
@@ -1634,17 +1656,13 @@ fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_f
     let connected = Instant::now();
     let mut silent = in_its_handshake(addr, &[]);
     let mut partial = in_its_handshake(addr, hello.split_at(hello.len() / 2).0);
-    let certified = Peer {
-        identity: Some(tls::CLIENT),
-        ..Peer::default()
-    };
     let mut idle = runtime
-        .block_on(certified.connect(addr))
+        .block_on(Peer::default().connect(addr))
         .unwrap_or_else(|err| {
             panic!("{context}: the handshake of the peer that then says nothing: {err}")
         });
 
-    assert_probed_and_refused_at_the_limit(&runtime, addr, context);
+    assert_probed_and_refused_at_the_limit(&runtime, addr, None, context);
     let refused = connected.elapsed();
     let (probed, freed) = assert_the_reserve_frees_stalled_handshakes(
         &runtime,
@@ -1701,4 +1719,110 @@ fn handshakes_that_never_finish_hold_the_limit_for_ten_seconds_and_the_reserve_f
         idle_closed.1,
         idle_closed.0
     );
+}
+
+/// Eight peers that present nothing to `addr`, of the four kinds that hold a connection: one that sends nothing,
+/// one that sends half a `ClientHello`, one that finishes its handshake and sends no request, and one that also
+/// asks `/livez`, which it is answered, and keeps its connection. The third and the fourth may lose theirs to the
+/// peers after them before they are done: such a peer is one the server ended, which is what the test is about.
+fn eight_strangers(runtime: &support::Runtime, addr: SocketAddr) -> Vec<TcpStream> {
+    let hello = Peer::default().hello();
+    (0..8)
+        .map(|n| match n % 4 {
+            0 => in_its_handshake(addr, &[]),
+            1 => in_its_handshake(addr, hello.split_at(hello.len() / 2).0),
+            kind => runtime.block_on(async {
+                let mut peer = Peer::default().connect(addr).await.unwrap();
+                if kind == 3 {
+                    assert_eq!(tls::get(&mut peer, "/livez").await, 200);
+                }
+                let socket = peer.into_inner().0.into_std().unwrap();
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(LIMIT)).unwrap();
+                socket
+            }),
+        })
+        .collect()
+}
+
+/// SPEC §12.3 "What authentication bounds" (ROADMAP 13.0.53), on the binary: peers that present no credentials hold
+/// no client out. A server with `--max-connections 8` that asks for a key, and one that asks for a certificate too.
+///
+/// 1. Eight peers with no credentials hold its eight places. A client with what the server asks for connects at
+///    once and is served, a write included.
+/// 2. Five times eight more such peers come. The client is served after each eight, on the connection it has: one
+///    that has authenticated is not replaced. A prober is answered too.
+/// 3. Seven more clients connect. All eight places are now theirs, so every peer with no credentials reads the end
+///    of its connection, although none of them has reached its 10 seconds or was told anything.
+/// 4. At a limit held by clients the server refuses, as it did: the health checks are answered from the reserve,
+///    a call with the key is `PERSIA_TRANSIENT`, one without `PERSIA_UNAUTHENTICATED`; and the eight are served.
+///
+/// Every peer is on one address here, so the oldest goes first; the choice between addresses is the unit tests' of
+/// `src/peers.rs`.
+#[test]
+fn a_client_with_a_key_is_served_beside_peers_that_hold_every_connection() {
+    for asked in [Asked::Both, Asked::Keys] {
+        let context = format!("peers without credentials hold --max-connections 8 ({asked:?})");
+        let context = context.as_str();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.persia");
+        let server = secured(&path, asked, &["--max-connections", "8"], context);
+        let addr = server.addr;
+        let runtime = support::Runtime::new();
+        let connected = |n: usize| {
+            let channel = tls::channel(&runtime, addr, asked.identity())
+                .unwrap_or_else(|err| panic!("{context}: the handshake of client {n}: {err:?}"));
+            Client::new(channel)
+        };
+        let serve = |client: &mut Client, when: &str| {
+            let stats = with_key(proto::StatsRequest {}, TEST_KEY);
+            runtime
+                .within(LIMIT, client.stats(stats))
+                .unwrap_or_else(|status| panic!("{context}: {when}: {status:?}"));
+        };
+
+        let mut strangers = eight_strangers(&runtime, addr);
+        let began = Instant::now();
+        let mut client = connected(0);
+        serve(&mut client, "beside eight peers");
+        let served_after = began.elapsed();
+        runtime
+            .within(
+                LIMIT,
+                client.create_collection(with_key(named("notes"), TEST_KEY)),
+            )
+            .unwrap_or_else(|status| panic!("{context}: a create: {status:?}"));
+
+        for round in 1..=5 {
+            strangers.extend(eight_strangers(&runtime, addr));
+            serve(&mut client, &format!("after {} peers", 8 + 8 * round));
+        }
+        runtime.block_on(async {
+            let mut probe = Peer::default().connect(addr).await.unwrap();
+            assert_eq!(tls::get(&mut probe, "/readyz").await, 200, "{context}");
+        });
+
+        let mut clients = vec![client];
+        for n in 1..8 {
+            clients.push(connected(n));
+            serve(&mut clients[n], &format!("client {n}"));
+        }
+        let ended = strangers.len();
+        for mut stranger in strangers {
+            let _ = read_to_its_end(&mut stranger, context);
+        }
+        assert_probed_and_refused_at_the_limit(&runtime, addr, Some(asked), context);
+        for (n, client) in clients.iter_mut().enumerate() {
+            serve(client, &format!("client {n} at the end"));
+        }
+        drop(clients);
+        drop(runtime);
+        let (exit, log) = server.stop();
+        assert_clean_stop(exit, &log, context);
+        assert_no_secret_in(&log, context);
+        assert_logged_at("info", asked, &log, context);
+        println!(
+            "security: {context}: a client was served {served_after:?} after its connect, and {ended} peers ended"
+        );
+    }
 }
