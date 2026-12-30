@@ -682,12 +682,14 @@ waits for its turn among the writes, for the next message of its `Put` stream or
 then `DEADLINE_EXCEEDED`; a write
 or a read that has started is never cut by it), the flags of TLS and authentication below, and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
-is 200 while the process serves and 503 after a call was answered `PERSIA_POISONED` (13.0.43: the server needs a
+is 200 while the process serves and 503 once the database or its blob pack is poisoned (13.0.43, 13.0.46: the server needs a
 restart; where a full or broken disk is the cause, the restarted server is poisoned again), and `GET /readyz` is 200
-while the server serves calls and 503 while the database opens, once the stop began, and after a call was answered
-`PERSIA_POISONED`. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
+while the server serves calls and 503 while the database opens, once the stop began, and once the database is poisoned. On SIGINT or SIGTERM (Ctrl-C on Windows) it stops:
 it waits for its connections for at most `--shutdown-timeout <SECONDS>` (default 5), answers the calls still open
 then with `UNAVAILABLE` and `PERSIA_CLOSED`, closes the database and exits with status 0 (SPEC §14). A second signal ends that wait at once.
+A database file that is moved, removed or replaced under the server is not written: writes are refused with `ABORTED` and
+`PERSIA_CONFLICT` until it is back, reads go on, both checks stay 200, and a stop meanwhile exits with status 1 (13.0.26;
+SPEC §4.5.3).
 
 TLS and authentication are off until their flags are given (13.0.11; SPEC §12.3, ADR-0080), and each file is read
 once, at the start: a change needs a restart. `--tls-cert <PATH>` and `--tls-key <PATH>` (PEM, both or neither) make
@@ -849,7 +851,7 @@ not here.
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 1/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 37/90 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 42/91 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
@@ -1000,7 +1002,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (37 of 90). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (42 of 91). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

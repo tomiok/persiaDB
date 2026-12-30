@@ -76,7 +76,10 @@ impl Collection {
     /// size or chunk size, SPEC §9.6);
     /// [`ErrorCode::ReadOnly`](crate::ErrorCode::ReadOnly), [`ErrorCode::Closed`](crate::ErrorCode::Closed);
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) if the log cannot be written, after which every write fails with
-    /// [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned).
+    /// [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned); with nothing written and nothing stopped (SPEC §4.5.3),
+    /// [`ErrorCode::Conflict`](crate::ErrorCode::Conflict) if the path no longer names the database's file and
+    /// [`ErrorCode::Corrupt`](crate::ErrorCode::Corrupt) if that was cut or grown from outside. A `Buffered` or `Async`
+    /// write meets the last two only when its memtable is full.
     pub fn put(&self, doc: &Document) -> Result<()> {
         let durability = self.durability();
         self.db.write("put a document", |db| {
@@ -90,7 +93,8 @@ impl Collection {
     /// with one exception: a document that finds the memtable full
     /// ([`OpenOptions::memtable_bytes`](crate::OpenOptions::memtable_bytes)) flushes it first, which syncs and publishes
     /// the documents of the batch before that one, so readers see them before this returns. A reader never sees a
-    /// document of the batch that is not durable.
+    /// document of the batch that is not durable, unless that flush is refused because the database's file was changed
+    /// from outside (SPEC §4.5.3): the documents before it are then visible, and durable only with a later commit.
     ///
     /// ```
     /// use persia::Document;
@@ -187,7 +191,7 @@ impl Collection {
     /// ([`Blob::from_reader`], [`Blob::from_path`]), which are stored and durable before the document is logged, or a
     /// [`Blob::Stored`] reference [`Db::put_blob`] returned, which must be in this database's store. Returns the
     /// reference the document carries. The bytes are read before the writer is taken, so a large blob does not hold
-    /// up other writes.
+    /// up other writes (the first blob of a database takes it for a moment too, before it creates the blob pack).
     /// As for [`Db::put_blob`], a reader must not call back into this database.
     ///
     /// ```
@@ -207,7 +211,8 @@ impl Collection {
     /// As [`Db::put_blob`] for bytes (nothing is logged); [`ErrorCode::NotFound`](crate::ErrorCode::NotFound) for a
     /// reference the store does not hold (nothing is logged), and
     /// [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for one that names a stored blob with another
-    /// size or chunk size (nothing is logged); then as [`put`](Self::put).
+    /// size or chunk size (nothing is logged); then as [`put`](Self::put). A document refused after its bytes were
+    /// stored leaves the blob in the store, with nothing that references it, until a garbage collection.
     pub fn put_with_blob(&self, doc: &Document, blob: Blob<'_>) -> Result<BlobRef> {
         let durability = self.durability();
         self.db.check_writable("put a document")?;
@@ -350,7 +355,9 @@ impl Db {
     /// # Errors
     /// [`ErrorCode::ReadOnly`](crate::ErrorCode::ReadOnly), [`ErrorCode::Closed`](crate::ErrorCode::Closed);
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) or [`ErrorCode::Corrupt`](crate::ErrorCode::Corrupt) if the commit
-    /// fails, after which every write may fail with [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned).
+    /// fails, after which every write may fail with [`ErrorCode::Poisoned`](crate::ErrorCode::Poisoned);
+    /// [`ErrorCode::Conflict`](crate::ErrorCode::Conflict), with nothing written, if the path no longer names the database's
+    /// file (SPEC §4.5.3).
     pub fn commit(&self) -> Result<()> {
         self.inner.commit()
     }

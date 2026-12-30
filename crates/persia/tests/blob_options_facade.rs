@@ -66,9 +66,11 @@ fn a_resume_set_through_the_facade_reaches_the_store() {
         (u128::MAX, 64 << 10)
     );
     let options = PutBlobOptions::new().resume(token).expected_size(2);
-    let err = db.put_blob(&b"hi"[..], &options).unwrap_err();
+    let mut unread = &b"hi"[..];
+    let err = db.put_blob(&mut unread, &options).unwrap_err();
     assert_eq!(err.code(), ErrorCode::Unsupported, "{err}");
     assert_eq!(err.resume_token(), None);
+    assert_eq!(unread, b"hi", "nothing is read");
     let files = db
         .create_collection_json(r#"{"name": "files", "fields": {}}"#)
         .unwrap();

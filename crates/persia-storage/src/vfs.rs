@@ -283,7 +283,7 @@ impl Vfs for RealFs {
         let open = file.metadata()?;
         match std::fs::metadata(path) {
             Ok(named) => Ok((open.dev(), open.ino()) == (named.dev(), named.ino())),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) if names_nothing(&err) => Ok(false),
             Err(err) => Err(err),
         }
     }
@@ -302,7 +302,7 @@ impl Vfs for RealFs {
             .open(path);
         let named = match named {
             Ok(named) => named,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(err) if names_nothing(&err) => return Ok(false),
             Err(err) => return Err(err),
         };
         Ok(crate::sys::file_id(file)? == crate::sys::file_id(&named)?)
@@ -313,7 +313,7 @@ impl Vfs for RealFs {
     fn same_file(&self, _file: &File, path: &Path) -> io::Result<bool> {
         match std::fs::metadata(path) {
             Ok(_) => Ok(true),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) if names_nothing(&err) => Ok(false),
             Err(err) => Err(err),
         }
     }
@@ -343,6 +343,15 @@ impl Vfs for RealFs {
     fn lock_beside(&self, _path: &Path) -> io::Result<Option<File>> {
         Ok(None)
     }
+}
+
+/// Whether `err`, of looking a path up, says that it names nothing: the name is missing, or a parent of it is no longer a
+/// directory.
+fn names_nothing(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// File identity on every platform with a real one: Unix (device, inode) and Windows (volume, file id; ROADMAP 2.4.18).
@@ -375,6 +384,11 @@ mod identity_tests {
         assert!(
             !RealFs.same_file(&old, &path).unwrap(),
             "the path names nothing"
+        );
+        std::fs::write(&path, b"x").unwrap();
+        assert!(
+            !RealFs.same_file(&old, &path.join("below")).unwrap(),
+            "a parent that is a file: the path names nothing"
         );
     }
 

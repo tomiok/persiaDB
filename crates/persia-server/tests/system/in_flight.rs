@@ -74,29 +74,45 @@ const WORDS: usize = 24;
 /// How many hits a search of [`SEARCHED`] asks for; every document matches.
 const PAGE: usize = 100;
 
-/// Creates the collection `notes` with one text field and puts `documents` documents into it, each holding every
-/// one of the [`WORDS`] words three times over, in an order of its own. No call commits them.
+/// Creates the collection `notes` and puts `documents` documents into it: [`collections_to_search`] with one.
 fn a_collection_to_search(server: &Server, documents: usize, context: &str) {
+    collections_to_search(server, &["notes".to_owned()], documents, context);
+}
+
+/// Creates the collections `names`, each with a text field and a number, and puts `documents` documents into each,
+/// every one holding all of the [`WORDS`] words three times over, in an order of its own. No call commits them.
+///
+/// The collections take turns, a message each: every collection has its own memtable, which the server flushes at
+/// 64 MiB (some 65 000 of these documents) or once no write came for 10 s, so none of them is written by a flush
+/// before the scenario starts, on a machine that puts a round of messages within those 10 s.
+fn collections_to_search(server: &Server, names: &[String], documents: usize, context: &str) {
     let runtime = support::Runtime::new();
     let mut client = runtime.client(server.addr);
-    let schema = r#"{"name": "notes", "fields": {"t": {"type": "text", "stored": true}}}"#;
-    let create = proto::CreateCollectionRequest {
-        schema_json: schema.to_owned(),
-    };
-    runtime
-        .within(LIMIT, client.create_collection(create))
-        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    for name in names {
+        let create = proto::CreateCollectionRequest {
+            schema_json: format!(
+                r#"{{"name": "{name}", "fields": {{"t": {{"type": "text", "stored": true}},
+                    "n": {{"type": "i64", "stored": false}}}}}}"#
+            ),
+        };
+        runtime
+            .within(LIMIT, client.create_collection(create))
+            .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+    }
     let ids: Vec<usize> = (0..documents).collect();
     let messages = ids
         .chunks(500)
-        .map(|ids| {
-            let texts = ids.iter().map(|n| {
-                let words: Vec<String> = (0..3 * WORDS)
-                    .map(|word| format!("w{:02}", (word + n) % WORDS))
-                    .collect();
-                format!(r#"{{"id":"d{n}","t":"{}"}}"#, words.join(" "))
-            });
-            putting("notes", texts.collect())
+        .flat_map(|ids| {
+            let texts: Vec<String> = ids
+                .iter()
+                .map(|n| {
+                    let words: Vec<String> = (0..3 * WORDS)
+                        .map(|word| format!("w{:02}", (word + n) % WORDS))
+                        .collect();
+                    format!(r#"{{"id":"d{n}","n":{n},"t":"{}"}}"#, words.join(" "))
+                })
+                .collect();
+            names.iter().map(move |name| putting(name, texts.clone()))
         })
         .collect();
     put(&runtime, &mut client, messages).unwrap_or_else(|status| panic!("{context}: {status:?}"));
@@ -176,15 +192,23 @@ fn assert_cut_at_one_second(exit: ExitStatus, took: Duration, log: &str, context
 /// The database at `path` was closed and holds what was answered: every one of the `documents` documents of the
 /// `Put` into `notes`, which no call committed. And the writer's lock is free.
 fn assert_the_put_is_kept(path: &Path, documents: usize, context: &str) {
+    assert_the_puts_are_kept(path, &["notes".to_owned()], documents, context);
+}
+
+/// [`assert_the_put_is_kept`] for [`collections_to_search`]: the collections `names`, in the order of their names
+/// and no other, each with its `documents` documents.
+fn assert_the_puts_are_kept(path: &Path, names: &[String], documents: usize, context: &str) {
     verify(path, context);
     let found = on_disk(path);
-    assert_eq!(found.collection_names().unwrap(), ["notes"], "{context}");
-    let notes = found.collection("notes").unwrap();
-    for n in 0..documents {
-        assert!(
-            notes.get(&format!("d{n}")).unwrap().is_some(),
-            "{context}: the document d{n} of the answered put is gone"
-        );
+    assert_eq!(found.collection_names().unwrap(), names, "{context}");
+    for name in names {
+        let notes = found.collection(name).unwrap();
+        for n in 0..documents {
+            assert!(
+                notes.get(&format!("d{n}")).unwrap().is_some(),
+                "{context}: the document d{n} of the answered put into {name} is gone"
+            );
+        }
     }
     drop(found);
     let db = Db::open(path).unwrap_or_else(|err| panic!("{context}: {err}"));
@@ -652,14 +676,19 @@ struct CommitAtTheBound {
     before: u64,
 }
 
-/// One server with `--shutdown-timeout 1` over `documents` documents that no call committed; a `Commit`, which
-/// has all of them to write; and SIGTERM once the server has started it. `Stats` queues no job, so three of them
-/// answered on the commit's connection, one after the other, show that the server has read what the connection sent
-/// before them (the way of `tests/grpc/stop.rs`), on a machine of any pace. 30 ms after the commit was sent, as it
-/// was before, a starved machine had not queued it (ROADMAP 13.0.49).
-fn a_commit_under_a_stop(path: &Path, documents: usize, context: &str) -> CommitAtTheBound {
+/// One server with `--shutdown-timeout 1` over the collections `names` of `documents` documents each, that no call
+/// committed; a `Commit`, which has all of them to write; and SIGTERM once the server has started it. `Stats`
+/// queues no job, so three of them answered on the commit's connection, one after the other, show that the server
+/// has read what the connection sent before them (the way of `tests/grpc/stop.rs`), on a machine of any pace. 30 ms
+/// after the commit was sent, as it was before, a starved machine had not queued it (ROADMAP 13.0.49).
+fn a_commit_under_a_stop(
+    path: &Path,
+    names: &[String],
+    documents: usize,
+    context: &str,
+) -> CommitAtTheBound {
     let mut server = started_with(path, &["--shutdown-timeout", "1"], context);
-    a_collection_to_search(&server, documents, context);
+    collections_to_search(&server, names, documents, context);
     let runtime = support::Runtime::new();
     let mut client = runtime.client(server.addr);
     let before = runtime
@@ -681,6 +710,10 @@ fn a_commit_under_a_stop(path: &Path, documents: usize, context: &str) -> Commit
     let signalled = Instant::now();
     server.signal("-TERM");
     let (answer, read) = runtime.within(LIMIT, commit).unwrap();
+    // The client goes before the wait for the exit: nothing drives its runtime from here on, so its connection would
+    // answer nothing and hold the exit for the second a server still serves its connections after a cut.
+    drop(asking);
+    drop(runtime);
     let exit = server.exit();
     CommitAtTheBound {
         answer: answer.map(|answer| answer.into_inner().manifest_seq),
@@ -692,25 +725,36 @@ fn a_commit_under_a_stop(path: &Path, documents: usize, context: &str) -> Commit
     }
 }
 
+/// How many times over the work of a round must grow for a call that took `took` to last `target`: at least twice,
+/// at most 16 times, so that one odd round asks for no absurd corpus.
+fn growth(took: Duration, target: Duration) -> usize {
+    let times = target.as_millis().div_ceil(took.as_millis().max(1));
+    usize::try_from(times).unwrap_or(usize::MAX).clamp(2, 16)
+}
+
 /// SPEC §14 (ROADMAP 13.0.50), on the binary: a `Commit` that is still running when the stop bound passes is
 /// answered with its `manifest_seq`, not with `PERSIA_CLOSED`. The service awaits the call past the bound, the close
 /// waits for the write before it takes the database, and the answer is written before the process exits. The seq
 /// the client read is one the file holds, with every document the commit covered, and the stop exits 0.
 ///
-/// No hook makes the commit long: it has a corpus to write that no call committed. The corpus grows until the
-/// commit outlasts the bound on this machine, which the round shows by its own clock (the answer came at least a
-/// second after the signal, and the server logged that the bound cut its wait); a round whose commit ended before
-/// the bound says nothing, and is run again with twice the documents.
+/// No hook makes the commit long: it has collections of 20 000 documents to write that no call committed. More
+/// documents in one collection do not make it longer: at 64 MiB the server flushes a collection's memtable by
+/// itself, and an optimized build never reached the second that way (ROADMAP 13.0.57). So the collections grow in
+/// number, by what the first round's commit took, until the commit outlasts the bound on this machine, which the
+/// round shows by its own clock (the answer came at least a second after the signal, and the server logged that
+/// the bound cut its wait); a round whose commit ended before the bound says nothing, and is run again with more.
 ///
 /// More than a second of real time, by design: the bound is a timer.
 #[test]
 fn a_commit_running_at_the_bound_is_answered_with_its_seq() {
-    let mut documents = 20_000;
+    let documents = 20_000;
+    let mut collections = 1;
     for attempt in 0..4 {
-        let context = format!("a commit at the bound, {documents} documents");
+        let context = format!("a commit at the bound, {collections} times {documents} documents");
+        let names: Vec<String> = (0..collections).map(|n| format!("notes{n:02}")).collect();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
-        let round = a_commit_under_a_stop(&path, documents, &context);
+        let round = a_commit_under_a_stop(&path, &names, documents, &context);
         let log = &round.log;
         let at_the_bound =
             round.read_after >= Duration::from_secs(1) && log.contains(CUT_AT_THE_BOUND);
@@ -734,13 +778,14 @@ fn a_commit_running_at_the_bound_is_answered_with_its_seq() {
             found >= seq,
             "{context}: answered {seq}, the file has {found}"
         );
-        assert_the_put_is_kept(&path, documents, &context);
+        assert_the_puts_are_kept(&path, &names, documents, &context);
         if at_the_bound {
             assert_cut_at_one_second(round.exit, round.exited_after, log, &context);
             return;
         }
         assert!(attempt < 3, "{context}: no commit outlasted the bound");
-        documents *= 2;
+        collections =
+            (collections * growth(round.read_after, Duration::from_millis(2_500))).min(64);
     }
 }
 
@@ -748,14 +793,16 @@ fn a_commit_running_at_the_bound_is_answered_with_its_seq() {
 const LONG_SEARCH_TERMS: usize = 42 * WORDS;
 
 /// The request of a search that lasts: [`searched`] with every word 42 times over, 1 008 terms in a request of
-/// about 4 KiB. Every term matches every document, so each is one more list to walk over the whole corpus, and
-/// the search's time grows with the corpus.
+/// about 4 KiB, its hits in the order of the number `n`. Every term matches every document, so each is one more
+/// list to walk over the whole corpus, and the search's time grows with the corpus. By score it would not: once a
+/// flush has written the documents to a segment, pruning ends that search in some 10 ms (ROADMAP 13.0.57).
 fn searched_at_length() -> String {
     let words: Vec<String> = (0..LONG_SEARCH_TERMS)
         .map(|word| format!("w{:02}", word % WORDS))
         .collect();
     format!(
-        r#"{{"q": "{}", "relax": false, "limit": {PAGE}, "projection": "none"}}"#,
+        r#"{{"q": "{}", "relax": false, "limit": {PAGE}, "projection": "none",
+            "sort": [{{"field": "n", "order": "asc"}}]}}"#,
         words.join(" ")
     )
 }
@@ -763,29 +810,31 @@ fn searched_at_length() -> String {
 /// SPEC §14 (ROADMAP 13.0.48), on the binary: one search that lasts longer than `--shutdown-timeout` is answered
 /// `PERSIA_CLOSED` at the bound, and the server exits 0 soon after. The service drops the call at the bound, which
 /// cancels the search at its next check (ADR-0064 item 13). That the search's job itself stops there is not shown
-/// here: the exit's ceiling is wide enough for a search that ran to its end before the final commit (some 5 s
-/// against the 3.3 s measured), so the job's end at its next check rests on the tests of `persia` and of the
-/// request-id service, and this test shows the answer at the bound and the exit.
+/// here: the exit's ceiling is wide enough for a search that ran to its end before the final commit, so the job's
+/// end at its next check rests on the tests of `persia` and of the request-id service, and this test shows the
+/// answer at the bound and the exit.
 ///
-/// No hook makes the search long: it walks 1 008 lists over a corpus that no call committed (measured in part 40:
-/// 2.9 s over 20 000 documents on the machine that wrote this, against a bound of 1 s). So the search is first run
-/// to its end with no stop, and timed: the corpus grows until it lasts twice the bound on this machine, at its
-/// pace of the moment (ROADMAP 13.0.49).
+/// No hook makes the search long: it walks 1 008 lists over a corpus that no call committed (measured in part 42:
+/// 3.6 s over 20 000 documents in an optimized build, 2.3 s over 5 000 in a debug one, against a bound of 1 s). So
+/// the search is first run to its end with no stop, and timed: the corpus grows until it lasts twice the bound on
+/// this machine, at its pace of the moment (ROADMAP 13.0.49).
 ///
 /// The stated times: the answer comes no sooner than the bound (measured: 3 ms after it), and before the middle of
 /// the time between the bound and the search's own end. A search that is not cut is answered `PERSIA_CLOSED` too,
 /// at its end, by a node that is closing by then: only the time tells the two apart (found by a mutation in part
 /// 41: a bound that cuts nothing passed this test). An answer later than that, or OK, is a machine that stalled or
-/// a search that was not cut, and the round is run again: three such rounds fail.
+/// a search that was not cut, and the round is run again: three such rounds fail, as do five corpora of which none
+/// lasted long enough.
 ///
 /// Some seconds of real time, by design: the bound is a timer.
 #[test]
 fn a_search_running_at_the_bound_is_cut_there() {
     let bound = Duration::from_secs(1);
-    let mut documents = 20_000;
+    let mut documents = 2_500;
     let mut seen = Vec::new();
-    for round in 0..3 {
-        let context = format!("a search at the bound, round {round}, {documents} documents");
+    let (mut grown, mut not_cut) = (0, 0);
+    while grown < 5 && not_cut < 3 {
+        let context = format!("a search at the bound, {documents} documents");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.persia");
         let mut server = started_with(&path, &["--shutdown-timeout", "1"], &context);
@@ -804,7 +853,8 @@ fn a_search_running_at_the_bound_is_cut_there() {
         let alone = began.elapsed();
         if alone < bound * 2 {
             seen.push(format!("{documents} documents: {alone:?} alone"));
-            documents *= 2;
+            grown += 1;
+            documents *= growth(alone, bound * 5 / 2);
             continue;
         }
         let cut_before = bound + alone.saturating_sub(bound) / 2;
@@ -818,6 +868,8 @@ fn a_search_running_at_the_bound_is_cut_there() {
         server.signal("-TERM");
         let (answer, read) = runtime.within(LIMIT, search).unwrap();
         let read_after = read.saturating_duration_since(signalled);
+        // As in `a_commit_under_a_stop`: a connection that nothing drives would hold the exit.
+        drop(runtime);
         let exit = server.exit();
         let exited_after = signalled.elapsed();
         let log = server.log();
@@ -836,6 +888,7 @@ fn a_search_running_at_the_bound_is_cut_there() {
                 seen.push(format!(
                     "{documents} documents: {alone:?} alone, {read:?} {read_after:?} after the signal"
                 ));
+                not_cut += 1;
                 continue;
             }
         };

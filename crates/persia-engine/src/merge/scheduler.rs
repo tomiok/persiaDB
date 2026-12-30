@@ -268,6 +268,16 @@ impl Workers {
             .map(|finished| self.collected(finished))
     }
 
+    /// Puts back a finished job that was taken and could not be used yet: it is in flight again, and a later
+    /// [`Workers::try_next`] or [`Workers::next`] returns it.
+    pub fn put_back(&mut self, finished: Finished) {
+        let cancel = Arc::clone(&finished.job.cancel);
+        // The receiver lives in `self`, so the channel is open.
+        if self.done_tx.send(finished).is_ok() {
+            self.in_flight.push(cancel);
+        }
+    }
+
     fn collected(&mut self, finished: Finished) -> Finished {
         self.in_flight
             .retain(|c| !Arc::ptr_eq(c, &finished.job.cancel));

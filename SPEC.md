@@ -380,6 +380,44 @@ call returns:
 - Tests (CI on Linux, macOS and Windows) check that each call succeeds on files and directories; whether a drive
   honors a flush cannot be observed from software, so crash behavior is tested on simulated files (ROADMAP 2.4.11).
 
+### 4.5.3 A file moved, removed, replaced or cut under its writer
+Nothing outside Persia may write, cut, move, replace or remove the container while a writer has it open; the lock of
+§4.5.1 keeps other Persia writers out, and no one else. An operator's mistake of that kind (a `rm`, a restore put over a
+running database, a `mv` of its directory) is noticed, so that a write is not acknowledged into a file that no path names
+(ROADMAP 13.0.26; owner, 2026-12-30). The writer checks two things: that its canonical path (§4.5.1) names the file it
+has open (the identity §4.6 compares before its rename), and that the file is as long as the frames it knows.
+
+- **When.** Before anything of the call is written: before a `put`, `put_batch` or `delete` with `Fsync`; before every
+  commit, whatever asked for it (`commit`, a full memtable, `tick`, the close, and one that has nothing to flush); before a
+  collection is created, changed or dropped; before each round of merges and each compaction. A `Buffered` or `Async` write
+  is not checked, unless it finds its memtable full: those levels do not promise that the write survives (§8.2.1), and the
+  next commit is checked. The check costs a `stat` of the path and two of the open file on Unix, and an open of the path on
+  Windows: small beside the sync it precedes.
+- **What a refusal is.** A path that names no file, or another one, is a conflict (`Conflict`): "moved, removed or
+  replaced". A file that is shorter or longer than its frames is corruption (`Corrupt`), at the offset where they end.
+  Nothing was written and nothing failed, so the writer is not poisoned (§8.4, `Db::is_poisoned`): reads go on from the file
+  that is open, each later write checks again, and writing resumes once the path names the file again. A `put_batch`
+  refused by a flush inside it keeps the documents before that point as `Buffered` writes are kept: visible, and
+  durable only with a later commit. A blob put with its document is stored first (§9.4), in the pack, which has its own
+  check: when the document is refused, the blob stays there with nothing that references it, until a garbage
+  collection (§9.5). Merges in flight wait. The writer never writes to a file that took the path.
+- **The close** makes a last commit, so it reports the refusal. What `Fsync` writes acknowledged before is in the file that
+  was open, which a move leaves at its new name and a removal loses when the writer lets go of it; until then its
+  documents can still be read. `Buffered` writes since the last commit are lost with the close, as a crash would lose
+  them.
+- **What it does not see.** A write acknowledged before the mistake, and one that races it: the check comes before the write,
+  not with it. A file of the right length with other bytes (the CRCs find those when they are read). A cut that later
+  `Buffered` or `Async` writes grow over before a check: they leave a hole below the frames, which the next read of it, or
+  the next open, finds corrupt. An error of the check itself other than "no such file" and "not a directory"
+  (a permission, an unreachable network file system) counts as no answer, and the write goes on. A read-only open that
+  maps the file ends
+  by SIGBUS when the file is cut (§4.7). On a platform that is neither Unix nor Windows there is no file identity: only a
+  path that names nothing is refused.
+- **What is refused though nothing was lost.** The directory of the database renamed, or the process moved into another root
+  (`chroot`), after the open: the canonical path names nothing, so writes are refused until it does.
+
+The blob pack has the same two checks before each append, and the first blob, which creates the pack, asks these (§9.3).
+
 ### 4.6 Compaction of the container
 Dead frames (replaced segments, superseded tombstone sidecars, old manifests, consumed WAL chunks) are reclaimed by
 **rewriting the live frames into a new file** and atomically `rename`-ing it over the old one. The container does
@@ -397,8 +435,9 @@ follows it: the manifest, the positions of the WAL chunks that hold `wal_start` 
 segments hold their bytes (read, or mapped from the old file, §4.7), so snapshots and merges in flight read on. A
 compaction runs on request, and on its own at each merge step when it is due: dead bytes reach the dead-space ratio
 **and** a floor (`compaction.min_dead_bytes`, default 1 MiB), so a small file is not rewritten for a few dead
-frames (`compaction.automatic` turns that off). One that fails before its rename leaves the database usable (unless
-syncing the old file failed, §4.5): it is counted, and does not fail the merge step, whose merges are committed. A
+frames (`compaction.automatic` turns that off). One that fails leaves the database usable (unless
+syncing the old file failed, §4.5, or its rename may have happened, below): it is counted, and does not fail the merge
+step, whose merges are committed. A
 container opened without a path (on a bare file) cannot be renamed over, and is not compacted.
 A compaction is not a WAL write-out (§8.2 "Writing"): its commit holds the snapshot already committed, so it copies
 only the frames in the file, and the in-memory WAL chunk stays buffered, to be written after the new `log_end`. A
@@ -452,10 +491,14 @@ synced, renamed over the container, and the directory synced. The old file is ne
 the rename leaves the old container (and a stale temporary file); the rename replaces the name atomically, so the
 path names a complete old or new container at every instant. Readers that opened the old file keep reading it
 (§4.7). If the directory sync fails after the rename, the writer continues on the new file but stops writing until
-reopened, since the rename may not be durable; it still learns where the frames moved. The rename goes to the
+reopened, since the rename may not be durable; it still learns where the frames moved. A rename that reports an error may
+have happened all the same (a network file system that lost the answer): the writer asks what the path names. If it
+still names the old file, the compaction failed and the writer goes on with it. If not, or if that cannot be told, the
+writer stops until reopened (§4.5): the next open finds what the path names. The rename goes to the
 canonical path resolved at open, so a symbolic link to the container keeps pointing at it; other hard links to the
 file are not supported (they keep the old contents). The writer refuses to rename if that path no longer names its
-file: same device and inode on Unix, same volume serial number and file id on Windows (ADR-0021).
+file: same device and inode on Unix, same volume serial number and file id on Windows (ADR-0021). It asks before the
+copy as well (§4.5.3), so a compaction of a file that is away costs no copy.
 Because a compaction changes which file the path names, a read-write open checks after taking the lock that
 the path still names the file it locked, and opens again if not (§4.5.1).
 
@@ -2891,7 +2934,7 @@ next to the buffered ones closes the chunk first. Durability is chosen per call 
 - `Buffered`: the record stays in the in-memory chunk until the next write-out. A crash loses it.
 - `Async`: before the call returns, the in-memory chunk is written to the file, not synced. It survives the process
   dying (the next read-write open syncs what it reads, §4.5.1), not the OS or the machine failing.
-- `Fsync`: the chunk is written and synced before the call returns. One sync covers every record written since the
+- `Fsync`: the file is checked (§4.5.3), and the chunk is written and synced before the call returns. One sync covers every record written since the
   last one, `Buffered` and `Async` ones included, and a batch of records (`put_batch`) takes one sync; chunks may
   still rotate inside it, so a crash may keep a prefix of a batch.
 A commit (every one but a compaction's, §4.6) writes and syncs the in-memory chunk before its Manifest (§4.5 step 1),
@@ -2913,7 +2956,9 @@ for all), and a batch of two or more *holds* the memtable while it runs (ROADMAP
 sees the collection as it was before the batch, and the batch becomes visible only once it is durable at its level
 (at `Buffered` and `Async`, the level a single `put` reaches before it is visible). A batch whose document is
 rejected keeps the ones before it, made durable at the batch's level and then visible. A flush commit inside
-a batch (the size threshold) syncs the WAL first and publishes the prefix it flushed, durable. A sync that
+a batch (the size threshold) syncs the WAL first and publishes the prefix it flushed, durable. One that is refused
+because the file was changed from outside (§4.5.3) ends the batch: the documents before it become visible, and are only as
+durable as `Buffered` writes, since the file must not be written; a later commit makes them durable. A sync that
 fails poisons the database before any reader saw the part of the batch that is not durable; a reopen decides
 what survived. When a batch ends early (a rejected document) and the sync of the ones before it then fails too, the
 error is the first failure, with the sync failure added to it, never replacing it; the database is poisoned as
@@ -3028,12 +3073,20 @@ consulted; that hid the new copy after such a merge.) A file with two live copie
   committed yet shows 0: a reader that raced the create (§8.1), or a writer that reopened a container a crash cut
   before its first commit, until that writer's first commit. Reading it takes no writer mutex and does no I/O. It
   is the `manifest_seq` of §12.2.
+- **Whether the writer stopped** (ROADMAP 13.0.46, ADR-0063 amended). `Db::is_poisoned` is true once a write, sync or
+  commit of the database or of its blob pack failed in a way that stops that file's writes until the database is
+  opened again (§4.5, §8.2, §9.3), or a write panicked. It is set before the call that failed returns, or the
+  background commit or merge that did, so a program that writes nothing more still learns of it. It never turns
+  back: closing the database and opening it again is what helps. A write refused because the file was changed from
+  outside does not set it (§4.5.3). It is false on a read-only `Db`, which writes
+  nothing. Reading it takes no lock and does no I/O, so it answers beside a commit that runs.
 - **Read-your-writes** (the embedded API, ROADMAP 10.2.2). On a read-write `Db`, a read that starts after a write
   returned sees it, from any handle and any thread, whatever the write's durability, before and after the commit that
   flushes it: `get` loads the latest snapshot, and the write was applied to the memtable that snapshot reads before
   the write returned. A `put_batch` that returns `Ok` is seen whole from then on, and none of it before, except
   a prefix that a flush commit inside it publishes once it is durable (§8.2.1); one that fails shows the documents before the
-  rejected one, as its error says. A read-only `Db` sees a write
+  rejected one, as its error says, and one refused for a file changed from outside those before the refused flush, not yet
+  durable (§4.5.3). A read-only `Db` sees a write
   after a `refresh` that starts once the write is in the file (`Async` or `Fsync`, or a later sync or commit).
 
 ### 8.5 Compaction (merge policy)
@@ -3533,6 +3586,39 @@ directory sync. It syncs the file, then, as one step under the pin set's lock, r
 handle's file, syncs the directory, and swaps the handle's file and index at once. A pin taken since the plan on
 anything dropped defers the rewrite, and the file is removed. A failed directory sync, or a rename that reported an
 error but happened, poisons the handle (§18.10 (b)).
+
+**When the pack stops being written** (ROADMAP 13.0.33). A failed append, slot write or sync of the pack stops it from
+writing until the database is opened again, as §4.5 has it for the container: what reached the disk is not known. So does
+a creation that fails once the new file may have the pack's name, and a rewrite (§9.5) that fails once its rename may
+have happened, the directory sync after either included. A failure before that is one of the temporary file, which is
+removed: the pack is as it was, or there is still none, and the next `put_blob` tries again.
+Once a pack stopped, every `put_blob` fails as `Poisoned`, also one of bytes the pack holds, and
+`Db::is_poisoned` is true (§8.4). Reads of blobs go on. So do the container's writes: a document, a commit and a new
+collection are made as before, since the container's file has not failed, and none of them needs the pack; a document that
+references a new blob cannot be put, as its blob comes first (§9.4). The open that follows decides what survived.
+
+A pack that was **cut or grown from outside** is not written either. Before the writer appends a chunk, and again
+before it appends the `BlobIndex` that binds a blob, it compares the file's length with the end of the frames it knows.
+If they differ the `put_blob` fails as `Corrupt`, naming that end: nothing was written, and appending would have left a
+hole, or frames of nobody, below a committed `log_end`, which the next open refuses. This does not poison the handle,
+since no write failed, and each `put_blob` checks again. A read that finds the file ending before a frame the pack
+holds is `Corrupt` too, not `Io`: the bytes are gone, and the call that repeats it fails as well. Neither check sees a
+file whose length is right and whose bytes are not; the CRC of what is read does.
+
+A pack that was **moved, removed or replaced from outside** (ROADMAP 13.0.26) is not written either: before the same two
+appends the writer checks that the pack's path names the file it has open, as §4.5.3 has it for the container. If not, the
+`put_blob` fails as `Conflict`, nothing was written, the handle is not poisoned, and blobs go on being read from the open
+file. A rewrite (§9.5) refused for the same reason does not poison it. A document that references a blob the pack held is
+put without this check: what it asks is whether the blob is bound, which the open file answers.
+
+The **first blob** of a database has no pack to check, and creates one. So once the bytes that come before its first write
+are read (the whole blob, or its first window), it takes the writer for the time of the checks of §4.5.3 of the
+container, and fails as they do, `Conflict` or `Corrupt`, with nothing created: a pack beside a file that is not this
+database's would keep whatever is opened there next from its own. On a poisoned database it fails as `Poisoned`, since the
+length of a file whose write failed says nothing. A close that comes between the reading and the write ends the upload as
+`Closed`, where it waits for any other upload in flight. A pack that is
+at the name already, though this writer opened none, was put there from outside: `Conflict` too, it is left alone, and
+the handle is not poisoned.
 
 The pack is created **lazily**, by the first `put_blob` (ROADMAP 9.2.1): opening or creating a database creates no
 pack, a database that never stored a blob has none, and an open that finds none has no blobs (a document that
@@ -4539,7 +4625,9 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     documents before the rejected one, durable and visible, as §8.2.1 says of a batch whose document is rejected.
     A failed write or sync leaves the message unseen, apart from a prefix that a flush inside it published, and
     undecided until the server restarts (§8.2.1); until then a later write that reaches the writer answers
-    `UNAVAILABLE` with `PERSIA_POISONED`.
+    `UNAVAILABLE` with `PERSIA_POISONED`. A message refused because the database's file was changed from outside
+    (§4.5.3) leaves nothing, unless the change came while it was put and a flush inside it met it: then the documents
+    before that flush are seen, and are durable only with a later commit.
   - **The count.** A failed call returns no `PutResponse`. Every status the `Put` handler returns carries the
     metadata key `persia-put-count`: in decimal, the number of documents of the messages put before the failing
     one, `0` included. That many documents, the first of the stream, were put as a `PutResponse` means it; a
@@ -4821,10 +4909,11 @@ is sent, so a client that reads slowly holds a response of up to `--max-response
 over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/readyz`. An answer is a status with no
 body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any other path is the gRPC service's.
 
-- `/livez` is 200 while the process runs and serves its connections, and 503 from the first call that was answered
-  `PERSIA_POISONED` on, for as long as the process lives (ROADMAP 13.0.43; owner, 2026-12-28). A poisoned writer
-  needs a restart ("Errors", below), and an orchestrator such as Kubernetes restarts a container on its liveness
-  check only: on a failed readiness check it takes the node out and leaves it running, so a poisoned node would
+- `/livez` is 200 while the process runs and serves its connections, and 503 once the database is poisoned
+  (`Db::is_poisoned`, §8.4), for as long as the process lives (ROADMAP 13.0.43; owner, 2026-12-28). The blob
+  pack counts (ROADMAP 13.0.33; owner, 2026-12-30): a node whose pack stopped being written still answers every other
+  call, but no `PutBlob` until it is restarted. A poisoned writer needs a restart ("Errors", below), and an
+  orchestrator such as Kubernetes restarts a container on its liveness check only: on a failed readiness check it takes the node out and leaves it running, so a poisoned node would
   never come back by itself. The cost: where the poison comes from a disk that is full or broken, the restarted
   server is poisoned again at its first write, or fails its open, and the orchestrator restarts it in a loop, at
   its own backoff, until the disk is seen to. `/livez` says nothing else about the database: a server that is
@@ -4832,10 +4921,13 @@ body. Any other method on the two paths is 405 with `allow: GET, HEAD`, and any 
 - `/readyz` is 200 while the server serves calls, and 503 otherwise: while the database opens (recovery is part of
   the open, §8.6), once the stop began (§14; the listener is closed then, so only a connection that is already open
   can ask, and the transport closes an idle HTTP/1.1 connection when it is told of the stop, so such a check reads
-  503 or the end of its connection, never 200), and from the first call that was answered `PERSIA_POISONED` on, for
-  as long as the process lives. Between the write that failed (`PERSIA_IO`) and the first call answered
-  `PERSIA_POISONED` both checks still pass (observed for `/readyz`, 3 of 3 runs): the database has no call that
-  says "poisoned", so a poisoned server that gets no further write stays ready and alive (ROADMAP 13.0.46).
+  503 or the end of its connection, never 200), and once the database is poisoned, for as long as the process
+  lives.
+- Both checks ask the database each time (ROADMAP 13.0.46). So they fail from the write that failed on: its own
+  answer is `PERSIA_IO` (`PERSIA_POISONED` for a `PutBlob` whose outcome is not known), and a check that starts after it
+  reads 503, with no further call. A background commit or
+  merge that failed, which no client is told of, fails them too. A check waits for no write that runs: beside a
+  long commit it answers what was true before it.
 - A health check is not a call: it has no request id, needs no API key and no client certificate (§12.3), and
   takes no place among the `--max-concurrent-requests`, so
   a server at that limit answers its checks. A server at `--max-connections` answers them too (ROADMAP 13.0.44;
@@ -5057,10 +5149,19 @@ carry no `persia-error-code`. A passed client deadline carries none of the three
 `--max-request-bytes` is not among them: the transport refuses it from its declared length, and the client reads the
 service's own refusal above, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, the request id and, in a `Put` stream, the
 count ("Message sizes", above). So no status of this server is `OUT_OF_RANGE`: a tonic client that reads that code
-met its own receive limit, on a response longer than that limit admits. Only `UNAVAILABLE` is worth retrying
+met its own receive limit, on a response longer than that limit admits.
+
+A write that is refused because the database's file, or its blob pack, was moved, removed or replaced under the server
+(§4.5.3, §9.3) is `ABORTED` with `PERSIA_CONFLICT`, and `DATA_LOSS` with `PERSIA_CORRUPT` when the file was cut or grown;
+the status has the fixed text and the log the path. The node is not poisoned, so `/livez` and `/readyz` stay 200 (owner,
+2026-12-30): reads are served, and a restart would not bring the file back but, where it was removed, create an empty
+database in its place. An operator learns of it from the log, one `ERROR` line for each refused call and one for the
+background commits.
+
+Only `UNAVAILABLE` is worth retrying
 blindly, with backoff, as only
 `Transient` is in the embedded API; a poisoned writer stays unavailable until it is restarted, and `/readyz` and `/livez`
-fail from its first such answer on ("Health", above).
+fail from the failure that poisoned it on ("Health", above).
 A client's own deadline (`grpc-timeout`) is kept by the transport and not by the service (decided, ROADMAP
 13.0.42). tonic times every call that carries one, whatever the server's settings, and when the deadline passes it
 drops the call's handler and answers `CANCELLED` with the message "Timeout expired" and none of the three keys.
@@ -5177,10 +5278,11 @@ the header out of the request before the call's handler sees it. The digests are
 **Client certificates (mTLS).** `--tls-client-ca <PATH>`, with the two TLS flags: a PEM file of one or more CA
 certificates. The handshake then asks the peer for a certificate and does not require one, so a probe that has
 none still reads the health checks. A peer that presents a certificate which does not chain to one of those CAs,
-or is not valid at that time, fails its handshake. So does a peer that sends more than 3 certificates beside its own
-(a constant; ROADMAP 13.0.53): a chain of clients has one or two intermediates, and each one the server verifies
-costs it before the peer has authenticated anything. A call on a connection whose peer presented no certificate is
-refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
+or is not valid at that time, fails its handshake. So does a peer that sends more than 2 certificates beside its own
+(a constant; ROADMAP 13.0.53, 13.0.56), a root it sends along included, and it reads the TLS alert
+`certificate_unknown`: a chain of clients has one or two intermediates, a root is the server's to have, and each
+certificate the server verifies costs it before the peer has authenticated anything. A call on a connection whose
+peer presented no certificate is refused as a call with no key is: `UNAUTHENTICATED` with `PERSIA_UNAUTHENTICATED`, at its headers. With a key file
 too, a call needs both, the certificate and the key. A certificate is not mapped to an identity: any certificate
 of those CAs that is one for clients may call everything (the library refuses one whose extended key usage does
 not include client authentication, a server's certificate for one), and its names are not read. No revocation
@@ -5237,12 +5339,13 @@ its private key, and with a client CA the verification of the chain the peer pre
 authenticated anything. That work runs on the threads that serve the calls, and the server does not bound how many
 handshakes it makes at a time beyond its connections. Measured on 2026-12-30 (one core of a desktop x86-64, a
 release build; processor time of the server per handshake): 0.39 ms with a P-256 certificate, 1.2 ms with an
-RSA-2048 one; a client that offers no X25519 makes the server take P-384, 1 ms more. The worst chain found, 3
-intermediates with keys of their own that all carry the CA's name, costs 19.5 ms under a CA with a P-384 key, since
-the library tries every order of them, and 39 ms when the file holds two CAs of that name (ROADMAP 13.0.56). A
+RSA-2048 one; a client that offers no X25519 makes the server take P-384, 1 ms more. The worst chain found, 2
+intermediates with keys of their own that carry the CA's name as the client's issuer does, costs 6.0 ms under a CA
+with a P-384 key, since the library tries every order of them, and 12.0 ms when the file holds two CAs of that name,
+as during a rotation: as much again for each CA of one name (ROADMAP 13.0.56; the chain is a test's fixture). A
 client's `Stats`, 0.17 ms at the 99th percentile alone, took 4.4 ms beside a peer that made 64 plain handshakes at a
-time without a pause, and 11 and 24 ms beside 16 at a time with those two chains. The memory of a
-connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
+time without a pause, and 4.0 and 5.5 ms beside 16 at a time with that chain, under one such CA and two. The
+memory of a connection is not in the sum of §12.2 "Load limits" either: 7 to 12 KiB for one that sent nothing, 67 KiB for one
 that sent 64 KiB of a `ClientHello`, 25 KiB for an idle HTTP/2 connection over TLS and 17 KiB in cleartext. The server
 keeps no count of an address and refuses none: failed attempts slow the connection they come on, and a failed
 handshake is counted nowhere. A call whose content type is not gRPC's
@@ -5427,7 +5530,8 @@ acknowledged is lost by it.
 
 A log line that cannot be written is dropped. Exit status: 2 for a usage error, 3
 when the open fails on corrupt bytes, 1 for any other failure (a file of §12.3 that cannot be read or breaks its
-rule is one).
+rule is one; so is a close that fails, as it does when the database's file was moved, removed, replaced or cut under
+the server and is still not back, §4.5.3).
 `PERSIA_LIB` is not a server knob. It is a runtime variable of the Go embedded SDK only
 (`persia_purego`, `docs/sdk/go.md`): the path of the shared library, read when that package's `Open`
 runs. The server does not read it, and a future server knob must not take that name.

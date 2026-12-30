@@ -62,8 +62,10 @@ pub enum ErrorCode {
     /// `2 PERSIA_ALREADY_EXISTS`: creating a collection that is already there. Opening an existing database is
     /// not this code: the open opens it.
     AlreadyExists,
-    /// `3 PERSIA_CONFLICT`: another writer holds the database (SPEC §8.4), or the file at the path is no longer
-    /// the database a read-only handle follows (a refresh that was refused).
+    /// `3 PERSIA_CONFLICT`: another writer holds the database (SPEC §8.4); the file at the path is no longer
+    /// the database a read-only handle follows (a refresh that was refused); or the file, or its blob pack, was moved,
+    /// removed or replaced while a writer had it open, so a write was not made (SPEC §4.5.3): nothing stops for good, and
+    /// writes go on once the path names the file again.
     Conflict,
     /// `4 PERSIA_INVALID_ARGUMENT`: the caller's input was rejected: a malformed path or URL, schema, document or
     /// query, or a value outside its range.

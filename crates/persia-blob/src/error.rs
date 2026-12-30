@@ -98,7 +98,8 @@ pub enum Error {
     BindOutcomeUnknown(#[source] Box<dyn std::error::Error + Send + Sync + 'static>),
     // -- pack (9.2) --
     /// A read, write, sync or file-system call on the blob pack failed. After a failed write or sync the pack is
-    /// poisoned ([`Error::PackPoisoned`]): what reached the disk is unknown until it is reopened (SPEC §4.5).
+    /// poisoned ([`Error::PackPoisoned`]): what reached the disk is unknown until it is reopened (SPEC §4.5). Not so when
+    /// it was of the temporary file that a creation or a rewrite makes first (SPEC §9.3).
     #[error("blob pack {op} failed")]
     PackIo {
         /// What was being done.
@@ -126,6 +127,13 @@ pub enum Error {
         opened: u64,
         /// The generation the path holds now.
         found: u64,
+    },
+    /// The path of the pack a writer has open names no file, or another one: it was moved, removed or replaced from
+    /// outside (SPEC §9.3, §4.5.3). Nothing was written, and the handle is not poisoned.
+    #[error("{} no longer names this blob pack: it was moved, removed or replaced from outside", path.display())]
+    PackMoved {
+        /// The pack's path.
+        path: std::path::PathBuf,
     },
     /// The pack's header names another database than the one opening it (its `db_uuid` differs from the
     /// container's): a pack copied beside another database's container. Its blobs are not this database's.

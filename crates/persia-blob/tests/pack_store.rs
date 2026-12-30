@@ -23,22 +23,26 @@ mod chain;
 mod pack_support;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use chain::chain;
+use pack_support::Lossy;
 use persia_blob::{
     BindOutcome, BlobManifest, BlobStore, ChunkSize, Error, PackMode, PackStore, UploadId,
     blob_id_of, read_range,
 };
 use persia_format::BlobRef;
 use persia_format::checksum::crc32c;
+use persia_storage::container::ContainerFile;
 use persia_storage::container::sim::{CrashLoss, SimFault};
 use persia_storage::vfs::Vfs;
 use persia_storage::vfs::sim::{SimFs, SimFsFile};
 use proptest::prelude::*;
 
 const PACK: &str = "/db/app.persia.blobs";
+const ASIDE: &str = "/db/aside";
 /// The pack's writer lock file beside it (ROADMAP 9.2.15), created by the first read-write open.
 const LOCK: &str = "/db/app.persia.blobs.lock";
 
@@ -236,17 +240,97 @@ fn a_failed_write_poisons_the_handle() {
     let fs = sim();
     let store = open(&fs, PackMode::ReadWrite).unwrap();
     store_blob(&store, b"first", 4, 1);
+    let poisoned = store.poisoned();
+    assert!(!store.is_poisoned() && !poisoned.get());
     fs.set_fault(Some(SimFault::FailAt(fs.mutations())));
     assert!(matches!(
         store.stage_chunk(UploadId::new(2), 0, b"x"),
         Err(Error::PackIo { .. })
     ));
     assert!(store.is_poisoned());
+    assert!(poisoned.get(), "who asks without the store");
     fs.set_fault(None);
     assert!(matches!(
         store.stage_chunk(UploadId::new(2), 0, b"x"),
         Err(Error::PackPoisoned)
     ));
+}
+
+/// SPEC §9.3 (ROADMAP 13.0.33): a pack whose file does not end where its frames do was cut or grown from outside, and the
+/// writer appends nothing to it. Asked before a chunk is staged and again before a blob is bound, so also for a file
+/// that changed between the two. The refusal is corruption at that end; it writes nothing and does not poison: once
+/// the file is as long as it was, writes go on. A read of a frame that was cut is corruption too, never `PackIo`.
+#[test]
+fn a_pack_cut_or_grown_from_outside_is_not_written() {
+    let first: Vec<u8> = (0..1000_u32).map(|i| (i % 251) as u8).collect();
+    let second = b"the second blob";
+    let lengths: [fn(u64) -> u64; 5] = [
+        |end| end - 1,
+        |end| end - 200,
+        |_| 12_288,
+        |_| 0,
+        |end| end + 1,
+    ];
+    for (case, length) in lengths.into_iter().enumerate() {
+        for staged in [false, true] {
+            let ctx = format!("case {case}, staged before the change: {staged}");
+            let fs = sim();
+            let store = open(&fs, PackMode::ReadWrite).unwrap();
+            let bound = store_blob(&store, &first, 256, 1);
+            let m = manifest_of(second, 64, 2);
+            if staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            let whole = fs.read(Path::new(PACK)).unwrap();
+            let end = whole.len() as u64;
+            let outside = Vfs::open(&fs, Path::new(PACK), true).unwrap();
+            outside.set_len(length(end)).unwrap();
+            let changed = fs.read(Path::new(PACK)).unwrap();
+            let mutations = fs.mutations();
+            for _ in 0..2 {
+                let refused = if staged {
+                    store.bind(&m).map(drop)
+                } else {
+                    stage_all(&store, &m, second)
+                };
+                match refused {
+                    Err(Error::CorruptAt { offset, .. }) => assert_eq!(offset, end, "{ctx}"),
+                    other => panic!("{ctx}: {other:?}"),
+                }
+                assert!(!store.is_poisoned(), "{ctx}");
+            }
+            assert_eq!(fs.mutations(), mutations, "{ctx}: a refusal wrote");
+            assert_eq!(fs.read(Path::new(PACK)).unwrap(), changed, "{ctx}");
+            match read_all(&store, &bound) {
+                // The cut by one byte spares the bound blob when a staged chunk ends the file.
+                Ok(read) => {
+                    assert!(
+                        read == first && (case == 4 || (case == 0 && staged)),
+                        "{ctx}"
+                    );
+                }
+                Err(err) => {
+                    assert!(case != 4 && err.is_corruption(), "{ctx}: {}", chain(&err));
+                }
+            }
+            if case == 2 || case == 3 {
+                // A chunk by a manifest read before the cut: its frame is gone as well.
+                let err = store.read_chunk(&bound, 0).unwrap_err();
+                assert!(err.is_corruption(), "{ctx}: {}", chain(&err));
+            }
+            // The file as it was: nothing of the refusals is left in the handle.
+            outside.set_len(0).unwrap();
+            outside.write_all_at(&whole, 0).unwrap();
+            if !staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            assert_eq!(store.bind(&m).unwrap(), BindOutcome::Bound, "{ctx}");
+            drop(store);
+            let store = open(&fs.crash(CrashLoss::All), PackMode::ReadWrite).unwrap();
+            assert_eq!(read_all(&store, &bound).unwrap(), first, "{ctx}");
+            assert_eq!(read_all(&store, &m).unwrap(), second, "{ctx}");
+        }
+    }
 }
 
 #[test]
@@ -567,11 +651,11 @@ fn a_failed_creation_leaves_no_temporary_file_and_can_be_retried() {
     }
 }
 
-/// The cleanup of a creation the process survives: a link that finds the name taken removes its temporary file and
-/// stops the handle; a reopen finds the other pack. No second writer of this version can put it there, since the
+/// The cleanup of a creation the process survives: a link that finds the name taken removes its temporary file and is
+/// refused as moved, without stopping the handle (ROADMAP 13.0.26); a reopen finds the other pack. No second writer of this version can put it there, since the
 /// writer lock beside the pack is held before any pack exists (ROADMAP 9.2.15): here the file is planted.
 #[test]
-fn a_failed_link_removes_its_temporary_file_and_poisons() {
+fn a_pack_put_at_the_path_before_the_first_blob_is_refused_and_left_alone() {
     let elsewhere = sim();
     let first = store_blob(
         &open(&elsewhere, PackMode::ReadWrite).unwrap(),
@@ -587,16 +671,20 @@ fn a_failed_link_removes_its_temporary_file_and_poisons() {
         .unwrap();
     planted.sync_data().unwrap();
     fs.sync_dir(Path::new("/db")).unwrap();
-    let err = late.stage_chunk(UploadId::new(2), 0, b"x").unwrap_err();
-    assert!(matches!(err, Error::PackIo { .. }), "{err:?}");
-    assert!(late.is_poisoned());
+    let before = fs.read(Path::new(PACK)).unwrap();
+    for _ in 0..2 {
+        let err = late.stage_chunk(UploadId::new(2), 0, b"x").unwrap_err();
+        assert!(matches!(err, Error::PackMoved { .. }), "{err:?}");
+        assert!(!late.is_poisoned() && !late.exists());
+    }
+    assert_eq!(fs.read(Path::new(PACK)).unwrap(), before);
     let names: Vec<_> = fs.files().into_iter().map(|(p, _)| p).collect();
     assert_eq!(
         names,
         [Path::new(PACK), Path::new(LOCK)],
         "no temporary file left"
     );
-    // The poisoned handle still holds the writer lock.
+    // The refused handle still holds the writer lock.
     assert!(matches!(
         open(&fs, PackMode::ReadWrite),
         Err(Error::PackLocked)
@@ -606,6 +694,32 @@ fn a_failed_link_removes_its_temporary_file_and_poisons() {
         open(&fs, PackMode::ReadWrite).unwrap().blob_ids(),
         [first.blob_id()]
     );
+}
+
+/// A link that reports an error and happened, or of which that cannot be told: the handle stops, as after any failure
+/// past the link, and a reopen finds the empty pack (ADR-0049, amended). It would otherwise meet its own pack at the next
+/// blob, and refuse it as someone else's for good.
+#[test]
+fn a_link_that_may_have_happened_poisons() {
+    for link in [io::ErrorKind::AlreadyExists, io::ErrorKind::TimedOut] {
+        for blind in [false, true] {
+            let fs = sim();
+            let vfs = Lossy {
+                fs: fs.clone(),
+                link: Some(link),
+                blind: Arc::new(blind.into()),
+            };
+            let store =
+                pack_support::open_pack(Arc::new(vfs), PACK, PackMode::ReadWrite, [9; 16]).unwrap();
+            let err = store.stage_chunk(UploadId::new(1), 0, b"x").unwrap_err();
+            assert!(matches!(err, Error::PackIo { .. }), "{err:?}");
+            assert!(store.is_poisoned(), "{link} {blind}");
+            drop(store);
+            let store = open(&fs, PackMode::ReadWrite).unwrap();
+            assert!(store.exists() && store.blob_ids().is_empty());
+            store_blob(&store, b"taken", 4, 2);
+        }
+    }
 }
 
 /// ROADMAP 9.4.7: after a failed slot sync the pack refuses every write until it is reopened, and says so through
@@ -762,9 +876,6 @@ struct CountedFile {
     reads: Arc<std::sync::atomic::AtomicU64>,
     longest: Arc<std::sync::atomic::AtomicU64>,
 }
-
-use persia_storage::container::ContainerFile;
-use std::io;
 
 impl ContainerFile for CountedFile {
     fn file_len(&self) -> io::Result<u64> {
@@ -1105,4 +1216,53 @@ fn a_symlink_named_like_a_temporary_file_is_not_swept() {
             .is_symlink()
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"not the pack's");
+}
+
+/// SPEC §9.3, §4.5.3 (ROADMAP 13.0.26): a pack whose path names no file, or another one, is not appended to, at a stage or
+/// at a bind. The refusal writes nothing and does not poison; once the path names the pack again, writes go on.
+#[test]
+fn a_pack_moved_or_replaced_is_not_written() {
+    let (pack, aside) = (Path::new(PACK), Path::new(ASIDE));
+    for replaced in [false, true] {
+        for staged in [false, true] {
+            let ctx = format!("replaced {replaced}, staged {staged}");
+            let fs = sim();
+            let store = open(&fs, PackMode::ReadWrite).unwrap();
+            let bound = store_blob(&store, b"the first", 64, 1);
+            let second = b"the second blob";
+            let m = manifest_of(second, 64, 2);
+            if staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            fs.rename(pack, aside).unwrap();
+            if replaced {
+                let other = fs.create_new(pack).unwrap();
+                other.write_all_at(b"another", 0).unwrap();
+            }
+            let (files, mutations) = (fs.files(), fs.mutations());
+            for _ in 0..2 {
+                let refused = if staged {
+                    store.bind(&m).map(drop)
+                } else {
+                    stage_all(&store, &m, second)
+                };
+                assert!(
+                    matches!(&refused, Err(Error::PackMoved { path }) if path == pack),
+                    "{ctx}: {refused:?}"
+                );
+                assert!(!store.is_poisoned(), "{ctx}");
+            }
+            assert_eq!(fs.mutations(), mutations, "{ctx}: a refusal wrote");
+            assert!(fs.files() == files, "{ctx}");
+            assert_eq!(read_all(&store, &bound).unwrap(), b"the first", "{ctx}");
+            fs.rename(aside, pack).unwrap();
+            if !staged {
+                stage_all(&store, &m, second).unwrap();
+            }
+            assert_eq!(store.bind(&m).unwrap(), BindOutcome::Bound, "{ctx}");
+            drop(store);
+            let store = open(&fs.crash(CrashLoss::Nothing), PackMode::ReadWrite).unwrap();
+            assert_eq!(read_all(&store, &m).unwrap(), second, "{ctx}");
+        }
+    }
 }

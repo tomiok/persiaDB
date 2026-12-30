@@ -118,7 +118,7 @@ report the wrong call.
 | 0 | `PERSIA_OK` | Success | — |
 | 1 | `PERSIA_NOT_FOUND` | Missing document, collection, or blob, or a database file this open does not create (SPEC §8.1). In Rust a missing document is `Ok(None)` from `get`, not an error; the ABI reports it with this code | `ErrorCode::NotFound` |
 | 2 | `PERSIA_ALREADY_EXISTS` | Create of a collection that is already there. `persia_db_open` of an existing database opens it (SPEC §8.1); it is not this code | `ErrorCode::AlreadyExists` |
-| 3 | `PERSIA_CONFLICT` | Second writer, in this process or another (SPEC §8.4), or a lost lease once leases exist (SPEC §11.3); a refresh of a read-only handle that found another database, or an older state, at its path | `ErrorCode::Conflict` |
+| 3 | `PERSIA_CONFLICT` | Second writer, in this process or another (SPEC §8.4), or a lost lease once leases exist (SPEC §11.3); a refresh of a read-only handle that found another database, or an older state, at its path; a write that is not made because the database's file, or its blob pack, was moved, removed or replaced while it was open (SPEC §4.5.3): nothing was written, and writes go on once the file is back | `ErrorCode::Conflict` |
 | 4 | `PERSIA_INVALID_ARGUMENT` | Null, bad UTF-8, a malformed path or URL, a schema, document or query that is rejected, a value outside its range | `ErrorCode::InvalidArgument` |
 | 5 | `PERSIA_CORRUPT` | Bytes on disk or from a peer failed a checksum or a format rule | `ErrorCode::Corrupt` |
 | 6 | `PERSIA_UNSUPPORTED` | `format_major` or an incompat flag this build does not read (SPEC §15), an analyzer this build or this open lacks (SPEC §6.2.2), or a URL scheme this build has no backend for (any but `file://`: `s3://`, `gs://`, `az://`, `memory://` before their backends exist, SPEC §10.2) | `ErrorCode::Unsupported` |
@@ -437,6 +437,7 @@ still the one to write, so the post-1.0 behavior is not a rewrite.
 - A transaction begin/rollback. There is no such operation (SPEC §1.2).
 - Thread, runtime, or allocator replacement. The Rust allocator inside the staticlib is the one that
   frees `persia_bytes`.
-- Statistics beyond `Db::block_cache_stats` and `Db::committed_seq`, and admin RPCs, are server surface (SPEC §12.2)
-  until the Rust API grows them; `committed_seq` gets a C form with the ABI's first statistics.
+- Statistics beyond `Db::block_cache_stats`, `Db::committed_seq` and `Db::is_poisoned`, and admin RPCs, are server
+  surface (SPEC §12.2) until the Rust API grows them; `committed_seq` and `is_poisoned` get a C form with the ABI's
+  first statistics.
 - Anything that is still an open question in SPEC §18, except by passing through whatever the core decides.

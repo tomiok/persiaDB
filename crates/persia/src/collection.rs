@@ -193,7 +193,9 @@ impl Db {
     /// # Errors
     /// [`ErrorCode::AlreadyExists`] if the database has a collection of that name; [`ErrorCode::Unsupported`] if the
     /// schema names an analyzer this open lacks; [`ErrorCode::ReadOnly`] on a read-only database;
-    /// a commit that fails: [`ErrorCode::Io`], and [`ErrorCode::Poisoned`] for every later write.
+    /// a commit that fails: [`ErrorCode::Io`], and [`ErrorCode::Poisoned`] for every later write;
+    /// [`ErrorCode::Conflict`] or [`ErrorCode::Corrupt`], with nothing written, if the file was moved or cut from outside
+    /// (SPEC §4.5.3).
     pub fn create_collection(&self, schema: CollectionSchema) -> Result<Collection> {
         self.inner.create_collection(schema)
     }
@@ -313,7 +315,9 @@ impl Db {
     ///
     /// # Errors
     /// [`ErrorCode::NotFound`] if the database has no such collection; [`ErrorCode::ReadOnly`] on a read-only
-    /// database; a commit that fails: [`ErrorCode::Io`], and [`ErrorCode::Poisoned`] for every later write.
+    /// database; a commit that fails: [`ErrorCode::Io`], and [`ErrorCode::Poisoned`] for every later write;
+    /// [`ErrorCode::Conflict`] or [`ErrorCode::Corrupt`], with nothing written, if the file was moved or cut from outside
+    /// (SPEC §4.5.3).
     pub fn drop_collection(&self, name: &str) -> Result<()> {
         self.inner.drop_collection(name)
     }

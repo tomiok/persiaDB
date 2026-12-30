@@ -16,26 +16,6 @@ use persia::{Db, Document, OpenOptions};
 /// `db_process.rs`).
 #[cfg(target_os = "linux")]
 fn persia_threads() -> Vec<String> {
-    let census = || -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir("/proc/self/task")
-            .unwrap()
-            .filter_map(|task| {
-                let task = task.ok()?.path();
-                let name = std::fs::read_to_string(task.join("comm")).ok()?;
-                let status = std::fs::read_to_string(task.join("status")).ok()?;
-                let state = status
-                    .lines()
-                    .find_map(|l| l.strip_prefix("State:"))?
-                    .trim()
-                    .chars()
-                    .next()?;
-                let exiting = !status.contains("VmSize:") || matches!(state, 'Z' | 'X');
-                (name.starts_with("persia-") && !exiting).then(|| name.trim_end().to_owned())
-            })
-            .collect();
-        names.sort();
-        names
-    };
     let mut running = census();
     for _ in 0..10_000 {
         if running.is_empty() {
@@ -45,6 +25,29 @@ fn persia_threads() -> Vec<String> {
         running = census();
     }
     running
+}
+
+/// One look at the threads that `persia_threads` names.
+#[cfg(target_os = "linux")]
+fn census() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir("/proc/self/task")
+        .unwrap()
+        .filter_map(|task| {
+            let task = task.ok()?.path();
+            let name = std::fs::read_to_string(task.join("comm")).ok()?;
+            let status = std::fs::read_to_string(task.join("status")).ok()?;
+            let state = status
+                .lines()
+                .find_map(|l| l.strip_prefix("State:"))?
+                .trim()
+                .chars()
+                .next()?;
+            let exiting = !status.contains("VmSize:") || matches!(state, 'Z' | 'X');
+            (name.starts_with("persia-") && !exiting).then(|| name.trim_end().to_owned())
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
@@ -58,12 +61,28 @@ fn a_program_that_only_puts_and_closes() {
     // One maintenance thread (the kernel keeps 15 bytes of a name), beside the engine's merge workers.
     #[cfg(target_os = "linux")]
     {
-        let running = persia_threads();
-        let maintenance = running
-            .iter()
-            .filter(|n| n.as_str() == "persia-maintena")
-            .count();
-        assert_eq!(maintenance, 1, "{running:?}");
+        let maintenance = |running: &[String]| {
+            running
+                .iter()
+                .filter(|n| n.as_str() == "persia-maintena")
+                .count()
+        };
+        // A thread gives itself its name once it runs, which may be after the open returned: a bounded wait for it.
+        let mut running = census();
+        for _ in 0..100_000 {
+            if maintenance(&running) > 0 {
+                break;
+            }
+            std::thread::yield_now();
+            running = census();
+        }
+        assert_eq!(maintenance(&running), 1, "{running:?}");
+        // A second one would name itself soon after.
+        for _ in 0..1_000 {
+            std::thread::yield_now();
+            running = census();
+            assert_eq!(maintenance(&running), 1, "{running:?}");
+        }
     }
     let c = db
         .create_collection_json(r#"{"name": "c", "fields": {}}"#)

@@ -118,6 +118,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `Db::committed_seq` and `AsyncDb::committed_seq` (ROADMAP 13.0.4): the seq of the newest commit a database shows,
   the `manifest_seq` the server returns (SPEC §8.4, §12.2). It grows with every commit and never goes down on one
   `Db`; on a read-only `Db` it moves at `refresh`. Before, it was a hidden test hook.
+- `Db::is_poisoned` and `AsyncDb::is_poisoned` (ROADMAP 13.0.46; SPEC §8.4): whether a failed write, sync or commit of
+  the database or of its blob pack, or a write that panicked, stopped it from writing until it is opened again. True
+  before the call that failed returns, and after a background commit or merge that failed, which no call reports
+  before `close`. It takes no lock, so it answers beside a commit that runs.
 - `persia-server` is a gRPC server (ROADMAP 13.0.4; SPEC §12.2, §14), no longer the placeholder of `v0.1.0-alpha`:
   `persia-server --db <PATH>` serves one database over `persia.proto` v1, through the embedded `AsyncDb` (ADR-0064
   amended). It serves `Commit`, `Stats`, `CreateCollection`, `ListCollections` and `DropCollection` (ROADMAP
@@ -258,7 +262,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-server` answers two health checks on its gRPC port, as plain HTTP over HTTP/1.1 and HTTP/2 (ROADMAP
   13.0.9, 13.0.19; SPEC §12.2 "Health", ADR-0079 item 13): `GET` or `HEAD` of `/livez` is 200 while the process
   serves its connections, and of `/readyz` 200 while the server serves calls and 503 while the database opens, once
-  the stop began, and from the first call answered `PERSIA_POISONED` on. An answer has no body. The server now
+  the stop began, and once the database is poisoned. An answer has no body. The server now
   accepts connections before its database is open, so a check is answered during recovery; a call that arrives
   then is answered `UNAVAILABLE` with `PERSIA_CLOSED`, where it waited, and the "listening on" log line still comes
   once the database serves. A stop during the open stays a stop. Over HTTP/1.1 the server answers the two checks
@@ -298,11 +302,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives back its place among the
   `--max-concurrent-requests`. A client that sent a call's headers and nothing more held that place for as long as
   its connection lived.
-- `/livez` of `persia-server` is 503 from the first call answered `PERSIA_POISONED` on (ROADMAP 13.0.43; SPEC
-  §12.2 "Health"), as `/readyz` is: a poisoned writer needs a restart, and an orchestrator that restarts on its
-  liveness check alone, as Kubernetes does, now restarts the server. Where the poison comes from a disk that is
-  full or broken, the restarted server is poisoned again and the orchestrator restarts it in a loop until the disk
-  is seen to.
+- `/livez` of `persia-server` is 503 once the database is poisoned (ROADMAP 13.0.43, 13.0.46; SPEC §12.2 "Health"),
+  as `/readyz` is, from the write, or the background commit, that failed on: both checks ask the database. A
+  poisoned writer needs a restart, and an orchestrator that restarts on its liveness check alone, as Kubernetes does,
+  now restarts the server. Where the poison comes from a disk that is full or broken, the restarted server is poisoned
+  again and the orchestrator restarts it in a loop until the disk is seen to.
 - `persia-server` keeps a reserve of 8 connections for its health checks (ROADMAP 13.0.44; SPEC §12.2 "Load
   limits" and "Health"): a server that holds `--max-connections` still accepts, up to 8 connections more, and such
   a connection serves `/livez` and `/readyz` only. A call on one is refused, `UNAVAILABLE` with `PERSIA_TRANSIENT`,
@@ -354,7 +358,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   connection before its first call, and connects again.
 - A handshake with `persia-server` costs it less (ROADMAP 13.0.53; SPEC §12.3): it takes X25519 for the key exchange
   from a client that offers it, before P-256 and P-384 (0.39 ms of processor time a handshake with a P-256
-  certificate, where it was 1.34 ms), and a client that sends more than 3 certificates beside its own fails its
+  certificate, where it was 1.34 ms), and a client that sends more than 2 certificates beside its own fails its
   handshake.
 - A `Dockerfile` for `persia-server`, and a `docker-compose.yml` example of one node (ROADMAP 13.0.14, 11.5.2;
   SPEC §14 "The image"). The image is distroless (`cc`, Debian 12), built in two stages with the pinned Rust, both
@@ -397,6 +401,33 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Changed
 
+- A database whose file is moved, removed, replaced, cut or grown while it is open is not written any more (ROADMAP
+  13.0.26; SPEC §4.5.3). An `Fsync` write, a commit, a schema change and a compaction fail with `ErrorCode::Conflict` (the path
+  names no file, or another one) or `ErrorCode::Corrupt` (the file does not end where its frames do), and so does
+  `Db::close`; `persia-server` answers `ABORTED` with `PERSIA_CONFLICT`, or `DATA_LOSS` with `PERSIA_CORRUPT`, and exits with
+  status 1. Until now such writes were acknowledged into a file that no path named, and were gone with it. Nothing is
+  poisoned: reads go on, `/livez` and `/readyz` stay 200, and writing goes on once the file is back. `Buffered` and
+  `Async` writes are checked at the next commit. `put_blob` checks the blob pack the same way, and the database's file
+  before the first blob creates the pack; a pack that someone put at its path before is a `Conflict` and is left alone
+  (it was `Io`, and poisoned the pack). This also refuses writes
+  after the directory of an open database was renamed, or the process changed its root: the path of the open names
+  nothing then.
+- A compaction of a container that its path no longer names fails as `container::Error::Moved` (was
+  `Error::InvalidInput`); `persia_engine`'s `Database::compact`, which `persia compact` uses, fails before it writes
+  its copy (ROADMAP 13.0.26). A compaction whose
+  rename reports an error, though the path does not name the old file any more, stops the writer until the database is
+  opened again (SPEC §4.6): it went on writing the old file, which nothing named. `persia-storage` and `persia-blob`
+  have new error variants:
+  `container::Error::Moved` and `LengthChanged`, `persia_blob::Error::PackMoved`; and `Container::check_unchanged`.
+- A blob pack or a database file that was cut from outside reads as `Corrupt` everywhere (ROADMAP 13.0.33; SPEC §9.3):
+  `get_blob` of a blob whose bytes are gone was `ErrorCode::Io`, and is `ErrorCode::Corrupt`; `GetBlob` of
+  `persia-server` answered `INTERNAL` with `PERSIA_IO`, and answers `DATA_LOSS` with `PERSIA_CORRUPT`, as `Get` and
+  `Search` do.
+- `put_blob`, and `PutBlob` of `persia-server`, write nothing to a pack that was cut or grown from outside and fail as
+  `Corrupt` (ROADMAP 13.0.33; SPEC §9.3). They answered OK, and the next open refused the whole pack.
+- `persia-server` is neither ready nor alive once its blob pack stopped being written (ROADMAP 13.0.33; SPEC §12.2
+  "Health"): a refused write of the pack fails every later `PutBlob` until a restart, while the other calls are
+  served. SPEC §9.3 now states when the pack stops being written, and what goes on.
 - `persia-server` refuses a request over HTTP/2 that is no health check and has not gRPC's content type (ROADMAP
   13.0.11; SPEC §12.2 "Health", ADR-0080 item 8): HTTP status 415, with no gRPC status and no request id. The
   content type is `application/grpc`, in any case, alone or followed by `+` or `;`. Until now the transport's

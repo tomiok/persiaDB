@@ -1327,6 +1327,12 @@ fn is_corruption_is_true_for_corrupt_only() {
             },
             false,
         ),
+        (
+            Error::PackMoved {
+                path: "app.persia.blobs".into(),
+            },
+            false,
+        ),
         // An empty file is not a container: corruption, as the container classifies it.
         (
             Error::Container(
@@ -1378,6 +1384,8 @@ fn is_corruption_is_true_for_corrupt_only() {
             Error::ResumeUnchecked | Error::BlobSizeMismatch { .. } => "resume checks",
             // -- reader leases (9.2.16) --
             Error::LeaseContended { .. } | Error::Container(_) => "reader leases",
+            // -- a pack changed from outside (13.0.26) --
+            Error::PackMoved { .. } => "changed outside",
             // -- caller references (10.1.33) --
             Error::BlobRefMismatch { .. } => "caller references",
             Error::BlobNotFound { .. }

@@ -67,8 +67,9 @@ pub(crate) struct Node {
     /// stream's next message. Never a job's bound. `None` times nothing, and makes no timer: a unit test's runtime
     /// may have no clock.
     request_timeout: Option<Duration>,
-    /// Whether a call was answered `Poisoned` (SPEC §12.2 "Health"; ROADMAP 13.0.19): a poisoned writer needs a
-    /// restart, so from the first such answer on the node is not ready, and stays so. Never unset.
+    /// Whether the database was seen poisoned (SPEC §12.2 "Health"; ROADMAP 13.0.19, 13.0.46), by a health check that
+    /// asked it or by a call that failed with `Poisoned`: a poisoned writer needs a restart, so from then on the
+    /// node is not ready, and stays so, also once its close took the database. Never unset.
     poisoned: AtomicBool,
 }
 
@@ -206,21 +207,35 @@ impl Node {
         self.gate.available_permits()
     }
 
-    /// Whether the process is worth keeping (SPEC §12.2 "Health"; ROADMAP 13.0.43): no call was answered
-    /// `Poisoned`. A poisoned writer needs a restart, which an orchestrator makes on a failed liveness check. What
+    /// Whether the process is worth keeping (SPEC §12.2 "Health"; ROADMAP 13.0.43): the database is not poisoned. A
+    /// poisoned writer needs a restart, which an orchestrator makes on a failed liveness check. What
     /// `/livez` reports: a node that is starting or stopping is alive.
     pub(crate) fn is_alive(&self) -> bool {
-        !self.poisoned.load(Ordering::Relaxed)
+        !self.is_poisoned()
     }
 
-    /// Whether the node serves calls (SPEC §12.2 "Health"): its database is open, the stop has not begun, and no
-    /// call was answered `Poisoned`. What `/readyz` reports.
+    /// Asks the database whether it is poisoned, and keeps a yes. A write that failed answers with its own code and a
+    /// background commit answers nobody, so the node cannot learn it from its calls alone (ROADMAP 13.0.46). The
+    /// question waits for no write (`AsyncDb::is_poisoned`), and the phase's lock for no job.
+    fn is_poisoned(&self) -> bool {
+        let poisoned = match &*self.phase.read().unwrap_or_else(PoisonError::into_inner) {
+            Phase::Ready(db) | Phase::Stopping(db) => db.is_poisoned(),
+            Phase::Opening | Phase::Closing => false,
+        };
+        if poisoned {
+            self.note(persia::ErrorCode::Poisoned);
+        }
+        self.poisoned.load(Ordering::Relaxed)
+    }
+
+    /// Whether the node serves calls (SPEC §12.2 "Health"): its database is open, the stop has not begun, and
+    /// the database is not poisoned. What `/readyz` reports.
     pub(crate) fn is_ready(&self) -> bool {
         let serving = matches!(
             *self.phase.read().unwrap_or_else(PoisonError::into_inner),
             Phase::Ready(_)
         );
-        serving && !self.poisoned.load(Ordering::Relaxed)
+        serving && !self.is_poisoned()
     }
 
     /// The status of a failed embedded call ([`status::from_error`]), which also notes a `Poisoned` failure: the
@@ -323,6 +338,8 @@ impl Node {
         self.stop();
         // The gate is never closed, so the permits are had; without them the close goes on as it did.
         let idle = self.gate.acquire_many(self.write_permits).await;
+        // Before the database goes: what it says now is the node's answer until the process ends.
+        self.is_poisoned();
         let taken = {
             let mut phase = self.phase.write().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *phase, Phase::Closing)
@@ -2809,7 +2826,8 @@ mod tests {
         assert_eq!(Node::opening(1).request_timeout, None);
     }
     /// SPEC §12.2 "Health" (ROADMAP 13.0.9, 13.0.19): a node is ready only while its database is open, the stop
-    /// has not begun, and no call was answered `Poisoned`; a poisoned node stays not ready.
+    /// has not begun, and no call was answered `Poisoned`; a poisoned node stays not ready. That it asks its database
+    /// is the system tests' (`resources`), on a database that a real fault poisoned.
     #[test]
     fn a_node_is_ready_only_while_it_serves_and_was_never_poisoned() {
         use persia::ErrorCode;

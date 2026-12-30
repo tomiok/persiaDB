@@ -3,6 +3,7 @@
 # private keys are public, in this repository, and no server outside the tests may ever use them.
 #
 #   bash generate.sh        # needs openssl 3; replaces every .pem and .key here
+#   bash generate.sh worst  # replaces the three test-worst files only, which share nothing with the others
 #
 # P-256 keys in PKCS#8, valid for 100 years, so no test fails for a date. The exceptions, each for one test:
 # test-expired-client was valid for one day of 2020 and test-future-client will be for one day of 2120 (a
@@ -51,6 +52,32 @@ dated() { # dated NAME SUBJECT CA EXTENSIONS START END: a leaf valid from START 
 }
 server=$'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1'
 client=$'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth'
+# The worst chain the server's limit of 2 intermediates admits (SPEC §12.3; ROADMAP 13.0.56): test-worst-ca holds two
+# CAs of one name with P-384 keys, as during a rotation, and test-worst-chain a client's certificate and two
+# intermediates with keys of their own, all three issued in that name and by neither CA, so the library tries every
+# order of them under each CA. Nothing here chains to test-ca.
+worst() {
+    local name="/CN=Persia DB TEST CA with a P-384 key (not a real CA)" n
+    for n in 1 2; do
+        openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "worst-ca$n.key"
+        openssl req -x509 -new -key "worst-ca$n.key" -sha384 -days "$days" -subj "$name" \
+            -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -out "worst-ca$n.pem"
+        ca "worst-i$n" "$name"
+    done
+    ca worst-stranger "$name"
+    leaf test-worst-chain "/CN=Persia DB TEST client of no CA" worst-stranger "$client"
+    cat worst-ca1.pem worst-ca2.pem >test-worst-ca.pem
+    cat worst-i1.pem worst-i2.pem >>test-worst-chain.pem
+    rm -f worst-*
+    note test-worst-ca.pem "CA CERTIFICATES"
+    note test-worst-chain.pem "CERTIFICATE CHAIN"
+    note test-worst-chain.key "PRIVATE KEY"
+}
+if [ "${1:-}" = worst ]; then
+    worst
+    exit
+fi
 ca test-ca "/CN=Persia DB TEST CA (not a real CA)"
 ca test-other-ca "/CN=Persia DB TEST other CA (not a real CA)"
 leaf test-server "/CN=Persia DB TEST server" test-ca "$server"
@@ -77,3 +104,4 @@ for name in test-server test-rsa-server test-client test-other-client test-expir
     note "$name.key" "PRIVATE KEY"
 done
 note test-server-sec1.key "PRIVATE KEY"
+worst

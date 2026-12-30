@@ -436,6 +436,7 @@ fn a_crash_at_any_write_of_a_merge_commit_gives_the_old_or_the_new_manifest() {
                 );
                 assert_eq!(db.seq(), pre_seq, "{ctx}");
                 assert_eq!(observed(&db.snapshot()), full, "{ctx}");
+                assert!(db.is_poisoned(), "{ctx}: with no further call");
                 // Poisoned: every later write, commit and merge.
                 file.set_fault(None);
                 for later in [

@@ -18,7 +18,7 @@ use super::*;
 
 /// What is known of a collection name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Known {
+pub(super) enum Known {
     /// Its create was answered.
     Present,
     /// Its drop was answered.
@@ -30,7 +30,7 @@ enum Known {
 
 /// A write of documents that was sent and never answered: the kill came first.
 #[derive(Debug)]
-enum Doubt {
+pub(super) enum Doubt {
     /// A `Delete`: the document is as it was, or gone.
     Delete(Place),
     /// A `Put` stream: its documents in the order sent, each with its version. The server put a prefix of them.
@@ -53,8 +53,8 @@ struct Tally {
 
 /// What the answers so far say the database holds.
 #[derive(Debug, Default)]
-struct Model {
-    names: BTreeMap<String, Known>,
+pub(super) struct Model {
+    pub(super) names: BTreeMap<String, Known>,
     /// The largest `manifest_seq` any response carried.
     newest: u64,
     /// Every document a stream held, with the version the answers leave it at: none once its `Delete` was answered.
@@ -68,12 +68,12 @@ struct Model {
 }
 
 impl Model {
-    fn seen(&mut self, seq: u64) {
+    pub(super) fn seen(&mut self, seq: u64) {
         self.newest = self.newest.max(seq);
     }
 
     /// Compares a listing and its `manifest_seq` with the model, and settles the names in doubt.
-    fn check(&mut self, listed: &[String], seq: u64, context: &str) {
+    pub(super) fn check(&mut self, listed: &[String], seq: u64, context: &str) {
         assert_sorted_and_unique(listed, context);
         assert!(
             seq >= self.newest,
@@ -104,7 +104,7 @@ impl Model {
     }
 
     /// A client sends a write of documents: until the answer, the model holds it as in doubt.
-    fn sending(&mut self, client: u64, doubt: Doubt) {
+    pub(super) fn sending(&mut self, client: u64, doubt: Doubt) {
         if let Doubt::Stream(documents) = &doubt {
             for (place, _) in documents {
                 self.documents.entry(place.clone()).or_insert(None);
@@ -114,7 +114,7 @@ impl Model {
     }
 
     /// The write that `client` sent was answered: every document of the stream is put, or the document is deleted.
-    fn answered(&mut self, client: u64) {
+    pub(super) fn answered(&mut self, client: u64) {
         match self.in_doubt.remove(&client) {
             Some(Doubt::Stream(documents)) => {
                 self.tally.streams += 1;
@@ -130,15 +130,25 @@ impl Model {
         }
     }
 
+    /// The write that `client` sent was refused: the first `count` documents of its stream are put, and a delete is not
+    /// made.
+    pub(super) fn refused(&mut self, client: u64, count: usize) {
+        if let Some(Doubt::Stream(documents)) = self.in_doubt.remove(&client) {
+            for (place, version) in documents.into_iter().take(count) {
+                self.documents.insert(place, Some(version));
+            }
+        }
+    }
+
     /// The text that the answers leave at `place`, as `Get` returns it.
-    fn text(&self, place: &Place) -> Option<String> {
+    pub(super) fn text(&self, place: &Place) -> Option<String> {
         let version = self.documents.get(place).copied().flatten()?;
         Some(at_version(&place.1, version))
     }
 
     /// The documents to ask a new server for: every one a stream held, in the collections that are `listed`. A
     /// collection that is not listed was dropped, and its documents went with it.
-    fn places(&mut self, listed: &[String]) -> Vec<Place> {
+    pub(super) fn places(&mut self, listed: &[String]) -> Vec<Place> {
         let is_listed = |collection: &String| listed.binary_search(collection).is_ok();
         self.documents
             .retain(|(collection, _), _| is_listed(collection));
@@ -167,7 +177,7 @@ impl Model {
 
     /// Compares what a server that just started reads, `found` for every place of [`Model::places`], with the
     /// model, and settles the writes in doubt.
-    fn settle(&mut self, found: &BTreeMap<Place, Option<String>>, context: &str) {
+    pub(super) fn settle(&mut self, found: &BTreeMap<Place, Option<String>>, context: &str) {
         for doubt in std::mem::take(&mut self.in_doubt).into_values() {
             match doubt {
                 Doubt::Stream(documents) => self.settle_stream(&documents, found, context),
@@ -198,8 +208,13 @@ impl Model {
         }
     }
 
+    /// A `Get` was compared, for the report.
+    pub(super) fn compared(&mut self) {
+        self.tally.gets += 1;
+    }
+
     /// What the scenario did with documents, for its report.
-    fn report(&self) -> String {
+    pub(super) fn report(&self) -> String {
         let tally = &self.tally;
         // A round with no committing call that found no collection created one, named for it.
         let made = |name: &&String| name.ends_with("home");
@@ -579,7 +594,7 @@ async fn client(addr: SocketAddr, rng: Rng, me: u64, round: Arc<Round>) {
 
 /// The call that found the server gone. No call of this scenario is one the service refuses, so a status the
 /// service made is a failure.
-fn gone(status: &Status, context: &str) {
+pub(super) fn gone(status: &Status, context: &str) {
     assert!(
         !answered(status),
         "{context}: the service refused a call: {status:?}"
@@ -589,7 +604,11 @@ fn gone(status: &Status, context: &str) {
 /// What a server that just started holds, read through one connection that is closed again: its listing and its
 /// seq, compared with the model, and then every document of the model, which settles the writes in doubt. Returns
 /// the listing and the seq.
-fn recovered(server: &Server, model: &Mutex<Model>, context: &str) -> (Vec<String>, u64) {
+pub(super) fn recovered(
+    server: &Server,
+    model: &Mutex<Model>,
+    context: &str,
+) -> (Vec<String>, u64) {
     let runtime = support::Runtime::new();
     let mut client = runtime.client(server.addr);
     let listed = runtime
@@ -889,7 +908,7 @@ impl Blobs {
 }
 
 /// The text of the document `id` that names the blob `reference`: no field, and the `blob` object of SPEC §6.4.1.
-fn naming(id: &str, reference: &proto::BlobRef) -> String {
+pub(super) fn naming(id: &str, reference: &proto::BlobRef) -> String {
     let entries: Vec<String> = reference
         .user_meta
         .iter()
@@ -908,7 +927,7 @@ fn naming(id: &str, reference: &proto::BlobRef) -> String {
 
 /// The reference that a document a search or a `Get` returned names: its `blob` object (SPEC §6.4.1 "Output").
 #[track_caller]
-fn named_by(document: &Value) -> proto::BlobRef {
+pub(super) fn named_by(document: &Value) -> proto::BlobRef {
     let blob = document.get("blob").unwrap().as_object().unwrap();
     let entry = |(key, value): (&String, &Value)| proto::MetaEntry {
         key: key.clone(),

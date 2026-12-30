@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use persia_blob::PackStore;
+use persia_blob::pack::PackPoisoned;
 use persia_engine::db::{DatabaseReader, ReadOnlyDatabase, Snapshot, create_parent_dirs};
 use persia_engine::segment::BlockCache;
 use persia_engine::wal::Durability;
@@ -38,6 +39,8 @@ enum Mode {
         writer: Mutex<Option<Box<Writer>>>,
         /// `None` once closed.
         reads: RwLock<Option<ReadSide>>,
+        /// Whether either file stopped being written, for who asks without a lock.
+        stopped: Stopped,
         /// How writes and the close reach the maintenance thread (ADR-0064).
         signals: Signals,
         /// The maintenance thread; `None` before it starts and once the close took it.
@@ -45,6 +48,24 @@ enum Mode {
     },
     /// A reader beside whoever writes the file. `None` once closed; a refresh takes the write lock.
     ReadOnly(RwLock<Option<Box<ReadOnlyBlobDatabase>>>),
+}
+
+/// Whether a read-write database stopped writing (SPEC §8.4 "Whether the writer stopped"), read without the writer
+/// mutex, which a commit holds for as long as it runs.
+struct Stopped {
+    /// The engine's database is poisoned: noted when a call that had the writer ends, before it gives the mutex back.
+    database: AtomicBool,
+    /// The blob pack is.
+    pack: PackPoisoned,
+}
+
+impl Stopped {
+    /// Notes the state `db` is in, after a call that may have written.
+    fn note(&self, db: &Writer) {
+        if db.log().is_poisoned() {
+            self.database.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// The state every handle of one open database shares.
@@ -285,7 +306,9 @@ impl Db {
     /// flight and releases the writer lock, so the next open succeeds at once (ADR-0064). It waits for that without
     /// limit, behind a write another thread is making and behind a blob upload in flight (whose bytes are stored
     /// before its document takes the writer). Returns the first error: the first failure of a background
-    /// commit or merge since the open, else the final commit's. The database is closed either way, and every
+    /// commit or merge since the open, else the final commit's. One that was refused because the file was
+    /// changed from outside does not count: the final commit asks about the file again (SPEC §4.5.3). The database is
+    /// closed either way, and every
     /// handle on it fails with [`ErrorCode::Closed`] from then on.
     ///
     /// Dropping a `Db` makes the same request but waits at most 5 seconds and cannot report an error (it is
@@ -308,7 +331,9 @@ impl Db {
     /// # Errors
     /// [`ErrorCode::Poisoned`] if a write had failed and stopped the writer, or a thread panicked while it wrote
     /// (nothing more was committed); otherwise as a background commit or the final commit failed:
-    /// [`ErrorCode::Io`], [`ErrorCode::Corrupt`].
+    /// [`ErrorCode::Io`], [`ErrorCode::Corrupt`], and [`ErrorCode::Conflict`] if the path no longer names the file that is
+    /// open: what `Fsync` writes acknowledged is in that file, wherever it was moved, and lost if it was removed (SPEC
+    /// §4.5.3).
     pub fn close(self) -> Result<()> {
         self.inner.shut_down(None)
     }
@@ -358,6 +383,32 @@ impl Db {
     /// [`ErrorCode::Closed`].
     pub fn committed_seq(&self) -> Result<u64> {
         self.inner.committed_seq()
+    }
+
+    /// Whether the database stopped writing until it is opened again (SPEC §8.4): a write, sync or commit of the database
+    /// or of its blob pack failed, or a write panicked. The call that failed said so with its own error (an
+    /// [`ErrorCode::Io`], say); writes of the file that failed answer [`ErrorCode::Poisoned`] from then on, and reads go
+    /// on. Close the database and open it again: recovery decides what survived. A write refused because the file was moved,
+    /// removed, replaced or cut from outside (SPEC §4.5.3) failed nothing, and does not count.
+    ///
+    /// True before the call that failed returns, and also after a background commit or merge that failed, which no
+    /// call reports before [`Db::close`]: a program that writes rarely, or a health check, can ask here. False on a
+    /// read-only database. It takes no lock and does no I/O, so it never waits, also beside a commit that runs.
+    ///
+    /// ```
+    /// use persia::Document;
+    ///
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {}}"#)?;
+    /// notes.put(&Document::new("a"))?;
+    /// assert!(!db.is_poisoned()); // every write so far was made
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn is_poisoned(&self) -> bool {
+        self.inner.is_poisoned()
     }
 
     /// Test hook: `f` on the writer (the engine's database with its pack) under the writer mutex, as a write runs:
@@ -538,7 +589,12 @@ impl Inner {
                 drop(closed);
                 Ok(())
             }
-            Mode::ReadWrite { writer, reads, .. } => {
+            Mode::ReadWrite {
+                writer,
+                reads,
+                stopped,
+                ..
+            } => {
                 let (mut writer, panicked) = match writer.lock() {
                     Ok(guard) => (guard, false),
                     Err(poisoned) => (poisoned.into_inner(), true),
@@ -549,6 +605,7 @@ impl Inner {
                     (Some(_), true) => Err(Error::writer_panicked()),
                     (Some(db), false) => {
                         let committed = db.commit().map(drop).map_err(Error::wrap);
+                        stopped.note(db);
                         // Nothing a merge in flight did is committed after this (SPEC §8.5).
                         db.log_mut().cancel_merges();
                         committed
@@ -575,12 +632,17 @@ impl Inner {
     /// `f` on the writer under the writer mutex, for the maintenance thread: it runs after the close too (its last
     /// round), so the closed flag is not checked.
     pub(crate) fn with_writer<T>(&self, f: impl FnOnce(&mut Writer) -> Result<T>) -> Result<T> {
-        let Mode::ReadWrite { writer, .. } = &self.mode else {
+        let Mode::ReadWrite {
+            writer, stopped, ..
+        } = &self.mode
+        else {
             return Err(Error::read_only("maintain"));
         };
         let mut guard = writer.lock().map_err(|_| Error::writer_panicked())?;
         let db = guard.as_mut().ok_or_else(Error::closed)?;
-        f(db)
+        let result = f(db);
+        stopped.note(db);
+        result
     }
 }
 
@@ -603,6 +665,21 @@ impl Inner {
     /// [`Db::committed_seq`]: the `seq` of the published snapshot's manifest (SPEC §8.4). No writer mutex, no I/O.
     pub(crate) fn committed_seq(&self) -> Result<u64> {
         Ok(self.snapshot()?.seq())
+    }
+
+    /// [`Db::is_poisoned`]. A write that panicked poisoned the mutex itself, which `is_poisoned` of it tells without
+    /// taking it.
+    pub(crate) fn is_poisoned(&self) -> bool {
+        match &self.mode {
+            Mode::ReadWrite {
+                writer, stopped, ..
+            } => {
+                stopped.database.load(Ordering::Acquire)
+                    || stopped.pack.get()
+                    || writer.is_poisoned()
+            }
+            Mode::ReadOnly(_) => false,
+        }
     }
 
     /// [`Db::block_cache_stats`].
@@ -763,7 +840,10 @@ impl Inner {
     ) -> Result<T> {
         self.check_open()?;
         let Mode::ReadWrite {
-            writer, signals, ..
+            writer,
+            signals,
+            stopped,
+            ..
         } = &self.mode
         else {
             return Err(Error::read_only(what));
@@ -771,6 +851,7 @@ impl Inner {
         let mut guard = writer.lock().map_err(|_| Error::writer_panicked())?;
         let db = guard.as_mut().ok_or_else(Error::closed)?;
         let result = f(db);
+        stopped.note(db);
         drop(guard);
         // Even a write that failed may have logged something: the next rounds look.
         signals.wrote();
@@ -983,8 +1064,13 @@ fn read_write(db: Writer, options: &OpenOptions) -> Mode {
         reader: db.log().reader(),
         blobs: db.blobs().clone(),
     };
+    let stopped = Stopped {
+        database: AtomicBool::new(false),
+        pack: db.blobs().store().poisoned(),
+    };
     Mode::ReadWrite {
         writer: Mutex::new(Some(Box::new(db))),
+        stopped,
         reads: RwLock::new(Some(reads)),
         signals: Signals::new(options.hold_maintenance),
         thread: Mutex::new(None),

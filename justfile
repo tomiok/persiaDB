@@ -50,6 +50,12 @@ test:
 test-slow:
     PROPTEST_CASES=10000 cargo test --workspace --features slow --release
 
+# The server's suite as the nightly runs it: optimized, with its slow tests (ROADMAP 13.0.57). For a change of
+# persia-server, before its pull request: CI tests a pull request in a debug build only, where a test that needs a
+# call to last can pass and fail the nightly
+server-release:
+    cargo test -p persia-server --features slow --release --no-fail-fast
+
 # Dependency direction/allowlist, script tests, PROGRESS.md and fixture freshness, `just miri` filters, the `test-hooks`
 # suites `test` names (ROADMAP 0.6.15), the Unicode tables a build may analyze with (ROADMAP 10.5.13), the public-API
 # snapshot and every public item's doctest (ROADMAP 10.3.1)

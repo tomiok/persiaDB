@@ -7,7 +7,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use bytes::Bytes;
@@ -136,11 +136,44 @@ enum Poison {
     Unknown(BlobId),
 }
 
+/// Whether a pack stopped writing ([`PackStore::is_poisoned`]), read without the store: it outlives a store that is
+/// being closed, and asking takes no lock.
+///
+/// ```
+/// # use persia_blob::pack::PackStore;
+/// # if cfg!(miri) { return Ok(()); } // a real path: Miri's isolation has no filesystem
+/// # let dir = tempfile::tempdir()?;
+/// let store = PackStore::open(dir.path().join("app.persia.blobs"), [7; 16])?; // no blob yet, no file
+/// let poisoned = store.poisoned();
+/// drop(store);
+/// assert!(!poisoned.get());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct PackPoisoned(Arc<AtomicBool>);
+
+impl PackPoisoned {
+    /// Whether the pack stopped writing; once true, it stays so.
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// The writer's own state, behind the writer mutex that serializes every write: held across a bind's appends and
 /// syncs, while readers go on under the `RwLock`'s read side.
 #[derive(Debug, Default)]
 struct WriterState {
     poison: Option<Poison>,
+    /// `poison.is_some()`, for who asks without the mutex.
+    poisoned: PackPoisoned,
+}
+
+impl WriterState {
+    /// Stops the handle from writing: the only place that does.
+    fn stop(&mut self, why: Poison) {
+        self.poison = Some(why);
+        self.poisoned.0.store(true, Ordering::Release);
+    }
 }
 
 /// The local blob store: the pack file `<name>.persia.blobs` (SPEC §9.3, ADR-0049).
@@ -148,8 +181,9 @@ struct WriterState {
 /// A blob is durable when [`BlobStore::bind`] returns [`BindOutcome::Bound`]: its `BlobIndex` frame is synced, then
 /// the superblock slot that covers it (SPEC §18.9, decided per blob). The pack is created by the first
 /// [`stage_chunk`](BlobStore::stage_chunk) or `bind`, durably (file, then directory), and a database that never
-/// stored a blob has none. Any failed write or sync stops the handle from writing ([`Error::PackPoisoned`]); reopen
-/// it, and its recovery decides what survived.
+/// stored a blob has none. A failed write or sync of the pack stops the handle from writing
+/// ([`Error::PackPoisoned`]); reopen it, and its recovery decides what survived. One of the temporary file that a
+/// creation or a rewrite makes first does not: the pack is as it was, and the call can be repeated.
 ///
 /// ```
 /// use persia_blob::pack::{PackMode, PackStore, pack_path};
@@ -187,6 +221,8 @@ pub struct PackStore<F: ContainerFile = File> {
     db_uuid: [u8; 16],
     recovery: PackRecovery,
     writer: Mutex<WriterState>,
+    /// The writer's `poisoned`, shared.
+    poisoned: PackPoisoned,
     inner: RwLock<Inner<F>>,
     /// The writer lock beside the pack, `<name>.persia.blobs.lock`, held for a read-write handle's life (ROADMAP
     /// 9.2.7, 9.2.15); `None` for a read-only handle. The last field, so it drops last: the pack file and everything
@@ -297,13 +333,15 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             None => (None, PackRecovery::default()),
         };
         recovery.swept = swept;
+        let writer = WriterState::default();
         Ok(Self {
             vfs,
             path,
             mode,
             db_uuid,
             recovery,
-            writer: Mutex::new(WriterState::default()),
+            poisoned: writer.poisoned.clone(),
+            writer: Mutex::new(writer),
             inner: RwLock::new(Inner {
                 pack,
                 staged: HashMap::new(),
@@ -386,9 +424,15 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             .map_or_default(|p| p.index.keys().copied().collect())
     }
 
-    /// Whether a failed write or sync stopped this handle from writing (SPEC §4.5): reopen to recover.
+    /// Whether a failed write or sync stopped this handle from writing (SPEC §4.5, §9.3): reopen to recover. Waits for no
+    /// write that runs.
     pub fn is_poisoned(&self) -> bool {
-        self.lock_writer().poison.is_some()
+        self.poisoned.get()
+    }
+
+    /// [`PackStore::is_poisoned`], for who asks without this store, or once it is closed.
+    pub fn poisoned(&self) -> PackPoisoned {
+        self.poisoned.clone()
     }
 
     fn lock_writer(&self) -> MutexGuard<'_, WriterState> {
@@ -440,7 +484,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             }
             Err(Created::NoPack(e)) => Err(e),
             Err(Created::MaybePack(e)) => {
-                w.poison = Some(Poison::NotBound);
+                w.stop(Poison::NotBound);
                 Err(e)
             }
         }
@@ -450,9 +494,10 @@ impl<F: ContainerFile + 'static> PackStore<F> {
 /// Why [`create_pack`] failed: before any pack existed at the name, or after (or beside) one.
 #[derive(Debug)]
 enum Created {
-    /// No pack was linked to the name, and the temporary name was removed (or its removal reported).
+    /// This handle linked no pack to the name, and the temporary name was removed (or its removal reported): the
+    /// handle goes on, and its next append tries again.
     NoPack(Error),
-    /// The link succeeded and a later step failed, or another pack already held the name: the handle stops writing,
+    /// The link succeeded and a later step failed, or the link failed and may have happened: the handle stops writing,
     /// and a reopen finds what the path holds.
     MaybePack(Error),
 }
@@ -502,13 +547,19 @@ fn create_pack<F: ContainerFile>(
     // A crash before the link leaves only the temporary file (no pack); after it, a complete empty pack.
     let linked = written.and_then(|()| {
         vfs.hard_link(&temp, path).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                // Something else put a file there although this handle holds the writer lock: not a pack writer of
-                // this version (ROADMAP 9.2.15). The handle stops writing; a reopen finds what the path holds.
-                Created::MaybePack(io_err("link: a pack already exists at the path")(e))
-            } else {
-                Created::NoPack(io_err("link")(e))
+            // A link that reports an error may have happened: a network file system loses the answer, or repeats the
+            // link and finds the name taken by it. Only a name seen not to be this file tells that it did not.
+            if !matches!(vfs.same_file(&file, path), Ok(false)) {
+                return Created::MaybePack(io_err("link")(e));
             }
+            // This handle holds the writer lock, so no pack writer of this version put a file there (ROADMAP 9.2.15):
+            // someone changed files from outside, and nothing of this handle was written (SPEC §9.3).
+            Created::NoPack(match e.kind() {
+                io::ErrorKind::AlreadyExists => Error::PackMoved {
+                    path: path.to_owned(),
+                },
+                _ => io_err("link")(e),
+            })
         })
     });
     // One directory sync covers the link and the removal, and runs even if the removal failed.
@@ -543,6 +594,17 @@ pub(super) fn random_u128() -> u128 {
 
 fn io_err(op: &'static str) -> impl FnOnce(io::Error) -> Error {
     move |source| Error::PackIo { op, source }
+}
+
+/// The error of a read of the frame at `offset`, which the pack holds: a file that ends before it was cut from outside,
+/// which is corruption and not a failed device (SPEC §9.3).
+fn read_err(offset: u64) -> impl FnOnce(io::Error) -> Error {
+    move |source| match source.kind() {
+        io::ErrorKind::UnexpectedEof => {
+            corrupt_at("the pack file ends before a frame it holds", offset)
+        }
+        _ => io_err("read")(source),
+    }
 }
 
 impl<F: ContainerFile> Pack<F> {
@@ -582,7 +644,7 @@ impl<F: ContainerFile> Pack<F> {
         buf.resize(len, 0);
         self.file
             .read_exact_at(&mut buf, offset)
-            .map_err(io_err("read"))?;
+            .map_err(read_err(offset))?;
         Ok(ByteSource::with_base_offset(buf.into(), offset))
     }
 
@@ -655,8 +717,22 @@ impl<F: ContainerFile> Pack<F> {
             .ok_or_else(|| corrupt_at("a frame too large to read", offset))?;
         self.file
             .read_exact_at(buf, offset)
-            .map_err(io_err("read"))?;
+            .map_err(read_err(offset))?;
         Ok(FrameBytes::Read(buf))
+    }
+
+    /// Fails if the file does not end where this pack's frames do, so if it was cut or grown from outside (SPEC §9.3):
+    /// asked before an append, which would leave a hole or a stranger's bytes below the next `log_end`.
+    fn check_length(&self) -> Result<()> {
+        let len = self.file.file_len().map_err(io_err("stat"))?;
+        if len == self.end {
+            Ok(())
+        } else {
+            Err(corrupt_at(
+                "the pack file does not end where its frames do: it was changed from outside",
+                self.end,
+            ))
+        }
     }
 
     /// The `frame_seq` of the next frame; never `u64::MAX` (SPEC §4.4).
@@ -667,6 +743,20 @@ impl<F: ContainerFile> Pack<F> {
             }),
             seq => Ok(seq),
         }
+    }
+}
+
+impl<F: ContainerFile + 'static> PackStore<F> {
+    /// Fails if the pack was moved, removed, replaced, cut or grown from outside (SPEC §9.3, §4.5.3): asked before an
+    /// append. Nothing was written, and the handle goes on.
+    fn check_file(&self, pack: &Pack<F>) -> Result<()> {
+        // An error of the look-up itself is no answer: the append meets the file system.
+        if matches!(self.vfs.same_file(&pack.file, &self.path), Ok(false)) {
+            return Err(Error::PackMoved {
+                path: self.path.clone(),
+            });
+        }
+        pack.check_length()
     }
 }
 
@@ -686,13 +776,14 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (offset, end, head) = {
             let inner = self.read();
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
+            self.check_file(pack)?;
             let (frame, head) = encode_chunk(pack.take_seq()?, upload_id, index, bytes)?;
             let offset = pack.end;
             let end = offset
                 .checked_add(u64_from_usize(frame.len()))
                 .ok_or_else(|| corrupt("the pack's offsets are exhausted"))?;
             if let Err(e) = pack.file.write_all_at(&frame, offset) {
-                w.poison = Some(Poison::NotBound);
+                w.stop(Poison::NotBound);
                 return Err(io_err("append")(e));
             }
             (offset, end, head)
@@ -754,6 +845,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (frame, log_end) = {
             let inner = self.read();
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
+            self.check_file(pack)?;
             prepare_index(pack, manifest, &chunks)?
         };
         let committed = {
@@ -764,7 +856,7 @@ impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
         let (sb, slot) = match committed {
             Ok(done) => done,
             Err(e) => {
-                w.poison = Some(if e.is_bind_outcome_unknown() {
+                w.stop(if e.is_bind_outcome_unknown() {
                     Poison::Unknown(blob_id)
                 } else {
                     Poison::NotBound

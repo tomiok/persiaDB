@@ -344,18 +344,21 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             let pack = inner.pack.as_ref().ok_or(Error::PackPoisoned)?;
             self.vfs.same_file(&pack.file, &self.path)
         };
-        let renamed = match same {
-            Ok(true) => self
-                .vfs
-                .rename(&written.temp, &self.path)
-                .map_err(io_err("rename")),
-            Ok(false) => Err(Error::PackIo {
-                op: "rename",
-                source: io::Error::other("the path no longer names this pack"),
+        let refused = match same {
+            Ok(true) => None,
+            Ok(false) => Some(Error::PackMoved {
+                path: self.path.clone(),
             }),
-            Err(e) => Err(io_err("stat")(e)),
+            Err(e) => Some(io_err("stat")(e)),
         };
-        if let Err(e) = renamed {
+        if let Some(refused) = refused {
+            // Nothing was renamed, so nothing is in doubt: the handle goes on (SPEC §9.3).
+            let temp = written.temp.clone();
+            drop(written);
+            return Err(self.discard(&temp, refused));
+        }
+        let renamed = self.vfs.rename(&written.temp, &self.path);
+        if let Err(e) = renamed.map_err(io_err("rename")) {
             // A rename that reported an error may still have happened: unless the path is seen to name this handle's
             // file, a blob bound into it would be lost at the next open, so the handle stops writing.
             let still_ours = {
@@ -367,7 +370,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
             };
             if !still_ours {
                 // The path may name the new file: the writer lock beside it is still this handle's (ROADMAP 9.2.15).
-                w.poison = Some(Poison::NotBound);
+                w.stop(Poison::NotBound);
                 return Err(e);
             }
             let temp = written.temp.clone();
@@ -398,7 +401,7 @@ impl<F: ContainerFile + 'static> PackStore<F> {
         if let Err(e) = synced {
             // SPEC §18.10 (b): a blob bound now could be lost with the rename by a crash while documents reference
             // it, so the handle stops writing, as after a container compaction (SPEC §4.6).
-            w.poison = Some(Poison::NotBound);
+            w.stop(Poison::NotBound);
             return Err(io_err("sync directory")(e));
         }
         Ok(())

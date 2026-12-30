@@ -35,10 +35,12 @@ mod pack_support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chain::chain;
 use gc_support::{Pins, data_of, put, read_all, stage};
+use pack_support::Lossy;
 use persia_blob::gc::{GcObject, Mark, Rewrite, Sweep, SweepOptions, SweepReport};
 use persia_blob::{
     BindOutcome, BlobId, BlobManifest, BlobStore, Error, PackMode, PackStore, read_chunk_checked,
@@ -51,6 +53,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
 const PACK: &str = "/db/app.persia.blobs";
+const ASIDE: &str = "/db/aside";
 /// The pack's writer lock file beside it (ROADMAP 9.2.15), created by the first read-write open.
 const LOCK: &str = "/db/app.persia.blobs.lock";
 
@@ -539,6 +542,35 @@ fn check_crashed(
     replaced
 }
 
+/// A rewrite that cannot look the pack's name up renames nothing (SPEC §9.3): the sweep fails, its temporary file is
+/// removed, and the pack is written on.
+#[test]
+fn a_rewrite_that_cannot_look_its_path_up_changes_nothing() {
+    let (fs, store, mark, blobs) = crash_fixture();
+    drop(store);
+    let blind = Arc::new(AtomicBool::new(false));
+    let vfs = Lossy {
+        fs: fs.clone(),
+        link: None,
+        blind: Arc::clone(&blind),
+    };
+    let store = pack_support::open_pack(Arc::new(vfs), PACK, PackMode::ReadWrite, [9; 16]).unwrap();
+    blind.store(true, Ordering::Relaxed);
+    let err = sweep(&store, &mark, &Pins::default(), 0.0).unwrap_err();
+    assert!(matches!(err, Error::PackIo { op: "stat", .. }), "{err:?}");
+    assert!(!store.is_poisoned());
+    only_the_pack(&fs);
+    for (data, m, _) in blobs.values() {
+        assert_eq!(&read_all(&store, m).unwrap(), data);
+    }
+    blind.store(false, Ordering::Relaxed);
+    let report = sweep(&store, &mark, &Pins::default(), 0.0).unwrap();
+    assert!(
+        matches!(report.rewrite, Some(Rewrite::Done { .. })),
+        "{report:?}"
+    );
+}
+
 fn crash_during_rewrite(seeds: u64) {
     let total = {
         let (fs, store, mark, _) = crash_fixture();
@@ -933,4 +965,31 @@ fn a_rewrite_keeps_the_writer_lock_through_the_swap() {
     drop(store);
     let reopened = open(&fs, PackMode::ReadWrite).unwrap();
     assert_eq!(read_all(&reopened, &kept).unwrap(), b"kept by the mark");
+}
+
+/// A rewrite of a pack that was moved away or replaced (SPEC §9.3, §4.5.3; ROADMAP 13.0.26) is refused at its rename, takes
+/// its copy away, leaves the file at the path alone and does not poison: nothing was renamed, so nothing is in doubt.
+#[test]
+fn a_rewrite_of_a_moved_pack_is_refused_and_does_not_poison() {
+    let (pack, aside) = (Path::new(PACK), Path::new(ASIDE));
+    for replaced in [false, true] {
+        let (fs, store, mark, blobs) = crash_fixture();
+        fs.rename(pack, aside).unwrap();
+        if replaced {
+            let other = fs.create_new(pack).unwrap();
+            other.write_all_at(b"another", 0).unwrap();
+        }
+        let files = fs.files();
+        let e = sweep(&store, &mark, &Pins::default(), 0.0).unwrap_err();
+        assert!(matches!(e, Error::PackMoved { .. }), "{e:?}");
+        assert!(!store.is_poisoned());
+        assert!(fs.files() == files, "the copy is gone, the rest as it was");
+        fs.rename(aside, pack).unwrap();
+        sweep(&store, &mark, &Pins::default(), 0.0).unwrap();
+        for (data, m, kept) in blobs.values() {
+            if *kept {
+                assert_eq!(&read_all(&store, m).unwrap(), data);
+            }
+        }
+    }
 }

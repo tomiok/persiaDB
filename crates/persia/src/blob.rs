@@ -7,8 +7,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use persia_blob::BlobRef;
+use persia_engine::db::DatabaseError;
 
 use crate::db::{Db, Inner};
+use crate::internal::blob::ReadAhead;
 use crate::internal::documents::{Blob as StoreBlob, Error as DocumentsError};
 use crate::internal::pins::Pins;
 use crate::{Error, ErrorCode, Result};
@@ -22,27 +24,41 @@ pub use put::{Blob, PutBlobOptions, ResumeToken};
 const WINDOW: u64 = 4 << 20;
 
 impl Inner {
-    /// Stores the bytes of `blob` (not [`Blob::Stored`]) in the store reads use, without the writer mutex, and pins
-    /// it until the returned pins drop.
+    /// Stores the bytes of `blob` (not [`Blob::Stored`]) in the store reads use, and pins it until the returned pins
+    /// drop. It takes the writer mutex only while there is no pack, and then for a check alone.
     pub(crate) fn store_blob(&self, blob: Blob<'_>) -> Result<(BlobRef, Pins)> {
         self.check_writable("store a blob")?;
-        let blob = blob.into_store()?;
-        self.with_blobs(|blobs| {
-            let stored = match blob {
-                StoreBlob::Reader(reader, options) => blobs.put_blob(reader, &options),
-                StoreBlob::Path(path, options) => match File::open(&path) {
-                    Ok(file) => blobs.put_blob(file, &options),
-                    Err(source) => return Err(Error::wrap(DocumentsError::Open { path, source })),
-                },
-                StoreBlob::Stored(blob_ref) => {
-                    return match blobs.pin_contained(&blob_ref).map_err(Error::wrap)? {
+        let (reader, options): (Box<dyn Read + '_>, _) = match blob.into_store()? {
+            StoreBlob::Reader(reader, options) => (Box::new(reader), options),
+            StoreBlob::Path(path, options) => match File::open(&path) {
+                Ok(file) => (Box::new(file), options),
+                Err(source) => return Err(Error::wrap(DocumentsError::Open { path, source })),
+            },
+            StoreBlob::Stored(blob_ref) => {
+                return self.with_blobs(|blobs| {
+                    match blobs.pin_contained(&blob_ref).map_err(Error::wrap)? {
                         Some(pins) => Ok((blob_ref, pins)),
                         None => Err(not_stored(&blob_ref)),
-                    };
-                }
-            };
-            stored.map_err(Error::wrap)
-        })
+                    }
+                });
+            }
+        };
+        // A pack cannot resume an upload: that is refused before a byte is read, and creates nothing.
+        if options.resume.is_some() || self.with_blobs(|blobs| Ok(blobs.store().exists()))? {
+            return self.with_blobs(|blobs| blobs.put_blob(reader, &options).map_err(Error::wrap));
+        }
+        // The first blob creates the pack beside the database's file, so the path must still name that file (SPEC §9.3,
+        // §4.5.3). Asked once the bytes before the first write are read: a slow reader would leave its whole time between
+        // the check and the write. And with no guard of the reads held, which a close waits for while it has the writer.
+        let ahead = self.with_blobs(|_| ReadAhead::of(reader, &options).map_err(Error::wrap))?;
+        self.with_writer(|db| {
+            // Its file is as its failed write left it: not to be told from one changed from outside.
+            if db.log().is_poisoned() {
+                return Err(Error::wrap(DatabaseError::Poisoned));
+            }
+            db.log().check_file().map_err(Error::wrap)
+        })?;
+        self.with_blobs(|blobs| blobs.put_blob(ahead, &options).map_err(Error::wrap))
     }
 }
 
@@ -118,9 +134,13 @@ impl Db {
     ///
     /// # Errors
     /// [`ErrorCode::InvalidArgument`] for options SPEC §9.1 refuses, or bytes that do not match `expected_id` or
-    /// `expected_size`; [`ErrorCode::Io`] when the reader or the pack fails; [`ErrorCode::Transient`] when the outcome
-    /// is unknown (storing again is safe: blobs are content-addressed); [`ErrorCode::ReadOnly`],
-    /// [`ErrorCode::Closed`].
+    /// `expected_size`; [`ErrorCode::Io`] when the reader or the pack fails; [`ErrorCode::Poisoned`] once a
+    /// failed write stopped the pack, until the database is opened again (documents are written as before);
+    /// [`ErrorCode::Corrupt`] when the pack was cut or grown from outside, and [`ErrorCode::Conflict`] when it was moved,
+    /// removed or replaced: nothing is written. The first blob of a database, which creates the pack, fails with the same
+    /// two for the database's own file (SPEC §4.5.3), and with [`ErrorCode::Poisoned`] once the database is poisoned;
+    /// [`ErrorCode::Transient`] when the outcome is unknown (storing again is safe: blobs are content-addressed);
+    /// [`ErrorCode::ReadOnly`], [`ErrorCode::Closed`].
     pub fn put_blob(&self, reader: impl Read, options: &PutBlobOptions) -> Result<BlobRef> {
         let (blob_ref, _pins) = self
             .inner

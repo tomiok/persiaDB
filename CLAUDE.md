@@ -73,6 +73,7 @@ bash scripts/semver.sh                       # cargo-semver-checks: persia's API
 just fuzz <target> [seconds]                 # dated nightly from .github/nightly-toolchain
 cargo bench -p persia-engine
 just miri                                    # Miri on persia-format and the engine's pure parsers (dated nightly)
+just server-release                          # persia-server's suite optimized, as the nightly runs it; before a PR that changes the server
 just integration                             # docker-compose: MinIO, fake-gcs, azurite
 just image                                   # build persia-server's image from the Dockerfile and test it (Docker; not in `just check`)
 cargo xtask progress --record                # regenerate PROGRESS.md + append today's snapshot

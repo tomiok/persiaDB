@@ -140,12 +140,16 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// ```
     ///
     /// # Errors
-    /// [`DatabaseError::Poisoned`]; [`DatabaseError::Container`] if the container was not opened from a path, or
-    /// the compaction fails. Before the rename, a failure leaves the old file and the database usable (a failed sync
-    /// of the old file excepted, which poisons it, SPEC §4.5); a failed directory sync after it
+    /// [`DatabaseError::Poisoned`]; [`DatabaseError::Container`] if the container was not opened from a path, its file
+    /// was changed from outside (SPEC §4.5.3), or the compaction fails. Before the rename, a failure leaves the old file
+    /// and the database usable (a failed sync of the old file excepted, which poisons it, SPEC §4.5). A rename that reports
+    /// an error poisons the database, unless the path is seen to name the old file still (SPEC §4.6). A failed directory sync
+    /// after it
     /// ([`container::Error::CompactedNotDurable`]) leaves the database on the new file, poisoned.
     pub fn compact(&mut self) -> Result<Compacted, DatabaseError> {
         self.usable()?;
+        // Before a copy is written that the rename would refuse.
+        self.check_file()?;
         let result = self.compact_once();
         let n = if result.is_ok() {
             &mut self.compactions.compacted
@@ -191,8 +195,8 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 let e = container::Error::CompactedNotDurable { relocation, source };
                 (again, Some(e))
             }
-            // The old file is in place: nothing the writer holds moved. A failed sync of it poisoned the container
-            // (SPEC §4.5), and so the database.
+            // Nothing the writer holds moved: it is on the old file. A failed sync of that, or a rename that may have
+            // happened, poisoned the container (SPEC §4.5, §4.6), and so the database.
             Err(e) => {
                 if self.wal.log().is_poisoned() {
                     self.poisoned = true;

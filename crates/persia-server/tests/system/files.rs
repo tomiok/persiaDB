@@ -115,38 +115,102 @@ fn a_path_that_is_no_database_exits_with_three_for_its_bytes_and_one_otherwise()
     Server::start(&at("whole.persia"), "whole").stop_cleanly("whole");
 }
 
-/// The file is removed while the server runs. The SPEC does not say what the server answers from then on
-/// (today it goes on writing to the file it holds, which no path names any more, and answers as before), so
-/// the calls are made and not judged. What the SPEC does say still holds: the server does not end by itself,
-/// and SIGTERM stops it. The test waits for that up to its own [`LIMIT`], which is not the stop bound of SPEC
-/// §14: that bound does not cover the close.
+/// The file is moved away, replaced or removed while the server runs (SPEC §4.5.3, §12.2 "Health"; ROADMAP 13.0.26). A
+/// write that promises to last is then `ABORTED` as `PERSIA_CONFLICT`, with nothing of the path, and its cause is logged
+/// under the call's id; reads go on; the node is not poisoned, so both health checks stay 200. A file moved back is
+/// written again and the stop is clean. Otherwise the close reports it: exit status 1, within the test's own [`LIMIT`].
 #[test]
-fn a_file_removed_under_the_server_does_not_hold_the_stop() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("app.persia");
-    let mut server = Server::start(&path, "removed");
-    {
-        let runtime = support::Runtime::new();
-        let mut client = runtime.client(server.addr);
-        runtime
-            .within(LIMIT, client.create_collection(named("a")))
-            .unwrap();
-        std::fs::remove_file(&path).unwrap();
-        // Each call ends, whatever it answers.
-        let _ = runtime.within(LIMIT, client.create_collection(named("b")));
-        let document = putting("a", vec![bare("after")]);
-        let _ = put(&runtime, &mut client, vec![document]);
-        let _ = runtime.within(LIMIT, client.commit(proto::CommitRequest {}));
-        let _ = runtime.within(LIMIT, client.list_collections(listing(0)));
-        let _ = runtime.within(LIMIT, client.stats(proto::StatsRequest {}));
+fn a_file_moved_replaced_or_removed_under_the_server_is_not_written() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Then {
+        Back,
+        Away,
+        Replaced,
+        Removed,
     }
-    assert!(server.is_running());
-    let (exit, log) = server.stop();
-    // 0 today; 1 would be a close that reports the file gone. Never a signal's death or a panic's 101.
-    assert!(matches!(exit.code(), Some(0 | 1)), "{exit}: {log}");
-    assert!(!log.contains("panicked"), "{log}");
-    // The client's connection ended with its runtime, before the signal: the stop did not need its bound.
-    assert!(!log.contains(CUT_AT_THE_BOUND), "{log}");
+    for then in [Then::Back, Then::Away, Then::Replaced, Then::Removed] {
+        let context = format!("{then:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let (path, aside) = (dir.path().join("app.persia"), dir.path().join("aside"));
+        let mut server = Server::start(&path, &context);
+        let mut failed = Vec::new();
+        {
+            let runtime = support::Runtime::new();
+            let mut client = runtime.client(server.addr);
+            runtime
+                .within(LIMIT, client.create_collection(named("a")))
+                .unwrap();
+            put(
+                &runtime,
+                &mut client,
+                vec![putting("a", vec![bare("before")])],
+            )
+            .unwrap();
+            match then {
+                Then::Back | Then::Away => std::fs::rename(&path, &aside).unwrap(),
+                Then::Replaced => {
+                    let other = dir.path().join("other.persia");
+                    std::fs::write(&other, b"another file").unwrap();
+                    std::fs::rename(&other, &path).unwrap();
+                }
+                Then::Removed => std::fs::remove_file(&path).unwrap(),
+            }
+            let create = runtime.within(LIMIT, client.create_collection(named("b")));
+            let document = putting("a", vec![bare("refused")]);
+            let written = put(&runtime, &mut client, vec![document]);
+            let commit = runtime.within(LIMIT, client.commit(proto::CommitRequest {}));
+            let refusals = [
+                create.map(drop).unwrap_err(),
+                written.map(drop).unwrap_err(),
+                commit.map(drop).unwrap_err(),
+            ];
+            for status in refusals {
+                resources::assert_server_side(&status, Code::Aborted, "PERSIA_CONFLICT", &context);
+                let directory = dir.path().display().to_string();
+                assert!(!status.message().contains(&directory), "{status}");
+                failed.push(request_id(status.metadata()).unwrap());
+            }
+            assert!(get(&runtime, &mut client, "a", "before").unwrap().is_some());
+            assert!(
+                get(&runtime, &mut client, "a", "refused")
+                    .unwrap()
+                    .is_none()
+            );
+            for check in ["/readyz", "/livez"] {
+                let status = load::health(server.addr, check, &context);
+                assert_eq!(status, 200, "{context}: {check}");
+            }
+            if then == Then::Back {
+                std::fs::rename(&aside, &path).unwrap();
+                put(
+                    &runtime,
+                    &mut client,
+                    vec![putting("a", vec![bare("after")])],
+                )
+                .unwrap();
+            }
+        }
+        assert!(server.is_running(), "{context}: {}", server.log());
+        let exit = stop_after_the_change(server, &failed, "PERSIA_CONFLICT", &context);
+        let (status, kept): (i32, &[&str]) = match then {
+            Then::Back => (0, &["before", "after"]),
+            Then::Away => (1, &["before"]),
+            Then::Replaced | Then::Removed => (1, &[]),
+        };
+        assert_eq!(exit.code(), Some(status), "{context}");
+        if then == Then::Replaced {
+            assert_eq!(std::fs::read(&path).unwrap(), b"another file", "{context}");
+        }
+        // What was acknowledged is in the file, wherever that is.
+        if !kept.is_empty() {
+            let at = if then == Then::Back { &path } else { &aside };
+            let db = Db::open(at).unwrap();
+            let a = db.collection("a").unwrap();
+            for id in kept {
+                assert!(a.get(id).unwrap().is_some(), "{context}: {id}");
+            }
+        }
+    }
 }
 
 /// How many documents the database that is cut holds, and the length it is cut to: its header, its two superblock
@@ -198,11 +262,15 @@ fn serve_and_cut(db: Db, path: &Path, context: &str) -> Server {
     server
 }
 
-/// The stop of a server whose file was cut under it, and its log: 0 or 1, the close of a cut file (what that close
-/// answers is ROADMAP 13.0.26), never a signal's death or a panic's 101; and the cause of each failed call logged
-/// once, as an error with the embedded code's name `code`, under the call's id: `failed`, of which the first and
-/// the last are looked up.
-fn stop_after_the_cut(server: Server, failed: &[String], code: &str, context: &str) -> ExitStatus {
+/// The exit status of a server whose file or pack was changed under it, for the caller to judge, but never a signal's
+/// death or a panic's 101; and in its log the cause of each failed call, once, as an error with the embedded code's
+/// name `code`, under the call's id: `failed`, of which the first and the last are looked up.
+fn stop_after_the_change(
+    server: Server,
+    failed: &[String],
+    code: &str,
+    context: &str,
+) -> ExitStatus {
     let (exit, log) = server.stop();
     assert!(matches!(exit.code(), Some(0 | 1)), "{context}: {exit}");
     assert!(!log.contains("panicked"), "{context}: {log}");
@@ -228,8 +296,8 @@ fn stop_after_the_cut(server: Server, failed: &[String], code: &str, context: &s
 /// this test); the test asks for half. The cause is in the binary's log, one `ERROR` line under the id of the call.
 ///
 /// The server opens read-write, so it maps nothing and a cut file is an error, not a signal: it goes on, and
-/// SIGTERM stops it. What the close of a cut file answers is not this test's (ROADMAP 13.0.26): the exit status
-/// is 0 or 1, as for a file that was removed.
+/// SIGTERM stops it. A write is refused as `DATA_LOSS` too and leaves the file as the cut left it, and both health checks
+/// stay 200; the close, which commits, meets the cut and reports it: exit status 1 (SPEC §4.5.3, §14; ROADMAP 13.0.26).
 #[test]
 fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
     let context = "a cut file";
@@ -274,9 +342,25 @@ fn a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
         "{context}: {} of {DOCUMENTS} reads failed",
         failed.len()
     );
+    {
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        let document = putting("notes", vec![bare("refused")]);
+        let written = put(&runtime, &mut client, vec![document]).map(drop);
+        let commit = runtime.within(LIMIT, client.commit(proto::CommitRequest {}));
+        for status in [written.unwrap_err(), commit.map(drop).unwrap_err()] {
+            resources::assert_server_side(&status, Code::DataLoss, "PERSIA_CORRUPT", context);
+            failed.push(request_id(status.metadata()).unwrap());
+        }
+        for check in ["/readyz", "/livez"] {
+            assert_eq!(load::health(server.addr, check, context), 200, "{check}");
+        }
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), CUT, "{context}");
+    }
     assert!(server.is_running(), "{context}: {}", server.log());
 
-    let exit = stop_after_the_cut(server, &failed, "PERSIA_CORRUPT", context);
+    let exit = stop_after_the_change(server, &failed, "PERSIA_CORRUPT", context);
+    assert_eq!(exit.code(), Some(1), "{context}");
     println!(
         "files: {context}: {} of {DOCUMENTS} reads answered DATA_LOSS, the others their document; {exit}",
         failed.len()
@@ -353,7 +437,7 @@ fn a_search_of_a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause(
     );
     assert!(server.is_running(), "{context}: {}", server.log());
 
-    let exit = stop_after_the_cut(server, &failed, "PERSIA_CORRUPT", context);
+    let exit = stop_after_the_change(server, &failed, "PERSIA_CORRUPT", context);
     println!(
         "files: {context}: {} of {} searches answered DATA_LOSS, {answered} what the file held; {exit}",
         failed.len(),
@@ -366,17 +450,21 @@ fn a_search_of_a_file_cut_under_the_server_answers_data_loss_and_logs_the_cause(
 /// closed; then the server is started on it, and the pack is cut twice: to 100 000 bytes, which keeps the frames of
 /// the first three blobs and cuts the fourth's, and to 12 288, the length of a pack with no frame.
 ///
-/// A `GetBlob` of a blob whose frames lie past the cut answers `INTERNAL` as `PERSIA_IO`, the row of `Io` in the
-/// SPEC's table: the read of bytes the file no longer has is the storage layer's failure, and the server's. Its
-/// message is the fixed text with the request id, with no path and no offset. A blob whose frames lie before the
+/// A `GetBlob` of a blob whose frames lie past the cut answers `DATA_LOSS` as `PERSIA_CORRUPT`, as a read of a cut
+/// container does (§9.3; ROADMAP 13.0.33): the bytes are gone, and the failure is the server's. Its message is the fixed
+/// text with the request id, with no path and no offset. A blob whose frames lie before the
 /// cut reads back whole. The empty blob has no chunk, so after the second cut it is not judged beyond that: its
 /// bytes, or the same failure. After each call the server answers `Stats`, and the cause is in its log, one
 /// `ERROR` line under the id of the call.
 ///
+/// A `PutBlob` is answered the same after each cut, of new bytes and of bytes the pack held: the server appends nothing
+/// to a pack that does not end where its frames do, so it never answers for a blob that the next start would refuse
+/// with the whole pack. Nothing is poisoned: both health checks stay 200, and the container is written as before.
+///
 /// Then the pack is as the second cut left it, and a server started on it does not serve: the open fails on
 /// corrupt bytes, exit status 3 (SPEC §14), with one line.
 #[test]
-fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_cause() {
+fn a_blob_whose_pack_was_cut_under_the_server_answers_data_loss_and_logs_the_cause() {
     let context = "a cut pack";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.persia");
@@ -420,7 +508,12 @@ fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_caus
                         assert!(n < past, "{what}: answered, with its frames past the cut");
                     }
                     Err(status) => {
-                        resources::assert_server_side(&status, Code::Internal, "PERSIA_IO", &what);
+                        resources::assert_server_side(
+                            &status,
+                            Code::DataLoss,
+                            "PERSIA_CORRUPT",
+                            &what,
+                        );
                         assert!(!status.message().contains(&directory), "{what}: {status}");
                         assert!(!status.message().contains("offset"), "{what}: {status}");
                         assert!(
@@ -433,15 +526,34 @@ fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_caus
                 stats(&runtime, &mut client)
                     .unwrap_or_else(|status| panic!("{what}: no Stats after it: {status:?}"));
             }
+            let new = drawn_bytes(&mut rng, 1000);
+            for data in [&new, &blobs[1].1] {
+                let what = format!("{context}: cut to {cut}, a PutBlob of {} bytes", data.len());
+                let refused = put_blob(&runtime, &mut client, blob_of(data.clone())).unwrap_err();
+                resources::assert_server_side(&refused, Code::DataLoss, "PERSIA_CORRUPT", &what);
+                failed.push(request_id(refused.metadata()).unwrap());
+                assert_eq!(std::fs::metadata(&pack).unwrap().len(), cut, "{what}");
+            }
+            let name = format!("after-{cut}");
+            runtime
+                .within(LIMIT, client.create_collection(named(&name)))
+                .unwrap_or_else(|status| panic!("{context}: {name}: {status:?}"));
+            for check in ["/readyz", "/livez"] {
+                assert_eq!(
+                    load::health(server.addr, check, context),
+                    200,
+                    "{context}: {check}"
+                );
+            }
         }
     }
     assert!(
-        failed.len() >= 6,
+        failed.len() >= 10,
         "{context}: {} reads failed",
         failed.len()
     );
     assert!(server.is_running(), "{context}: {}", server.log());
-    let exit = stop_after_the_cut(server, &failed, "PERSIA_IO", context);
+    let exit = stop_after_the_change(server, &failed, "PERSIA_CORRUPT", context);
 
     // The pack that the cut left: no server serves it.
     assert_eq!(std::fs::metadata(&pack).unwrap().len(), 12_288, "{context}");
@@ -456,7 +568,7 @@ fn a_blob_whose_pack_was_cut_under_the_server_answers_internal_and_logs_the_caus
         "{context}: one line for people: {log}"
     );
     println!(
-        "files: {context}: {} of 10 reads answered INTERNAL, the others their blob; {exit}; then the open: {refused}",
+        "files: {context}: {} of the 10 reads and 4 puts answered DATA_LOSS; {exit}; then the open: {refused}",
         failed.len()
     );
 }

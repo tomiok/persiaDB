@@ -83,8 +83,9 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
    name (which fails if it exists), then, whatever happened since the temporary file was created, the temporary name
    removed and the directory synced (as `Container::create_in` does), all before the first chunk is appended. A crash
    leaves no pack or a complete empty one (and possibly a stale temporary file); a failure the process survives removes
-   the temporary name unless that removal fails too, which leaves a stale temporary file for the sweep (ROADMAP 9.2.6). A failure after the link, or a link that finds the name taken (a second writer), stops the
-   handle; a reopen finds what the path holds. The pack's directory sync is its own: the pack is not created with the
+   the temporary name unless that removal fails too, which leaves a stale temporary file for the sweep (ROADMAP 9.2.6). A failure after the link stops the
+   handle; a reopen finds what the path holds. (A link that finds the name taken did too, until the amendment of
+   2026-12-30, item 5.) The pack's directory sync is its own: the pack is not created with the
    container.
 8. **Locking.** The pack takes no lock: only the container's writer, holding the container's writer lock (or,
    on Windows, `<name>.persia.lock`, amended 2026-12-11 by ROADMAP 10.1.76), opens it read-write (SPEC §9.5:
@@ -178,3 +179,34 @@ named by the slot, a WAL range, frames after `log_end` that may hold acknowledge
   commit would publish a cut bind's index frame behind the writer's back, out of `blob_count`'s count.
 - **Sync per batch** (§18.9 (a)'s alternative): fewer syncs, but the WAL and the container commit must then sync the
   pack before themselves; the user chose per blob.
+
+## Amendment (2026-12-30): when the pack stops being written, and a pack changed from outside (ROADMAP 13.0.33)
+
+Approved by the owner on 2026-12-30 (part 42). The layout does not change.
+
+1. **The poison is the pack's alone, and the node's too.** Item 6's poisoned handle refuses every blob write and reads
+   on, and the container beside it keeps writing: its file has not failed. `Db::is_poisoned` is true all the same
+   (ADR-0063, amended), so both health checks of `persia-server` fail: what helps is a restart, and only a failed
+   liveness check brings one. The alternative, a node that stays healthy and answers no `PutBlob`, needs an operator
+   who reads its log.
+2. **The length is checked before a chunk and before a `BlobIndex`**: the file must end where the handle's frames do. A
+   blob put into a pack that was cut was answered as durable, and the next open refused the whole pack: the append
+   had left a hole below the new `log_end`. The refusal is `CorruptAt` that end, writes nothing and does not poison.
+   It costs an `fstat` (0.6 µs measured) beside a write and two syncs. A file changed between the check and the
+   append is not seen, nor one whose length is right: nothing short of reading the pack would.
+3. **A short read is corruption**, as a range read of the container has it (ADR-0073): a handle reads only frames it
+   knows, so a file that ends before one was cut. It was `PackIo`, so the same event had two codes, `PERSIA_IO` for a blob
+   and `PERSIA_CORRUPT` for a document. A read-only container handle is the exception past the committed
+   `log_end`, where a writer's recovery may truncate under it.
+4. **The first blob asks the container.** Nothing tells the pack that it is about to be created beside a file that is not
+   the database's any more: its own check has no file to compare. `persia` asks the container's (SPEC §4.5.3) under the
+   writer mutex, after it read what the upload reads before its first write: asked before the reader yields a byte, the
+   check would have the whole time of a slow upload between it and the write. To create the pack there and then was
+   the alternative, and refused: a first blob whose id does not match would leave a file. With a pack, an upload still waits for no other write (ADR-0064 item 1).
+   A pack created there was answered as durable and kept the next open from its database: "a pack
+   with no database beside it", or one of another database (ROADMAP 13.0.26).
+5. **A name that is taken is a refusal, not a poison** (item 7, amended). The writer lock beside the pack keeps other
+   writers out, so a pack that appears at the name was put there from outside, as a restore does. Nothing of this
+   handle was written: `PackMoved`, as for an open pack that was replaced. After any error of the link the handle asks
+   what the name is. When it is this handle's own new file, or that cannot be told, the link may have happened, which stops
+   the handle: it would otherwise meet its own pack at the next blob and take it for someone else's.
