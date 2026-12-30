@@ -166,7 +166,10 @@ fn a_connection_over_the_limit_is_refused_its_calls_until_one_ends() {
 }
 
 /// The status tonic makes when a client's own deadline (`grpc-timeout`) passes (SPEC §12.2 "Errors"; ROADMAP
-/// 13.0.42): `CANCELLED`, tonic's text, and none of the service's three keys.
+/// 13.0.42): `CANCELLED`, tonic's text, and none of the service's three keys. The generated client times the
+/// header too and makes this status for its caller, so this is what a tonic client reads, whatever the server
+/// sent: what the server's transport itself answers is read by a raw peer in the system tests (`load`,
+/// `a_passed_grpc_timeout_is_answered_by_the_servers_transport_with_none_of_the_services_keys`).
 #[track_caller]
 fn assert_tonics_deadline(status: &Status, call: &str) {
     assert_eq!(status.code(), Code::Cancelled, "{call}: {status:?}");
@@ -184,7 +187,7 @@ fn assert_tonics_deadline(status: &Status, call: &str) {
 /// When it passes, the client reads tonic's status with no key of the service, and for the server the call ended
 /// as one its client reset: a write whose job had started runs to its end and is applied.
 ///
-/// The write is a `Commit` of 5 000 documents with 72 words each, under a deadline of 20 ms: no hook holds it,
+/// The write is a `Commit` of 5 000 documents with 72 words each, under a deadline of 100 ms: no hook holds it,
 /// and a machine that commits them inside the deadline fails the test where it reads the answer. No background
 /// commit runs (`Served::start_with`), so the seq moves only by that `Commit`.
 #[test]
@@ -213,10 +216,10 @@ fn a_passed_client_deadline_is_tonics_answer_and_a_write_that_started_is_applied
     assert_eq!(served.stats(&mut client).manifest_seq, before);
 
     let mut request = tonic::Request::new(proto::CommitRequest {});
-    request.set_timeout(Duration::from_millis(20));
+    request.set_timeout(Duration::from_millis(100));
     let status = rt
         .within(LIMIT, client.commit(request))
-        .expect_err("the commit ended inside a deadline of 20 ms: the test needs a longer write");
+        .expect_err("the commit ended inside a deadline of 100 ms: the test needs a longer write");
     assert_tonics_deadline(&status, "Commit");
 
     // The handler was dropped, and its job runs on: the seq moves, by no other call.

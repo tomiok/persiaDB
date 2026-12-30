@@ -141,8 +141,9 @@ Three facts shaped it.
 
 - `persia-server` gains three direct dependencies, each already in the lock file: `rustls`, `tokio-rustls` and
   `sha2`. Its release binary for Windows links two more system libraries through ring's random source
-  (`bcrypt.dll` and `advapi32.dll`, read in getrandom 0.2.17, to be confirmed by the release dry run):
-  `scripts/dist.sh` allows them in its own pull request, as #215 did for `ws2_32`.
+  (`bcrypt.dll` and `advapi32.dll`, read in getrandom 0.2.17 and confirmed by the release dry run of #224, which
+  failed on exactly those two): `scripts/dist.sh` allows them in its own pull request (#225), as #215 did for
+  `ws2_32`.
 - The server parses three new inputs: the key file, the `authorization` header, and PEM files (the last by
   rustls). The first two are added to the fuzz targets ROADMAP 13.0.27 asks for.
 - Certificates and keys are read once: replacing them needs a restart until ROADMAP 13.0.51.

@@ -924,8 +924,7 @@ fn a_windows_binary_that_imports_another_dll_fails() {
         "api-ms-win-crt-stdio-l1-1-0.dll",
         "api-ms-win-crt-locale-l1-1-0.dll",
     ];
-    let mut before: Vec<&str> = listed.to_vec();
-    before.extend(dynamic);
+    let before = [&listed[..], &dynamic[..]].concat();
     let mut names: Vec<String> = dynamic.iter().map(|d| d.to_lowercase()).collect();
     names.sort();
     refused(

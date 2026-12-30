@@ -891,7 +891,7 @@ fn a_stop_held_by_peers_that_never_end_closes_the_database_at_the_bound() {
 
 /// The create of a collection `name` whose documents hold one stored text, `t`: a message of any size is one
 /// document with a long text.
-fn texted(name: &str) -> proto::CreateCollectionRequest {
+pub(super) fn texted(name: &str) -> proto::CreateCollectionRequest {
     proto::CreateCollectionRequest {
         schema_json: format!(
             r#"{{"name": "{name}", "fields": {{"t": {{"type": "text", "stored": true}}}}}}"#
@@ -901,7 +901,7 @@ fn texted(name: &str) -> proto::CreateCollectionRequest {
 
 /// A `Put` stream for `collection` that never ends by itself: message `n` is the document `d{n}` with a text of
 /// `size` bytes. `produced` counts the messages the client's transport took from it.
-fn endless_stream(
+pub(super) fn endless_stream(
     collection: String,
     size: usize,
     produced: Arc<AtomicUsize>,

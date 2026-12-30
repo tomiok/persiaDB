@@ -477,7 +477,9 @@ Decided by the owner on 2026-12-25 (part 33, decision D4), before the server's f
    writers: a `get` at 34 ms, against tens of microseconds once fewer writes are submitted than the pool has
    threads). So `persia-server` takes a permit before it submits a write job (`Commit`, `CreateCollection`,
    `DropCollection`, `Delete`, each message of a `Put`), through the one helper that also checks the stop's phase
-   (amendment of ROADMAP 13.0.20), and holds it until the job returns. There are `max(1, threads - 1)` permits,
+   (amendment of ROADMAP 13.0.20), and holds it until the job returned and, since ROADMAP 13.0.50, the handler
+   has read the answer's `manifest_seq`: the stop takes every permit before it closes the database, which is how
+   it waits for the writes in flight. There are `max(1, threads - 1)` permits,
    where `threads` is the `OpenOptions::async_threads` the server opens the database with, set explicitly to the
    default's value (`min(4, cores)`): `AsyncDb` has no public getter for its pool's size, and `serve` takes the
    gate's size in its options, beside the stop's bound, for a database a test opened.

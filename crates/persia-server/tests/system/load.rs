@@ -122,7 +122,7 @@ fn health_over_http2(peer: &mut Peer, path: &str, context: &str) -> String {
 /// 13.0.44): refused by the service, `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, for the limit on
 /// connections.
 #[track_caller]
-fn assert_refused_for_the_reserve(status: &Status, context: &str) {
+pub(super) fn assert_refused_for_the_reserve(status: &Status, context: &str) {
     assert!(answered(status), "{context}: {status:?}");
     assert_eq!(status.code(), Code::Unavailable, "{context}: {status:?}");
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_peer_that_sends_nothing_is_closed_after_ten_seconds_and_frees_its_place() {
 /// moment, so an open call whose headers the service gets in such a moment is refused itself (seen once in some
 /// 10 runs); and a machine that stalls for `wait` shows nothing. [`ATTEMPTS`] bounds them: a server whose open
 /// call holds no place fails the test instead of hanging it.
-fn refused_within(
+pub(super) fn refused_within(
     runtime: &support::Runtime,
     other: &mut Client,
     wait: Duration,
@@ -342,7 +342,7 @@ fn refused_within(
 }
 
 /// How often a test opens the call that is to hold the one place ([`refused_within`]).
-const ATTEMPTS: usize = 5;
+pub(super) const ATTEMPTS: usize = 5;
 
 /// `--max-concurrent-requests 1` on the binary (SPEC §12.2 "Load limits"): while a `Put` stream is open on one
 /// connection, a call on another is `UNAVAILABLE` with `PERSIA_TRANSIENT` and a request id, and the health checks
@@ -1156,4 +1156,79 @@ fn the_reserve_answers_the_health_checks_under_peers_that_connect_and_call_in_a_
          of {CHURNING} peers refused, {unanswered} connections ended unanswered; at most {most} descriptors in \
          {sampled} samples, {at_the_limit} at the limit alone (ceiling {ceiling})"
     );
+}
+
+/// SPEC §12.2 "Errors" (ROADMAP 13.0.42): a client's own deadline, `grpc-timeout`, is timed by the server's
+/// transport, tonic, around every call. When it passes, the transport drops the call and answers `CANCELLED`,
+/// "Timeout expired", with none of the service's keys: no `persia-error-code`, no `x-request-id` although the call
+/// named one, and for a `Put` stream no `persia-put-count`.
+///
+/// On the binary, by a raw peer. The generated client times the same header itself and makes the same status for
+/// its caller, so what it reads does not show what the server sent (the tests of `grpc`'s `load` are of the
+/// server's side effects: the place given back, the write that started and is applied). This peer keeps no timer
+/// and resets nothing: it sends the header and reads the server's frames.
+///
+/// Two calls that cannot end by themselves: a `Put` stream with one message that is never ended, and a `Stats`
+/// whose message never comes. Each is answered no sooner than its deadline of 300 ms. Afterwards the connection is
+/// whole, and a call with no deadline on it is answered by the service, with its id.
+#[test]
+fn a_passed_grpc_timeout_is_answered_by_the_servers_transport_with_none_of_the_services_keys() {
+    let context = "a passed grpc-timeout";
+    let deadline = Duration::from_millis(300);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    let server = Server::start(&path, context);
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    runtime
+        .within(LIMIT, client.create_collection(named("notes")))
+        .unwrap_or_else(|status| panic!("{context}: {status:?}"));
+
+    let mut peer = Peer::connect(server.addr, context);
+    let message = prefixed(&put_request("notes", &[bare("a")]));
+    let mut waited = Vec::new();
+    for (method, id, message) in [
+        ("Put", "timed-put", Some(&message)),
+        ("Stats", "timed-stats", None),
+    ] {
+        let context = format!("{context}: {method}");
+        let began = Instant::now();
+        let stream = peer.open_with(method, Some(id), &[("grpc-timeout", "300m")]);
+        if let Some(message) = message {
+            peer.send(stream, message, false);
+        }
+        let status = peer.answer(stream).status(&context);
+        let after = began.elapsed();
+        assert_eq!(status.code(), Code::Cancelled, "{context}: {status:?}");
+        assert_eq!(status.message(), "Timeout expired", "{context}: {status:?}");
+        for key in [ERROR_CODE, REQUEST_ID, PUT_COUNT] {
+            assert!(
+                status.metadata().get(key).is_none(),
+                "{context}: the transport's answer has {key}: {status:?}"
+            );
+        }
+        assert!(
+            after >= deadline,
+            "{context}: answered {after:?} after its headers, before its deadline"
+        );
+        waited.push(after);
+    }
+
+    // The connection is whole, and the service answers on it: a call with no deadline has its id.
+    let next = peer
+        .call("Stats", Some("after"), &prefixed(&[]))
+        .status(context);
+    assert_eq!(next.code(), Code::Ok, "{context}: {next:?}");
+    assert_eq!(
+        next.metadata()
+            .get(REQUEST_ID)
+            .map(|id| id.to_str().unwrap()),
+        Some("after"),
+        "{context}: {next:?}"
+    );
+    println!(
+        "load: {context}: the transport answered CANCELLED after {waited:?} (deadline {deadline:?})"
+    );
+    drop((peer, client, runtime));
+    server.stop_cleanly(context);
 }

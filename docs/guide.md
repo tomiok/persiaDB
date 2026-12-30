@@ -752,7 +752,9 @@ replica lag, and blob throughput (SPEC §12.4). Logs are structured JSON, and se
 (SPEC §17).
 
 The repository's `Dockerfile` builds the container image (ROADMAP 13.0.14, SPEC §14 "The image"): distroless, the
-user `65532`, the database on the volume `/data`, so the root filesystem can be read-only. `just image` builds
+user `65532`, the database on the volume `/data`, so the root filesystem can be read-only. A new named volume of
+Docker takes that user as its owner; a bind mount or a Kubernetes volume at `/data` must be writable by uid 65532
+itself (`fsGroup: 65532`). `just image` builds
 and tests it, and `docker-compose.yml` is a one-node example with a volume and a mounted key file (ROADMAP
 11.5.2). No image is published yet: building it in CI for amd64 and arm64 with an SBOM is ROADMAP 13.0.15 (SPEC
 §11.6).
@@ -842,9 +844,9 @@ not here.
 | **M8** Relaxation | The zero-results cascade | M7 | In progress, 56/60 |
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/125 |
-| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 0/9 |
+| **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 1/9 |
 | **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
-| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 27/87 |
+| **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 33/88 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
 
@@ -982,7 +984,7 @@ See [Embedded API](#embedded-api).
 
 ### M11 — Server
 
-In progress (0 of 9). The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
+In progress (1 of 9). The HTTP/JSON gateway and its OpenAPI spec, blob streaming, configuration (flags, environment, an
 optional TOML file), metrics and tracing, and a `docker-compose.yml` example. The gRPC service the query nodes run,
 with its protocol, collection admin calls, health checks, authentication, TLS, limits and container image, is 13.0
 (M13). See [Server, cloud, and Kubernetes](#server-cloud-and-kubernetes).
@@ -995,7 +997,7 @@ and Azurite. Documentation of IAM and request cost is part of the milestone.
 
 ### M13 — Distribution and Kubernetes
 
-In progress (27 of 87). Writer leases and fencing, reader refresh, hash sharding and the router,
+In progress (33 of 88). Writer leases and fencing, reader refresh, hash sharding and the router,
 role flags and discovery, the Helm chart, and a `kind` end-to-end test (ingest, query, kill the
 writer, fail over, roll). Resharding is a design record only for v1, with an optional prototype
 behind a flag.

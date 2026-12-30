@@ -4579,7 +4579,16 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     no call has read, where it held 1 MiB, and the transport's bookkeeping for up to 1 MiB of charged small
     frames, where it held 512 KiB; a message longer than a stream's window is sent in as many rounds of window
     updates; the limit on connections bounds the sum ("Load limits", below). The transport also
-    ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows. The calls of one HTTP/2 connection share its window, so with 32 streams
+    ends a connection that sent more than 100 empty DATA frames that did not end a stream, whatever the windows.
+    A defect (ROADMAP 13.0.54): the charge of a small frame is given back when a call reads the frame, and no call
+    reads the message of a call that was refused before its message ("Load limits" below, and a call refused for
+    its key or its certificate, §12.3). When that message reaches the server after the refusal, in a frame under
+    256 bytes that does not end its stream, as a client's usually does, its charge is not given back by any read.
+    Served calls with small messages on that connection give nothing back either (measured); only a frame of 256
+    bytes or more that does not end its stream does, by its length over 256 (the transport's source, not
+    measured). A connection whose calls were refused that way is ended by the transport, with no status of the
+    service, after some 4 178 of them when the message is 5 bytes (1 048 576 / 251), measured: the calls open
+    on it, served ones too, read an error of the client's transport, and the client's next call connects again. The calls of one HTTP/2 connection share its window, so with 32 streams
     unread the other calls of that connection may wait: a client that puts in bulk and reads at the same time
     uses a connection for each. The streams of a connection, the connections, the calls served at a time and how
     long a stream waits for its client are bounded by settings ("Load limits", below).
@@ -5019,7 +5028,8 @@ of each is the
 service's own text, since no embedded call refused the request. A client meets a
 starting node while the database opens, since the server accepts before its open ends ("Health", above). A stopping
 node (§14) answers `PERSIA_CLOSED` to a write that reaches the service once the stop began, to a call that is still
-open at the stop bound unless it has queued a write, to any call that reaches the service after the bound, and to a
+open at the stop bound unless it has queued a write, to a call that reaches the service after the bound and cannot be
+answered at once, to any call once the database is closed, and to a
 read whose job was still queued when the database closed. A unary write that is answered `PERSIA_CLOSED` was not
 applied: one that was is answered with its result, also during the stop (§14; ROADMAP 13.0.50). During a stop a client can also read the transport's
 refusals, which carry none of the service's keys and whose code is the client library's (observed with a tonic 0.14
@@ -5330,7 +5340,12 @@ discarded. One kind of call is not answered so, a call that has queued a write: 
 result (ROADMAP 13.0.50): a unary write (`Delete`, `PutBlob`, `Commit`, `CreateCollection`, `DropCollection`) is
 answered as at any other time, with the `manifest_seq` read after its job, and a `Put` stream with `PERSIA_CLOSED`
 and the count of what it put, which the bound's answer would lack. A call that reaches the service after the bound
-is answered `PERSIA_CLOSED` at once. A stop that reached its bound logs one warning.
+is answered `PERSIA_CLOSED` at once, unless its handler can answer at once itself: the service asks the call
+before it looks at the bound. Once the database is closed every handler answers `PERSIA_CLOSED`. Until then the
+node is still stopping, which lasts for as long as the close waits for a write in flight (below; ROADMAP 13.0.50):
+a call that reaches the service in that time on a connection that is still open, and that needs no job, or a read
+whose job runs at once, is answered as during the stop, a read served and a write refused. Its answer is truthful,
+and no client is told to count on it. A stop that reached its bound logs one warning.
 
 At the bound, or earlier once every connection has ended, the server closes the database, and first it waits for
 the writes in flight (ROADMAP 13.0.50). A write holds its place among the writes (§12.2 "Load") from before its job
@@ -5355,10 +5370,10 @@ connection where the answer was not written in that second: a client that read n
 write was applied, and a client that read `PERSIA_CLOSED` for a unary write knows that it was not (§12.2
 "Errors"). The server
 exits 0, also when the bound cut the wait. Whoever sends the signal and kills after a grace period allows for the
-bound, for the final commit and for that second.
+bound, for the writes in flight at the bound, for the final commit and for that second.
 
 A second signal ends the waits (ROADMAP 13.0.10): the bound passes at once, so the calls still open are answered as
-at the bound, the writes that are running run to their end, the database is closed with its final commit, and the
+at the bound, the writes in flight run to their end, the ones still queued included (above), the database is closed with its final commit, and the
 server exits without the second that follows a bound, so an answer not yet written is lost with its connection. The
 close is not cut by any signal. The server still exits 0, and signals after the second change nothing.
 
@@ -5403,15 +5418,20 @@ that it is not root. The server writes to its database and nowhere else, and in 
 volume `/data`, so the root filesystem can be read-only (`docker run --read-only`, Kubernetes'
 `readOnlyRootFilesystem`) and the container needs no capability. The image declares no `HEALTHCHECK`: it holds
 nothing to probe with, and an orchestrator asks `/livez` and `/readyz` (§12.2 "Health"). Its stop signal is
-SIGTERM, the server's stop (above); the grace period of a stop must be longer than `--shutdown-timeout` and the
-final commit after it. The image's default arguments are `--db /data/app.persia --listen 0.0.0.0:7878`: an address
+SIGTERM, the server's stop (above); the grace period of a stop must be longer than `--shutdown-timeout`, the
+writes in flight at the bound and the final commit after them. `/data` in the image belongs to that user, and a
+new named volume of Docker takes that owner; a bind mount or a Kubernetes volume must be writable by uid 65532
+itself (its owner, or `fsGroup: 65532`). The image's default arguments are `--db /data/app.persia --listen 0.0.0.0:7878`: an address
 beyond loopback, as a container needs, and so refused by themselves (exit status 2, §12.3) until `--api-keys-file`,
 a client CA or `--allow-unauthenticated` is added; arguments given to the container replace the whole list.
 `docker-compose.yml` is an example of one node (ROADMAP 11.5.2): the image built from the repository, the database
 on a named volume, a key file mounted as a secret, the port published on the host's loopback only (the example
-serves cleartext), a read-only root filesystem and no capabilities. `just image` builds the image and tests these
-properties on a container; it is not part of `just check`, as it needs Docker and the network. `cargo test -p
-xtask` holds the Dockerfile to the pinned toolchain, the digests, the user and the absent `HEALTHCHECK`.
+serves cleartext), a read-only root filesystem and no capabilities. `just image` builds the image and tests the
+image's properties on containers it starts with a read-only root filesystem and no capabilities; of the example it
+checks what `docker compose config` resolves it to (the key file's flag and secret, the volume, the loopback port,
+the read-only root, every capability dropped and none added) and does not start it. It is not part of `just
+check`, as it needs Docker and the network. `cargo test -p xtask` holds the Dockerfile to the pinned toolchain, a
+locked build, the digests, the user and the absent `HEALTHCHECK`.
 
 ---
 

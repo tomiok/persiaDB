@@ -322,6 +322,17 @@ impl Peer {
     /// it. The header block is HPACK by hand, with no Huffman coding and nothing for the dynamic table: `:method
     /// POST` and `:scheme http` from the static table, the rest as literals.
     pub(super) fn open(&mut self, method: &str, id: Option<&str>) -> u32 {
+        self.open_with(method, id, &[])
+    }
+
+    /// [`Peer::open`] with `more` header fields after its own, each a name and a value: a `grpc-timeout`, which
+    /// this peer only sends and never times itself.
+    pub(super) fn open_with(
+        &mut self,
+        method: &str,
+        id: Option<&str>,
+        more: &[(&str, &str)],
+    ) -> u32 {
         let stream = self.next;
         self.next += 2;
         let text = |block: &mut Vec<u8>, text: &str| {
@@ -336,7 +347,9 @@ impl Peer {
         text(&mut block, "localhost");
         block.extend_from_slice(&[0x0f, 0x10]);
         text(&mut block, "application/grpc");
-        for (name, value) in [("te", Some("trailers")), (REQUEST_ID, id)] {
+        let own = [("te", Some("trailers")), (REQUEST_ID, id)];
+        let more = more.iter().map(|(name, value)| (*name, Some(*value)));
+        for (name, value) in own.into_iter().chain(more) {
             if let Some(value) = value {
                 block.push(0x00);
                 text(&mut block, name);

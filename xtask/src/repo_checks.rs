@@ -614,8 +614,9 @@ mod tests {
 
     /// The Dockerfile (ROADMAP 13.0.14; SPEC §14 "The image"): every base image is pinned by digest, the builder is
     /// the official Rust image at the channel rust-toolchain.toml pins (that file is left out of the build context,
-    /// so nothing else says which Rust builds the image), the last stage runs as the numeric non-root user, and no
-    /// stage declares a HEALTHCHECK. `just image` tests the image itself; this holds what a bump can break.
+    /// so nothing else says which Rust builds the image), the binary is built with `--locked`, the last stage runs
+    /// as the numeric non-root user, and no stage declares a HEALTHCHECK. `just image` tests the image itself;
+    /// this holds what a bump can break.
     #[test]
     fn dockerfile_is_pinned_and_built_with_the_pinned_rust() {
         let text = std::fs::read_to_string(root().join("Dockerfile")).unwrap();
@@ -660,6 +661,16 @@ mod tests {
         assert!(
             !instructions.iter().any(|(name, _)| *name == "HEALTHCHECK"),
             "the image has no shell to probe with: the probes are /livez and /readyz"
+        );
+        // The binary is built from the lock file as it is committed: a build that may resolve again is another one.
+        let builds: Vec<&str> = instructions
+            .iter()
+            .filter(|(name, rest)| *name == "RUN" && rest.contains("cargo build"))
+            .map(|(_, rest)| *rest)
+            .collect();
+        assert!(
+            !builds.is_empty() && builds.iter().all(|build| build.contains(" --locked ")),
+            "the image's binary is built with --locked: {builds:?}"
         );
 
         // The build context: everything out, and never the toolchain file, which would make rustup download.
