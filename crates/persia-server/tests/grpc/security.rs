@@ -941,6 +941,10 @@ fn with_a_client_ca_no_session_is_resumed() {
 /// certificate alone keeps nothing.
 #[test]
 fn a_connection_with_a_certificate_is_kept_at_the_limit_before_its_first_call() {
+    use tokio::time::timeout;
+
+    const REPLACED: Duration = Duration::from_secs(10);
+
     for keys in [false, true] {
         let served = Served::start_loaded(Load {
             max_connections: 2,
@@ -967,11 +971,16 @@ fn a_connection_with_a_certificate_is_kept_at_the_limit_before_its_first_call() 
             }
             // Two are open at the end: the certified one and the last, or the last two.
             let open = others.split_off(if keys { 3 } else { 4 });
+            // The transport ends an idle HTTP/1.1 connection by itself after 30 seconds: that is not this.
             for mut other in others {
-                tls::until_closed(&mut other).await;
+                timeout(REPLACED, tls::until_closed(&mut other))
+                    .await
+                    .expect("replaced");
             }
             if keys {
-                tls::until_closed(&mut kept).await;
+                timeout(REPLACED, tls::until_closed(&mut kept))
+                    .await
+                    .expect("replaced: it sent no key");
             } else {
                 assert_eq!(tls::get(&mut kept, "/livez").await, 200);
             }

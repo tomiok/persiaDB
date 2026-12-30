@@ -1762,8 +1762,8 @@ fn eight_strangers(runtime: &support::Runtime, addr: SocketAddr) -> Vec<TcpStrea
 ///    once and is served, a write included.
 /// 2. Five times eight more such peers come. The client is served after each eight, on the connection it has: one
 ///    that has authenticated is not replaced. A prober is answered too.
-/// 3. Seven more clients connect. All eight places are now theirs, so every peer with no credentials reads the end
-///    of its connection, although none of them has reached its 10 seconds or was told anything.
+/// 3. Seven more clients connect and are served. All eight places are now theirs, so every peer with no credentials
+///    reads the end of its connection.
 /// 4. At a limit held by clients the server refuses, as it did: the health checks are answered from the reserve,
 ///    a call with the key is `PERSIA_TRANSIENT`, one without `PERSIA_UNAUTHENTICATED`; and the eight are served.
 ///
