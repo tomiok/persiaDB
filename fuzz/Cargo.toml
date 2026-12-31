@@ -325,3 +325,31 @@ path = "fuzz_targets/message_counts.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "gcs_credentials_type"
+path = "fuzz_targets/gcs_credentials_type.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proxy_value"
+path = "fuzz_targets/proxy_value.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cloud_error_body"
+path = "fuzz_targets/cloud_error_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cloud_listing"
+path = "fuzz_targets/cloud_listing.rs"
+test = false
+doc = false
+bench = false
