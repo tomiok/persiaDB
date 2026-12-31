@@ -226,7 +226,7 @@ critic that checked their claims against the sources) laid out the options; the 
      `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, no longer tonic's `OUT_OF_RANGE`; the responses of `Get`, `Search`
      and `GetBlob` are bounded by `--max-response-bytes`; a `Put` message holds at most 10 000 documents, so a
      stream no longer holds a message of empty entries while its batch waits at the write gate. The decoding itself
-     stays unbounded (ROADMAP 13.0.34), and concurrency, deadlines, the header size and the connection limit stay in
+     stays unbounded (ROADMAP 13.0.34, bounded since part 43), and concurrency, deadlines, the header size and the connection limit stay in
      13.0.12.
    - **No new dependency.** No `Cargo.toml` gains a dependency or a feature, and `Cargo.lock` does not change.
      The handler reads the stream with `Streaming::message`, which names no stream trait; the write gate and the
@@ -346,7 +346,8 @@ critic that checked their claims against the sources) laid out the options; the 
       length and not quoted: a status does not carry a peer's megabytes back. What the transport's decoding of
       such a message costs, before any handler runs, is not changed by this: 13.0.12 bounds it. **Amended 2026-12-27
       (part 36):** the half of 13.0.12 that item 11 decides does not bound it. A bound on a message before it is
-      decoded is ROADMAP 13.0.34; until then the operator's lever is a lower `--max-request-bytes`.
+      decoded is ROADMAP 13.0.34; until then the operator's lever is a lower `--max-request-bytes`. **Amended
+      2026-12-31 (part 43):** it is made; the count comes before the decoding, so before `min_seq` and the other checks.
     - **The order of `PutBlob`'s checks**: its own faults, then the write's (the gate, the stop, a read-only
       node), then the store's. So data over the cap is `PERSIA_LIMIT` also on a stopping or a read-only node,
       and a fault of the request never waits behind another write. `GetBlob` checks `min_seq` first, as `Get`
@@ -474,6 +475,16 @@ critic that checked their claims against the sources) laid out the options; the 
       item 8 left the validation of a message to the facade alone. It bounds what a stream holds while its batch
       waits its turn, and the length of one write job: before it, a message of empty texts waited at the gate for
       the facade's refusal. It does not bound the decoding (next).
+    - **Entries are counted before a message is decoded (ROADMAP 13.0.34; added 2026-12-31, part 43).** The codec of the
+      generated code is `persia-proto`'s own (`codec_path` of the generator): prost's, after one walk over the bytes
+      of the three requests that hold a list. It takes no setting, so the caps are constants, the ones the handlers
+      had, and the refusal is theirs, code, text and key; the handlers keep their checks for a caller without the
+      codec. The count is of the whole message, not up to the cap: the walk is cheaper than the bytes were to send,
+      and the text stays what it was. The walk reads with prost's readers, so the two agree on what a field is (a
+      property test and the fuzz target `message_counts`). The generated client has the same codec, and decodes
+      responses, which are not counted. Not chosen: a lower default of `--max-request-bytes`, which the blob cap
+      does not allow; a bound on elements inside prost, which has none. The compressed flag keeps the transport's
+      `INTERNAL`: a codec is asked only after the flag. The next item is what held before.
     - **The decoding of a message is not bounded here.** tonic buffers a whole message and prost decodes all of it
       before any handler runs, one element at a time with no limit on their count, and the generated server builds
       its codec itself (read). A bound before the decoding therefore needs a codec of the repository's own, which

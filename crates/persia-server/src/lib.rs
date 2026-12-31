@@ -179,6 +179,10 @@ const LARGEST_PUT_BLOB_REQUEST: usize = {
 // §12.2). A `u32` widens to a length here, where a constant cannot call `try_from`.
 const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as usize);
 
+// The count of `user_meta` entries is refused by the codec before a message is decoded, and by the handler after: one cap
+// (SPEC §12.2; ROADMAP 13.0.34).
+const _: () = assert!(persia_proto::MAX_USER_META_ENTRIES == persia::BlobRef::MAX_META_ENTRIES);
+
 /// What [`serve`] is told beside the database, the listener and the stop.
 #[derive(Debug, Clone)]
 pub struct ServeOptions {

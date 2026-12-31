@@ -81,6 +81,8 @@ fn generate(root: &Path) -> Result<Vec<u8>> {
     tonic_prost_build::configure()
         // The transport feature only adds a client `connect()`; persia-proto has no transport.
         .build_transport(false)
+        // The crate's own codec: prost's, with a message's entries counted before it is decoded (ROADMAP 13.0.34).
+        .codec_path("crate::codec::Codec")
         // No `cargo:rerun-if-changed` lines: this is not a build script.
         .emit_rerun_if_changed(false)
         .out_dir(&scratch.0)

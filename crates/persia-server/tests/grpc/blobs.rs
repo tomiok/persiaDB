@@ -1041,6 +1041,19 @@ fn get_blob_refusals_map_to_their_codes_in_the_specs_order() {
             "33 user_meta entries, at most 32 allowed",
             what,
         );
+        // Counted before the message is decoded, so before `min_seq` and the id's form (13.0.34).
+        let broken = proto::BlobRef {
+            blob_id: "nope".to_owned(),
+            ..many
+        };
+        let refused = get_blob(&served, &mut client, Some(&broken), seq + 1).unwrap_err();
+        assert_made(
+            &refused,
+            Code::InvalidArgument,
+            "PERSIA_INVALID_ARGUMENT",
+            "33 user_meta entries, at most 32 allowed",
+            what,
+        );
     }
     // 32 are a blob's most: the held blob reads through a reference that carries them.
     let most = changed(&|r| r.user_meta = numbered(32));

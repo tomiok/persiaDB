@@ -23,9 +23,9 @@ pub const DEFAULT_MAX_RESPONSE_BYTES: u32 = 128 << 20;
 pub const MIN_MESSAGE_BYTES: u32 = 1024;
 
 /// The most documents one `Put` message holds (SPEC §12.2): the bound of a `Search` page (§7.4). A constant, not a
-/// setting. It bounds what a stream holds while its batch waits its turn and the length of one write job, not the
-/// decoding of the message, which comes before any handler (ROADMAP 13.0.34).
-pub const MAX_PUT_DOCUMENTS: usize = 10_000;
+/// setting. It bounds what a stream holds while its batch waits its turn, the length of one write job, and what
+/// decoding the message takes: `persia-proto`'s codec refuses a message of more before it decodes it (ROADMAP 13.0.34).
+pub const MAX_PUT_DOCUMENTS: usize = persia_proto::MAX_PUT_DOCUMENTS;
 
 /// What a `GetBlobResponse` adds to its data at most (SPEC §12.2): the 5 bytes of the data's tag and length (the
 /// length of at most 16 MiB takes four) and the 11 of the largest `manifest_seq`. `persia-proto` has the test.

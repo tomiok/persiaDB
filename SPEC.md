@@ -4602,9 +4602,9 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     with `PERSIA_LIMIT` (ROADMAP 13.0.12); the status message names the message's count and the cap, and a client
     sends more documents in further messages of the stream. The cap is a constant, the bound of a `Search` page
     (§7.4), and counts the entries of `documents_json`, whatever their texts. It bounds what a stream holds while
-    its batch waits its turn, and the length of one write job; it does not bound the decoding of the message, which
-    comes before any check ("Message sizes", below). The server checks both counts as soon as it has read the
-    message: before the message waits its turn among the writes ("Load", below), before the stop's refusal of a
+    its batch waits its turn, the length of one write job, and what decoding the message takes: the entries are
+    counted in the message's bytes, before it is decoded ("Message sizes", below). The server
+    checks both counts as soon as it has read the message: before the message waits its turn among the writes ("Load", below), before the stop's refusal of a
     write, and before the collection is looked up or a text is read. So a message over the cap is `PERSIA_LIMIT`
     also when no collection has the name it gives, and so is one the server had read when the stop began. Either
     refusal ends the call as every failure does, with the stream's count (below). A stream with no messages puts
@@ -4779,9 +4779,9 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     refuses to read (`GetBlob`, below).
   - **`PutBlob`** stores `data` as a blob and returns its `BlobRef`, for a document's `blob` object (§6.4.1). Its
     checks come in this order. First the request's own faults, which the server finds before the call waits for
-    anything: `data` over the cap; an `expected_blob_id` that is not an id (below); more than 32 `user_meta`
-    entries (§9.1), `INVALID_ARGUMENT`, counted before the server gathers them and whatever their keys ("Message
-    sizes", below); a `user_meta` key that appears twice, `INVALID_ARGUMENT` (the embedded options would keep the
+    anything: more than 32 `user_meta` entries (§9.1), `INVALID_ARGUMENT`, whatever their keys, counted before the
+    message is decoded ("Message sizes", below; ROADMAP 13.0.34); `data` over the cap; an `expected_blob_id` that is
+    not an id (below); a `user_meta` key that appears twice, `INVALID_ARGUMENT` (the embedded options would keep the
     last value, silently), whose message quotes the key, or gives the length of a key over 128 bytes. Then the
     write's: `PutBlob` is a write, so it takes its turn among the writes ("Load", above), the stop refuses it
     ("Errors", below; §14), and a read-only node answers `FAILED_PRECONDITION`. So data over the cap is
@@ -4811,15 +4811,17 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     `PutBlobResponse.expected_blob_id` echoes the id the server checked, and is absent when it checked none: a
     client that sent an id and reads no echo knows that the server did not check it ("Evolution", below), and
     compares the `blob_id` it got with its own. There is no expected size: the message's data is the whole blob.
-  - **`GetBlob`** takes a `BlobRef` and returns the blob's bytes, whole. It checks `min_seq` first, as `Get` does,
+  - **`GetBlob`** takes a `BlobRef` and returns the blob's bytes, whole. A reference of more than 32 `user_meta`
+    entries is refused before the message is decoded, as in `PutBlob`. Then it checks `min_seq`, as `Get` does,
     so a `min_seq` above the newest commit is refused ("Errors", below) also when the reference is absent or
-    broken. Then, in this order:
+    otherwise broken. In order:
 
     | Refusal | gRPC code | `persia-error-code` |
     |---|---|---|
-    | `min_seq` above the newest commit (checked first) | `ABORTED` | `PERSIA_CONFLICT` |
+    | More than 32 `user_meta` entries, over every `blob_ref` the message writes (the decoder merges them; before it is decoded) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | `min_seq` above the newest commit | `ABORTED` | `PERSIA_CONFLICT` |
     | No `BlobRef` | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
-    | A `blob_id` that is not 64 lowercase hex digits; then more than 32 `user_meta` entries; then a `user_meta` key that appears twice (the server's own checks) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
+    | A `blob_id` that is not 64 lowercase hex digits; then a `user_meta` key that appears twice (the server's own checks) | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
     | A reference that breaks a value rule of §9.1, as `persia::blob_ref` refuses it (§9.6): a `chunk_size` of 0 or over 64 MiB, a `size` of more chunks than a blob may have (2^64 − 1 is one), a `mime`, a `user_meta` key or a `user_meta` value outside its limits | `INVALID_ARGUMENT` | `PERSIA_INVALID_ARGUMENT` |
     | A `size` over the blob cap | `RESOURCE_EXHAUSTED` | `PERSIA_LIMIT` |
     | A blob the database does not hold | `NOT_FOUND` | `PERSIA_NOT_FOUND` |
@@ -4987,8 +4989,9 @@ longest `PutBlob` request the blob cap allows too ("Calls", above). A limit set 
 fits it, by the message's size and with this code alone: a document `put_json` would take, a schema within its own
 4 MiB, a `PutBlob` within the blob cap.
 
-The request limit is the service's, not a call's, and comes before every other check. In a message under it, what is
-too large is refused by the rule it breaks, at that rule's place in its call's order ("Calls", above). For a
+The request limit is the service's, not a call's, and comes before every other check. The two counts of a message's
+entries come next, before the message is decoded (below). In a message within both, what is too large is refused by the
+rule it breaks, at that rule's place in its call's order ("Calls", above). For a
 message, a text, a blob and a response:
 
 | Too large | gRPC code | `persia-error-code` |
@@ -5006,13 +5009,15 @@ Every row is `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` but the three texts that t
 length, which keep its code. The first, the second, the blob cap's and the last are refusals the service makes
 itself, with its own messages.
 
-Each open call, unary or `Put`, can hold one request message of the limit in the server's memory, and more once the
-message is decoded. The transport buffers a whole message and decodes all of it before any handler runs, so no check
-of a handler bounds the decoding: not the cap on a `Put` message's documents, and not the count of a blob's
-`user_meta` entries ("Calls", above), which refuse a message only once it is decoded. What one message can take is a
-multiple of `--max-request-bytes` that depends on the message's shape; the figures are below. Lowering
-`--max-request-bytes` is the operator's lever on it, at the price of the longest message a client can send, and a
-bound on a message before it is decoded is ROADMAP 13.0.34. Raising the flag raises that memory with it, and has a
+Each open call, unary or `Put`, can hold one request message of the limit in the server's memory, beside what it is
+decoded to. The transport buffers a whole message and decodes all of it before any handler runs, and an entry of a
+list takes two bytes to send and 24 or 48 to hold, so the server counts the entries of a message in its bytes, before
+the decoder sees it (ROADMAP 13.0.34): the documents of a `Put` message, and the `user_meta` entries of a `PutBlob` or of
+the reference of a `GetBlob`. A message over its cap (10 000, and 32) is refused then, with the refusal "Calls" gives
+and the count of all its entries, also when something behind them would not have decoded; a message that breaks off
+before it reaches the cap is the decoder's to refuse. No other request has a list. So what a message decodes to is at
+most its own length and 240 KB more. Lowering `--max-request-bytes` bounds the message itself, at the price of the
+longest one a client can send. Raising the flag raises that memory with it, and has a
 cost of its own: the transport reserves a message's declared length when its five-byte prefix arrives, before any
 byte of the body. On Linux that reservation took no memory until the bytes came (measured, ADR-0079 item 8). Where
 an allocator commits memory when it is reserved, a raised limit would let five bytes ask for that much, and where the
@@ -5020,34 +5025,30 @@ system refuses the reservation (strict overcommit, an address-space limit, a dec
 the allocation fails, which ends the process: with the flag raised that far, five bytes from any peer could stop the
 server. Both are inferred from the transport's code, and were not run; the default limit is not affected. The flag's
 largest value, 1 GiB, bounds one such reservation and not their sum: every open call can declare one. A prefix
-that sets the compressed flag is refused for the flag before its length is looked at, so such a message over the
-limit answers `INTERNAL`, not `PERSIA_LIMIT` (read in the transport's code, not run; ROADMAP 13.0.34).
+that sets the compressed flag is refused for the flag before its length is looked at, so such a message answers
+`INTERNAL` at any length, over the limit too, with no `persia-error-code`; the server takes no compressed message.
+That is the transport's answer, and stays: a client sends such a message only against the server's own headers.
 
 The figures are measured by a system test, which prints them (`tests/system/resources.rs` of `persia-server`,
-`the_memory_of_a_decoded_message_of_small_entries_is_measured`; ADR-0079 item 11): on Linux, a debug build of the
+`a_message_of_many_small_entries_is_refused_in_the_memory_of_its_bytes`; ADR-0079 item 11): on Linux, a debug build of the
 binary, one request to a server of its own for each figure, a message that is entries and nothing else, as many as
 fill the request limit; the figure is the server's peak resident memory (`VmHWM`) after the call less the peak
-before it, so it holds the transport's buffer of the message beside what was decoded. Measured on 2026-12-27 (x86-64,
-four runs; the server stood at 17.3 to 17.9 MiB before the call):
+before it, so it is the transport's buffer of the message. The
+figures before are of 2026-12-27, when the count was made after the message was decoded, and `GetBlob`'s of
+2026-12-31 (x86-64; a release build for that one):
 
-| Message | At the default, 17 825 792 bytes | At `--max-request-bytes 1048576` |
-|---|---|---|
-| `Put`: `documents_json` entries with no text, 2 bytes each | about 221 MiB (220.8 to 222.1), 12.9 to 13.0 times the message | 12.7 to 13.0 MiB, 12.6 to 13.0 times |
-| `PutBlob`: `user_meta` entries with no key and no value, 2 bytes each | 425 MiB, 24.9 times | 24.8 to 25.1 MiB, 24.8 to 25.1 times |
-| `PutBlob`: `user_meta` entries with a key and a value of one byte each, 8 bytes each | 254 to 255 MiB, 14.9 times | 14.5 to 14.8 MiB, 14.5 to 14.8 times |
+| Message | At the default, 17 825 792 bytes | At `--max-request-bytes 1048576` | Before, at the default |
+|---|---|---|---|
+| `Put`: `documents_json` entries with no text, 2 bytes each | 16.6 MiB, about the message | 0.5 MiB | 221 MiB, 13 times the message |
+| `PutBlob`: `user_meta` entries with no key and no value, 2 bytes each | 16.8 MiB | 0.6 MiB | 425 MiB, 25 times |
+| `PutBlob`: `user_meta` entries with a key and a value of one byte each, 8 bytes each | 16.5 MiB | 0.8 MiB | 255 MiB, 15 times |
+| `GetBlob`: `blob_ref` written again and again, each with one empty `user_meta` entry, 4 bytes each | 16.7 MiB | 0.5 MiB | 220 MiB, 13 times |
 
-Each message was refused once it was decoded: the `Put` message for its count of documents, `RESOURCE_EXHAUSTED`
-with `PERSIA_LIMIT`, and the `PutBlob` messages for their count of entries, `INVALID_ARGUMENT`. A decoded entry with
-no text is a `String` of 24 bytes, and one with no key and no value a `MetaEntry` of 48 bytes (on a 64-bit target),
-for 2 bytes of message each: twelve and 24 times the message for the elements alone, which is what the two rows of
-empty entries measure, with the message's own buffer beside them. The memory follows the limit: a seventeenth of the
-default takes a seventeenth of the memory. A `BlobRef` of a `GetBlob` holds the same `user_meta` entries, and was not
-measured here.
+The test holds each to twice the message and 8 MiB. The count is one walk over the message's keys and lengths: 55 ms
+for the 8.9 million entries of the first row, whose decoding took 291 ms, and 0.1 ms for 10 000 documents of 1 700 bytes.
 
-The service adds no copy of the entries to what the transport decoded: it counts a `Put` message's documents as soon
-as it has read the message, and a blob call's `user_meta` entries before it gathers them into a map, refusing more
-than the 32 of §9.1 by their count ("Calls", above). So a message of such entries is refused before it waits its
-turn among the writes; a `Put` message within its cap is held while its batch waits, its texts and at most 10 000
+A message over a cap is refused before it waits its turn among the writes; a `Put` message within its cap is held
+while its batch waits, its texts and at most 10 000
 entries. A `PutBlob` whose client went away while its job was still queued gives its turn among the writes back at
 once, but its data stays in the database's queue until one of the database's threads reaches the job: the bound on
 the writes submitted ("Load", above) does not bound that memory.
@@ -5149,8 +5150,9 @@ written for it; and a client that calls a stopped server's address reads a refus
 applied", below (ROADMAP 13.0.45). The
 server serves every call of `persia.proto` (ROADMAP 13.0.7 wired the last two), so no status of the service's own is
 `UNIMPLEMENTED`: from this server that code means that the method is not one of the protocol's, as a client built from
-a later `persia.proto` would find, and it comes from tonic, without the key. tonic's other handling before or around
-the service has no key either: a message that does not decode (`INTERNAL`), a client deadline that passed
+a later `persia.proto` would find, or that the call's `grpc-encoding` names a compression, which the server takes from no
+client; it comes from tonic, without the key and, in `Put`, without a count, since no handler ran. tonic's other
+handling before or around the service has no key either: a message that does not decode (`INTERNAL`), a client deadline that passed
 (`CANCELLED`). In a `Put` stream the first, and a stream that ends inside a message (`INTERNAL`), reach the handler,
 which returns them with their code and message unchanged and adds `persia-put-count` ("Calls", above); they still
 carry no `persia-error-code`. A passed client deadline carries none of the three keys. A request message over

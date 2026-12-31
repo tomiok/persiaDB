@@ -110,6 +110,12 @@ fn a_page_is_refused_from_the_bytes_of_all_its_documents_down() {
             6,
             6,
         ),
+        // Read whole, and held to what the projection leaves.
+        (
+            r#"{"q": "red", "relax": false, "projection": ["title"]}"#,
+            6,
+            6 * 7,
+        ),
         (
             r#"{"q": "red", "relax": false, "projection": "none"}"#,
             6,

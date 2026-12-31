@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::documents::{assert_refused, delete, get};
 use super::errors::{ERROR_CODE, is_generated, request_id, text};
 use super::put::{bare, batch, put, put_count};
-use super::support::{framed, message, raw};
+use super::support::{framed, message, raw, raw_with};
 use super::*;
 
 /// Held by each test here, and by the tests of `blobs` that send or read a blob of the cap, for its whole run, so
@@ -406,5 +406,46 @@ fn a_text_under_16_mib_whose_encoding_is_over_is_a_limit() {
 
     embedded.close().unwrap();
     drop(client);
+    served.stop();
+}
+
+/// SPEC §12.2 "Message sizes" and "Errors": a message whose prefix sets the compressed flag is the transport's to
+/// refuse, before its length is looked at: `INTERNAL`, also for a declared length over the limit, where the same
+/// prefix without the flag is the service's refusal. A `grpc-encoding` the server does not take is `UNIMPLEMENTED`.
+/// Neither has a `persia-error-code`. In `Put` the first reaches the handler, which adds the stream's count, and the
+/// second does not.
+#[test]
+fn a_compressed_message_is_the_transports_to_refuse_at_any_length() {
+    let served = Served::start(OpenOptions::new());
+    let mut channel = served.runtime.channel(served.addr);
+    for (call, count) in [("Stats", None), ("Put", Some("0"))] {
+        let path = format!("/persia.v1.PersiaService/{call}");
+        for declared in [0, 17_825_793, 0x7f7f_7f7f] {
+            let what = format!("{call}, {declared} bytes declared");
+            let status = served
+                .runtime
+                .block_on(raw(&mut channel, &path, framed(1, declared, "")));
+            assert_eq!(status.code(), Code::Internal, "{what}: {status}");
+            assert_eq!(text(status.metadata(), ERROR_CODE), None, "{what}");
+            assert_eq!(put_count(&status), count, "{what}");
+
+            let gzip = [("grpc-encoding", "gzip")];
+            let status = served.runtime.block_on(raw_with(
+                &mut channel,
+                &path,
+                &gzip,
+                framed(1, declared, ""),
+            ));
+            assert_eq!(status.code(), Code::Unimplemented, "{what}: {status}");
+            assert_eq!(text(status.metadata(), ERROR_CODE), None, "{what}");
+            assert_eq!(put_count(&status), None, "{what}");
+            assert!(is_generated(&request_id(status.metadata())), "{what}");
+        }
+        let status = served
+            .runtime
+            .block_on(raw(&mut channel, &path, framed(0, 17_825_793, "")));
+        assert_oversize(&status, 17_825_792, call);
+    }
+    drop(channel);
     served.stop();
 }

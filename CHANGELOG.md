@@ -389,7 +389,7 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the memory one message can take: the transport decodes a whole message before any handler runs, and a decoded
   message can take a multiple of its length: measured by a system test, a message of the default limit that is all
   empty entries took about 221 MiB as a `Put` (13 times the message) and 425 MiB as a `PutBlob` of `user_meta` entries
-  (25 times), on Linux in a debug build (a bound before the decoding is ROADMAP 13.0.34). Raising it raises that
+  (25 times), on Linux in a debug build, until the entries were counted before the decoding (ROADMAP 13.0.34, below). Raising it raises that
   memory. The limits on load (concurrent requests, connections, deadlines) are still ROADMAP 13.0.12.
 - `persia-server` bounds the responses that carry stored data back (ROADMAP 13.0.12; SPEC §12.2 "Message sizes",
   ADR-0079 item 11). A `Get` or `Search` response longer than `--max-response-bytes` is refused with
@@ -399,6 +399,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   smaller of 16 MiB and `--max-response-bytes` less 16 bytes: `PutBlob` refuses data over it and `GetBlob` a
   reference whose `size` is over it, so every blob `PutBlob` took fits a `GetBlob` answer. No other response is
   checked, so no write is refused for its answer after it was applied.
+- `persia-server` counts the entries of a request message before it decodes it (ROADMAP 13.0.34; SPEC §12.2 "Message
+  sizes"): a `Put` message of more than 10 000 documents, and a `PutBlob` or a `GetBlob` of more than 32 `user_meta`
+  entries, is refused in the memory of its own bytes, where a 17 MiB message of empty entries took 220 to 425 MiB. The
+  refusals are as before, but the `user_meta` count now comes before a blob call's other checks.
 - `persia-server` refuses a `Put` message of more than 10 000 documents (ROADMAP 13.0.12; SPEC §12.2, ADR-0079
   item 11): `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, before the message waits its turn among the writes, and the
   status carries the stream's `persia-put-count`. A client sends more documents in further messages of the stream.

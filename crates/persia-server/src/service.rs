@@ -617,8 +617,8 @@ impl PersiaService for Node {
     /// the read; then `manifest_seq`. A document that is not there is an absent field, never an empty text.
     ///
     /// Last, the response's length against the response limit (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): the
-    /// exact length of the encoded response, measured once the text is built. The limit bounds what is sent, not
-    /// what the read built (ROADMAP 13.0.35).
+    /// exact length of the encoded response. The job stopped at a text that no response within the limit holds (ROADMAP
+    /// 13.0.35).
     async fn get(
         &self,
         request: Request<proto::GetRequest>,
