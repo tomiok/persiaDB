@@ -88,9 +88,33 @@ impl Limits {
         ))
     }
 
-    /// Refuses a response of `encoded` bytes that is over the response limit (SPEC §12.2): `call` is `Get` or
-    /// `Search`, and `levers` what the client can do about it, empty when the request has no lever. A response of
-    /// exactly the limit passes. The text names both numbers and the flag.
+    /// The most bytes of JSON text a `Get` or a `Search` job writes (SPEC §12.2; ROADMAP 13.0.35): the response limit less
+    /// the two bytes, a tag and a length, that a response adds to its text at least. A text over it is in no response
+    /// the server sends, and [`Limits::admit_response`] has the last word on one within it.
+    pub(crate) fn max_response_text(self) -> usize {
+        usize::try_from(self.max_response_bytes.saturating_sub(2)).unwrap_or(usize::MAX)
+    }
+
+    /// Whether `err` is the embedded API's refusal of a text over [`Limits::max_response_text`], by the message
+    /// `Collection::get_json_within` documents: a search request breaks limits of its own with the same code.
+    pub(crate) fn is_text_too_long(self, err: &persia::Error) -> bool {
+        let max = self.max_response_text();
+        err.code() == persia::ErrorCode::Limit
+            && err.message() == format!("the JSON text is longer than the {max} bytes asked for")
+    }
+
+    /// The refusal of a response over the response limit (SPEC §12.2): `call` is `Get` or `Search`, and `levers` what the
+    /// client can do about it, empty when the request has no lever. The text names the limit and the flag, not the
+    /// response's length: the job stopped at the limit, so nobody knows it.
+    pub(crate) fn response_too_long(self, call: &str, levers: &str) -> Status {
+        let max = self.max_response_bytes;
+        status::limit(&format!(
+            "a {call} response longer than {max} bytes: the server sends at most that ({RESPONSE_FLAG}){levers}"
+        ))
+    }
+
+    /// Refuses a response of `encoded` bytes that is over the response limit ([`Limits::response_too_long`]). A response
+    /// of exactly the limit passes.
     pub(crate) fn admit_response(
         self,
         call: &str,
@@ -102,9 +126,7 @@ impl Limits {
         if u32::try_from(encoded).is_ok_and(|encoded| encoded <= max) {
             return Ok(());
         }
-        Err(status::limit(&format!(
-            "a {call} response of {encoded} bytes: the server sends at most {max} ({RESPONSE_FLAG}){levers}"
-        )))
+        Err(self.response_too_long(call, levers))
     }
 
     /// Refuses blob data of `bytes` bytes that is over the blob cap (SPEC §12.2): `what` is how the call names
@@ -306,16 +328,13 @@ mod tests {
         }
         assert_limit(
             &limits.admit_response("Get", 2_049, "").unwrap_err(),
-            "a Get response of 2049 bytes: the server sends at most 2048 (--max-response-bytes)",
+            "a Get response longer than 2048 bytes: the server sends at most that (--max-response-bytes)",
         );
         assert_limit(
             &limits
                 .admit_response("Search", usize::MAX, "; try less")
                 .unwrap_err(),
-            &format!(
-                "a Search response of {} bytes: the server sends at most 2048 (--max-response-bytes); try less",
-                usize::MAX
-            ),
+            "a Search response longer than 2048 bytes: the server sends at most that (--max-response-bytes); try less",
         );
         let widest = Limits::new(1_024, u32::MAX);
         widest.admit_response("Get", 4_294_967_295, "").unwrap();

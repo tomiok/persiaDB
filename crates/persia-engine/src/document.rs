@@ -466,6 +466,11 @@ impl Document {
     pub fn to_json(&self, schema: &CollectionSchema) -> Result<String, DocumentError> {
         json::to_json(self, schema)
     }
+
+    /// A length the text of [`Self::to_json`] is never below ([`json::least_len`]).
+    pub(crate) fn least_json_len(&self) -> usize {
+        json::least_len(self)
+    }
 }
 
 /// A document that breaks a rule of SPEC §6.4.1. `field` names the field, with the index of a list element

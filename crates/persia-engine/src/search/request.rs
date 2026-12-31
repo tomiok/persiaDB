@@ -58,6 +58,12 @@ pub enum RequestError {
         /// [`MAX_WINDOW`].
         max: usize,
     },
+    /// The page's documents take more bytes as JSON than the caller asked for ([`crate::db::Execution::page_bytes`]).
+    #[error("the JSON text is longer than the {max} bytes asked for")]
+    PageTooLong {
+        /// The bound.
+        max: usize,
+    },
     /// A cursor whose values do not match the sort's keys in number or type (SPEC §7.4).
     #[error("a cursor that does not match the sort: {reason}")]
     Cursor {

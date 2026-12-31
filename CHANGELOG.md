@@ -14,6 +14,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Added
 
+- JSON text of at most a length (ROADMAP 13.0.35; ADR-0063 amended): `Collection::get_json_within` and
+  `Collection::search_json_text_within`, and the same two on `AsyncCollection`, take the most bytes the caller has a
+  use for and refuse a longer text with `ErrorCode::Limit`, without holding it whole; a search stops reading its
+  page's documents once they are known to pass the bound.
 - CI checks `persia`'s public API with cargo-semver-checks (ROADMAP 10.5.12; `just semver`, `scripts/semver.sh`):
   the `semver` job compares it with the release on crates.io (the default features and `async`, the surface
   `docs/stability.md` covers) and fails a change that breaks it without the bump that page requires. Between two
@@ -389,9 +393,9 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   memory. The limits on load (concurrent requests, connections, deadlines) are still ROADMAP 13.0.12.
 - `persia-server` bounds the responses that carry stored data back (ROADMAP 13.0.12; SPEC §12.2 "Message sizes",
   ADR-0079 item 11). A `Get` or `Search` response longer than `--max-response-bytes` is refused with
-  `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`; the status message names the response's length, the limit and the flag,
-  and for `Search` the client's levers, `limit` and `projection`. The check comes once the response's text is built
-  (a bound while it is written is ROADMAP 13.0.35). `GetBlob` is bounded before it reads, by the blob cap, the
+  `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`; the status message names the limit and the flag, and for
+  `Search` the client's levers, `limit` and `projection`. The limit also bounds what a refused call builds (ROADMAP
+  13.0.35): the text stops at it, and a search stops reading its page's documents once they pass it. `GetBlob` is bounded before it reads, by the blob cap, the
   smaller of 16 MiB and `--max-response-bytes` less 16 bytes: `PutBlob` refuses data over it and `GetBlob` a
   reference whose `size` is over it, so every blob `PutBlob` took fits a `GetBlob` answer. No other response is
   checked, so no write is refused for its answer after it was applied.

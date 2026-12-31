@@ -138,6 +138,54 @@ impl AsyncCollection {
         })
     }
 
+    /// [`Collection::get_json_within`](crate::Collection::get_json_within) on the pool. Dropping the future of a get
+    /// that has started sets its cancellation token, as for [`get`](Self::get).
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// let notes = block_on(db.create_collection_json(r#"{"name": "notes", "fields": {}, "strict": false}"#))?;
+    /// block_on(notes.put_json(r#"{"id": "a", "mood": "fine"}"#))?;
+    /// let json = block_on(notes.get_json_within("a", 1 << 20))?;
+    /// assert_eq!(json.as_deref(), Some(r#"{"id":"a","mood":"fine"}"#));
+    /// let err = block_on(notes.get_json_within("a", 10)).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::Limit);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Collection::get_json_within`](crate::Collection::get_json_within);
+    /// [`ErrorCode::Closed`](crate::ErrorCode::Closed) if the database closed before the job started.
+    pub fn get_json_within(
+        &self,
+        id: impl Into<String>,
+        max_bytes: usize,
+    ) -> JobFuture<Option<String>> {
+        let collection = self.collection.clone();
+        let id = id.into();
+        self.pool.submit(JobKind::GetJson, move |token| {
+            check_cancelled(token, "get")?;
+            collection.get_json_within(&id, max_bytes)
+        })
+    }
+
     /// [`Collection::put_struct`](crate::Collection::put_struct) on the pool: `value` is written as JSON now, on the
     /// caller's thread (a value that cannot be is refused at once, and nothing is queued), and that JSON is put on the
     /// pool as [`put_json`](Self::put_json) puts it. Once started it runs to its end, even if the future is dropped.
@@ -328,6 +376,53 @@ impl AsyncCollection {
             collection
                 .search_json_cancellable(&json, token.cloned())?
                 .to_json()
+        })
+    }
+
+    /// [`Collection::search_json_text_within`](crate::Collection::search_json_text_within) on the pool. Dropping the
+    /// future of a search that has started cancels it, as for [`search`](Self::search).
+    ///
+    /// ```
+    /// # use std::future::Future;
+    /// # fn block_on<F: Future>(future: F) -> F::Output {
+    /// #     struct Unpark(std::thread::Thread);
+    /// #     impl std::task::Wake for Unpark {
+    /// #         fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+    /// #     }
+    /// #     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    /// #     let mut cx = std::task::Context::from_waker(&waker);
+    /// #     let mut future = std::pin::pin!(future);
+    /// #     loop {
+    /// #         match future.as_mut().poll(&mut cx) {
+    /// #             std::task::Poll::Ready(output) => return output,
+    /// #             std::task::Poll::Pending => std::thread::park(),
+    /// #         }
+    /// #     }
+    /// # }
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// let db = block_on(persia::AsyncDb::open(dir.path().join("app.persia")))?;
+    /// let notes = block_on(db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#))?;
+    /// block_on(notes.put_json(r#"{"id": "n1", "body": "hello world"}"#))?;
+    /// let text = block_on(notes.search_json_text(r#"{"q": "hello"}"#))?;
+    /// assert_eq!(block_on(notes.search_json_text_within(r#"{"q": "hello"}"#, text.len()))?, text);
+    /// let err = block_on(notes.search_json_text_within(r#"{"q": "hello"}"#, 10)).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::Limit);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Collection::search_json_text_within`](crate::Collection::search_json_text_within);
+    /// [`ErrorCode::Closed`](crate::ErrorCode::Closed) if the database closed before the job started.
+    pub fn search_json_text_within(
+        &self,
+        json: impl Into<String>,
+        max_bytes: usize,
+    ) -> JobFuture<String> {
+        let collection = self.collection.clone();
+        let json = json.into();
+        self.pool.submit(JobKind::SearchJson, move |token| {
+            collection.search_json_text_within_cancellable(&json, max_bytes, token.cloned())
         })
     }
 }

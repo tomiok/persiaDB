@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use super::clock::{Clock, SystemClock};
 use super::views::{CollectionViews, each_view_term};
+use crate::document::Document;
 use crate::schema::FieldId;
+use crate::search::request::RequestError;
 use crate::search::{
     EachTerm, Expansion, Hit, Interrupt, Interruptible, Interrupts, Pruning, Steps, TermSource,
     Watch,
@@ -195,12 +197,35 @@ pub struct Execution {
     clock: Option<Arc<dyn Clock>>,
     /// The end of a relaxation step's budget: read as a deadline, set only on the steps after L0.
     budget: Option<(Arc<dyn Clock>, Instant)>,
+    /// The most bytes of JSON the page's documents may take ([`Self::page_bytes`]).
+    page_bytes: Option<usize>,
     /// Runs the views on the calling thread, the last first, so later views publish before earlier ones search.
     #[cfg(test)]
     pub(super) last_first: bool,
     /// Records the thread each view ran on, for the tests of where a search runs (ROADMAP 15.2.10).
     #[cfg(test)]
     pub(super) ran_on: Option<Arc<Mutex<Vec<std::thread::ThreadId>>>>,
+}
+
+/// What the documents of one page take of [`Execution::page_bytes`], over every step of a relaxed search.
+#[derive(Debug)]
+pub(super) struct PageRoom {
+    max: Option<usize>,
+    taken: usize,
+}
+
+impl PageRoom {
+    /// Takes the room of `document`.
+    pub(super) fn take(&mut self, document: &Document) -> Result<(), RequestError> {
+        let Some(max) = self.max else {
+            return Ok(());
+        };
+        self.taken = self.taken.saturating_add(document.least_json_len());
+        if self.taken > max {
+            return Err(RequestError::PageTooLong { max });
+        }
+        Ok(())
+    }
 }
 
 impl Execution {
@@ -252,6 +277,31 @@ impl Execution {
     pub fn budget_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = Some(clock);
         self
+    }
+
+    /// Stops the search with [`RequestError::PageTooLong`] once the documents of its page are known to take more than
+    /// `max` bytes as JSON, while they are read: the document that passes the bound is the last one in memory (ROADMAP
+    /// 13.0.35). For a caller that writes the page as one text of at most `max` bytes: the bound is on the documents
+    /// alone, from their values, so a page that passes it can still be longer as text, and the writer has the last word.
+    ///
+    /// ```
+    /// use persia_engine::db::Execution;
+    ///
+    /// let exec = Execution::default().page_bytes(1 << 20);
+    /// # let _ = exec;
+    /// ```
+    #[must_use]
+    pub fn page_bytes(mut self, max: usize) -> Self {
+        self.page_bytes = Some(max);
+        self
+    }
+
+    /// The room of a page under [`Self::page_bytes`].
+    pub(super) fn page_room(&self) -> PageRoom {
+        PageRoom {
+            max: self.page_bytes,
+            taken: 0,
+        }
     }
 
     /// The clock the relaxation budget and a request's timeout read: [`Self::budget_clock`]'s, else the deadline's,

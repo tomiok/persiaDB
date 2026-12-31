@@ -822,6 +822,15 @@ impl SearchResponse {
     }
 }
 
+/// A run that `token` cancels, if there is one.
+#[cfg(feature = "async")]
+fn cancelled_by(token: Option<persia_engine::db::CancelToken>) -> RunOptions {
+    match token {
+        Some(token) => RunOptions::new().cancel(token),
+        None => RunOptions::new(),
+    }
+}
+
 /// The facade's response for `response`, a search of the collection of `schema`.
 fn response(response: QueryResponse, schema: Arc<CollectionSchema>) -> Result<SearchResponse> {
     let query_truncated = response.query_truncated;
@@ -988,6 +997,33 @@ impl Collection {
         self.search_json(json)?.to_json()
     }
 
+    /// [`search_json_text`](Self::search_json_text) that writes at most `max_bytes` bytes of text (ROADMAP 13.0.35): a
+    /// longer response is refused, with neither its text nor its page whole in memory. The search stops reading the
+    /// page's documents once they are known to be too long, and the text stops at the bound. For a caller that has a
+    /// use for the text only up to a length, as a server has for its response.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {"body": {"type": "text"}}}"#)?;
+    /// notes.put_json(r#"{"id": "n1", "body": "hello world"}"#)?;
+    /// let request = r#"{"q": "hello", "limit": 5, "relax": false}"#;
+    /// let text = notes.search_json_text(request)?;
+    /// assert_eq!(notes.search_json_text_within(request, text.len())?, text);
+    /// let err = notes.search_json_text_within(request, text.len() - 1).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::Limit);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`search_json_text`](Self::search_json_text), and [`ErrorCode::Limit`](crate::ErrorCode::Limit) for a text
+    /// longer than `max_bytes`, with the message `the JSON text is longer than the <max_bytes> bytes asked for`.
+    pub fn search_json_text_within(&self, json: &str, max_bytes: usize) -> Result<String> {
+        let run = RunOptions::new().page_bytes(max_bytes);
+        self.search_json_with(json, run)?.to_json_within(max_bytes)
+    }
+
     /// [`search_json`](Self::search_json) that stops with [`ErrorCode::Cancelled`](crate::ErrorCode::Cancelled) once
     /// `token` is cancelled (the async API's `search_json`, ADR-0064 item 13).
     #[cfg(feature = "async")]
@@ -996,11 +1032,20 @@ impl Collection {
         json: &str,
         token: Option<persia_engine::db::CancelToken>,
     ) -> Result<SearchResponse> {
-        let run = match token {
-            Some(token) => RunOptions::new().cancel(token),
-            None => RunOptions::new(),
-        };
-        self.search_json_with(json, run)
+        self.search_json_with(json, cancelled_by(token))
+    }
+
+    /// [`search_json_text_within`](Self::search_json_text_within) that `token` cancels, as
+    /// [`search_json_cancellable`](Self::search_json_cancellable).
+    #[cfg(feature = "async")]
+    pub(crate) fn search_json_text_within_cancellable(
+        &self,
+        json: &str,
+        max_bytes: usize,
+        token: Option<persia_engine::db::CancelToken>,
+    ) -> Result<String> {
+        let run = cancelled_by(token).page_bytes(max_bytes);
+        self.search_json_with(json, run)?.to_json_within(max_bytes)
     }
 
     /// [`search_json`](Self::search_json) run as `run` says.

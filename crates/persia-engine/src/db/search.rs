@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use super::exec::{Execution, Thresholds, ViewWatch};
+use super::exec::{Execution, PageRoom, Thresholds, ViewWatch};
 use super::snapshot::Located;
 use super::views::CollectionViews;
 use crate::document::Document;
@@ -317,7 +317,11 @@ impl CollectionViews<'_> {
             explanations,
             &request.sort,
             &request.projection,
-            (plan.proximity(), collected.read_ahead),
+            (
+                plan.proximity(),
+                collected.read_ahead,
+                &mut exec.page_room(),
+            ),
         )?;
         for hit in &mut hits {
             hit.request = fingerprint;
@@ -515,7 +519,8 @@ impl CollectionViews<'_> {
 
     /// The hits of `page` with their documents read and projected, each with its explanation in `explanations`
     /// (none when it is shorter). `read_ahead`: the search that found the page read blocks from the disk
-    /// ([`Collected::read_ahead`]), so the page's ids are asked for before the first is read.
+    /// ([`Collected::read_ahead`]), so the page's ids are asked for before the first is read. `room` is what is left
+    /// for the page's documents.
     pub(super) fn page_hits(
         &self,
         segments: &[SegmentView<'_>],
@@ -523,7 +528,7 @@ impl CollectionViews<'_> {
         explanations: Vec<Option<Explanation>>,
         sort: &Sort,
         projection: &Projection,
-        (proximity, read_ahead): (bool, bool),
+        (proximity, read_ahead, room): (bool, bool, &mut PageRoom),
     ) -> Result<Vec<SearchHit>, RequestError> {
         let mut explanations = explanations.into_iter();
         let sort_keys: Arc<[SortKey]> = sort.keys().collect();
@@ -550,6 +555,7 @@ impl CollectionViews<'_> {
                 (Located::Memtable(docid), false) => self.memtable().document(docid)?,
             };
             projection.apply(&mut document);
+            room.take(&document)?;
             hits.push(SearchHit {
                 location: hit.location,
                 score: hit.score,

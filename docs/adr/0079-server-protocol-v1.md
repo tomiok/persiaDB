@@ -450,7 +450,9 @@ critic that checked their claims against the sources) laid out the options; the 
     - **`Get` and `Search` check after their work is done.** The text is already built in memory when it is
       measured: nothing in the facade or the engine bounds the text a job writes (read). So the limit bounds what
       the server sends, not what one call builds. A bound while the text is written is a counting writer in the
-      facade, with an amendment of ADR-0063: ROADMAP 13.0.35, not this leaf.
+      facade, with an amendment of ADR-0063: ROADMAP 13.0.35, not this leaf. **Amended 2026-12-31
+      (part 43):** the job stops at the limit (ADR-0063, "text of at most a length"), so the refusal no longer names
+      the response's length: nobody has measured it. The check here stays, for the bytes around the text.
     - **The blob cap is the smaller of 16 MiB and `--max-response-bytes` less 16 bytes** (this amends item 10, whose
       cap was one constant). The 16 bytes are the 5 of the data's tag and length and the 11 of the largest
       `manifest_seq`, the arithmetic of the longest `GetBlobResponse`; an upper bound for shorter data, and a

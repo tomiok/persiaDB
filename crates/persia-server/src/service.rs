@@ -245,6 +245,15 @@ impl Node {
         status::from_error(err, id)
     }
 
+    /// The status of a `Get` or a `Search` (`call`) whose job failed: the service's own refusal when the text would have
+    /// passed the response limit, with the client's `levers`, and otherwise as [`Node::failed`].
+    fn unanswered(&self, err: persia::Error, call: &str, levers: &str, id: &RequestId) -> Status {
+        if self.limits.is_text_too_long(&err) {
+            return self.limits.response_too_long(call, levers);
+        }
+        self.failed(err, id)
+    }
+
     /// Notes the code of a failed embedded call: the first `Poisoned` makes the node not ready, for good.
     fn note(&self, code: persia::ErrorCode) {
         if code == persia::ErrorCode::Poisoned && !self.poisoned.swap(true, Ordering::Relaxed) {
@@ -619,11 +628,14 @@ impl PersiaService for Node {
         self.at_least(named.min_seq, &id)?;
         let job = self
             .with_db(&id, |db| {
-                db.collection(&named.collection)
-                    .map(|collection| collection.get_json(named.id))
+                db.collection(&named.collection).map(|collection| {
+                    collection.get_json_within(named.id, self.limits.max_response_text())
+                })
             })?
             .map_err(|err| self.failed(err, &id))?;
-        let document_json = job.await.map_err(|err| self.failed(err, &id))?;
+        let document_json = job
+            .await
+            .map_err(|err| self.unanswered(err, "Get", "", &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::GetResponse {
             document_json,
@@ -653,11 +665,17 @@ impl PersiaService for Node {
         self.at_least(asked.min_seq, &id)?;
         let job = self
             .with_db(&id, |db| {
-                db.collection(&asked.collection)
-                    .map(|collection| collection.search_json_text(asked.request_json))
+                db.collection(&asked.collection).map(|collection| {
+                    collection.search_json_text_within(
+                        asked.request_json,
+                        self.limits.max_response_text(),
+                    )
+                })
             })?
             .map_err(|err| self.failed(err, &id))?;
-        let response_json = job.await.map_err(|err| self.failed(err, &id))?;
+        let response_json = job
+            .await
+            .map_err(|err| self.unanswered(err, "Search", SEARCH_LEVERS, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::SearchResponse {
             response_json,
@@ -2603,7 +2621,7 @@ mod tests {
             Code::ResourceExhausted,
             "PERSIA_LIMIT",
             &format!(
-                "a Get response of {get_len} bytes: the server sends at most {} (--max-response-bytes)",
+                "a Get response longer than {} bytes: the server sends at most that (--max-response-bytes)",
                 get_len - 1
             ),
         );
@@ -2629,7 +2647,7 @@ mod tests {
             Code::ResourceExhausted,
             "PERSIA_LIMIT",
             &format!(
-                "a Search response of {search_len} bytes: the server sends at most {} \
+                "a Search response longer than {} bytes: the server sends at most that \
                  (--max-response-bytes); a smaller limit or a projection in the request makes the page shorter",
                 search_len - 1
             ),

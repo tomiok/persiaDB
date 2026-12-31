@@ -31,6 +31,7 @@ mod asynchronous;
 // `Db::backup` (ROADMAP 10.1.8, ADR-0067).
 mod backup;
 mod blob;
+mod bounded;
 mod collection;
 mod db;
 mod documents;

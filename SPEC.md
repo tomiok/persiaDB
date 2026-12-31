@@ -5055,11 +5055,14 @@ the writes submitted ("Load", above) does not bound that memory.
 The response limit is 128 MiB (134 217 728 bytes) by default. The server holds three responses to it, the ones that
 carry stored data back: `GetResponse`, `SearchResponse` and `GetBlobResponse`. A `Get` or a `Search` whose response
 is over the limit is refused, `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`. The status message is the service's own
-text: it names the response's length, the limit and the flag, `--max-response-bytes`, and for `Search` the client's
-levers too, `limit` and `projection`. Both calls check it last, once their work is done and `manifest_seq` is read
-("Calls", above), on the exact length of the encoded response. The text is built whole in memory before it is
-measured, so the limit bounds what the server sends and not what a call builds: a bound while the text is written is
-ROADMAP 13.0.35. `GetBlob` keeps the limit before it reads, by the blob cap ("Calls", above): the cap is at most the
+text: it names the limit and the flag, `--max-response-bytes`, and for `Search` the client's levers too, `limit` and
+`projection`. It does not name the response's length, which nobody measured: the limit also bounds what the call
+builds. The job writes at most the limit less two bytes of text (a response adds a tag and a length to its text, two
+bytes at least) and stops at the first byte over it, and a `Search` stops reading the page's documents once their
+values alone show that the page is over it (`Collection::get_json_within`, `Collection::search_json_text_within`). So
+a refused page has cost its text up to the limit and its documents up to the one that passed the limit, not the page;
+a refused `Get` has cost its document, which is read whole, and its text up to the limit. Both calls check the exact
+length of the encoded response last, once their work is done and `manifest_seq` is read ("Calls", above). `GetBlob` keeps the limit before it reads, by the blob cap ("Calls", above): the cap is at most the
 limit less 16 bytes, and a `GetBlobResponse` is at most 16 bytes longer than its data, the 5 bytes of the data's tag
 and length and the 11 of the largest `manifest_seq`. The longest one is 16 777 232 bytes, with data of 16 MiB.
 
@@ -5081,9 +5084,9 @@ client that reads large documents, pages or blobs raises it. A receive limit of 
 returns, at any setting of the server.
 
 A `GetBlob` in flight holds its answer, up to the blob cap, and the transport's encoded copy of it; a `Get` or a
-`Search` in flight holds the text it built, of any length until it is measured. A read takes no turn among the
-writes, so the reads in flight multiply that. Until ROADMAP 13.0.12 nothing bounds the calls of a connection, the
-connections, or how long a message may stay incomplete.
+`Search` in flight holds the text it built, at most the limit, beside the documents it wrote it from. A read takes no
+turn among the writes, so the reads in flight multiply that, up to the calls the server takes at once ("Load limits",
+above).
 
 **Sequence numbers.** Every response carries `manifest_seq`: the newest committed manifest seq this node had
 published when the call returned. It is a lower bound for a later `min_seq`, not the snapshot an answer was read

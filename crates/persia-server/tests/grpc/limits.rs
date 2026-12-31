@@ -259,7 +259,7 @@ fn put_titled(served: &Served, id: &str, filler: usize) {
 
 /// SPEC §12.2 "Message sizes": `Get` holds its response to the response limit. A `GetResponse` of exactly the
 /// lowered limit is answered, with the embedded text, and one a byte longer is refused, `RESOURCE_EXHAUSTED` with
-/// `PERSIA_LIMIT`: the message names the response's length, the limit and the flag.
+/// `PERSIA_LIMIT`: the message names the limit and the flag.
 #[test]
 fn a_get_response_one_byte_over_the_response_limit_is_refused() {
     let served = Served::start_limited_schema(TITLED, DEFAULT_MAX_REQUEST_BYTES, LOWERED);
@@ -295,7 +295,7 @@ fn a_get_response_one_byte_over_the_response_limit_is_refused() {
         .unwrap_err();
     assert_limit(
         &refused,
-        "a Get response of 4097 bytes: the server sends at most 4096 (--max-response-bytes)",
+        "a Get response longer than 4096 bytes: the server sends at most that (--max-response-bytes)",
         "Get",
     );
     assert_eq!(request_id(refused.metadata()), "limits-get-response");
@@ -319,7 +319,7 @@ fn get_of(id: &str) -> proto::GetRequest {
 
 /// SPEC §12.2 "Message sizes": `Search` holds its response to the response limit. A `SearchResponse` of exactly the
 /// lowered limit is answered, with the embedded text, and one a byte longer is refused, `RESOURCE_EXHAUSTED` with
-/// `PERSIA_LIMIT`: the message names the response's length, the limit, the flag and the client's levers. The levers
+/// `PERSIA_LIMIT`: the message names the limit, the flag and the client's levers. The levers
 /// work: the same search with a `projection` that leaves the document out is answered.
 #[test]
 fn a_search_response_one_byte_over_the_response_limit_is_refused() {
@@ -368,8 +368,8 @@ fn a_search_response_one_byte_over_the_response_limit_is_refused() {
         .unwrap_err();
     assert_limit(
         &refused,
-        "a Search response of 4097 bytes: the server sends at most 4096 (--max-response-bytes); a smaller \
-         limit or a projection in the request makes the page shorter",
+        "a Search response longer than 4096 bytes: the server sends at most that (--max-response-bytes); a \
+         smaller limit or a projection in the request makes the page shorter",
         "Search",
     );
     assert_eq!(request_id(refused.metadata()), "limits-search-response");

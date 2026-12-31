@@ -867,43 +867,23 @@ fn what_a_stream_put_before_a_message_refused_for_its_size_survives_a_kill() {
     );
 }
 
-/// The refusal of a `Search` page over a response limit of 4 096 bytes (SPEC §12.2): the page's length, which the
-/// test reads from the message.
+/// The refusal of a `Search` page over a response limit of 4 096 bytes (SPEC §12.2).
 #[track_caller]
-fn assert_page_too_long(refused: &Status, context: &str) -> usize {
-    assert_eq!(
-        refused.code(),
-        Code::ResourceExhausted,
-        "{context}: {refused:?}"
+fn assert_page_too_long(refused: &Status, context: &str) {
+    assert_limit(
+        refused,
+        "a Search response longer than 4096 bytes: the server sends at most that (--max-response-bytes); a \
+         smaller limit or a projection in the request makes the page shorter",
+        context,
     );
-    assert_eq!(
-        error_code(refused),
-        Some("PERSIA_LIMIT"),
-        "{context}: {refused:?}"
-    );
-    let rest = refused.message().strip_prefix("a Search response of ");
-    let bytes = rest.and_then(|rest| {
-        rest.strip_suffix(
-            " bytes: the server sends at most 4096 (--max-response-bytes); a smaller limit or a projection in \
-             the request makes the page shorter",
-        )
-    });
-    let bytes: usize = bytes
-        .unwrap_or_else(|| panic!("{context}: {refused:?}"))
-        .parse()
-        .unwrap();
-    assert!(bytes > 4_096, "{context}: {refused:?}");
-    bytes
 }
 
 /// One client of the search scenario: `rounds` times, the whole page (refused), then the two levers (answered).
-/// Returns the lengths of the refused page it read, the smallest and the largest.
-async fn search_over_and_under(addr: SocketAddr, rounds: usize, me: usize) -> (usize, usize) {
+async fn search_over_and_under(addr: SocketAddr, rounds: usize, me: usize) {
     const WHOLE: &str = r#"{"relax": false, "limit": 20}"#;
     const FEWER: &str = r#"{"relax": false, "limit": 3}"#;
     const IDS_ONLY: &str = r#"{"relax": false, "limit": 20, "projection": "none"}"#;
     let mut client = connect(addr).await.unwrap();
-    let mut lengths = (usize::MAX, 0);
     for round in 0..rounds {
         let context = format!("search under load: client {me}, round {round}");
         let whole = client.search(searching("notes", WHOLE, 0));
@@ -911,8 +891,7 @@ async fn search_over_and_under(addr: SocketAddr, rounds: usize, me: usize) -> (u
             .await
             .unwrap()
             .unwrap_err();
-        let bytes = assert_page_too_long(&refused, &context);
-        lengths = (lengths.0.min(bytes), lengths.1.max(bytes));
+        assert_page_too_long(&refused, &context);
         for (request, hits) in [(FEWER, 3), (IDS_ONLY, 20)] {
             let found = client.search(searching("notes", request, 0));
             let found = tokio::time::timeout(LIMIT, found)
@@ -925,12 +904,11 @@ async fn search_over_and_under(addr: SocketAddr, rounds: usize, me: usize) -> (u
             assert!(encoded <= 4_096, "{context}: a page of {encoded} bytes");
         }
     }
-    lengths
 }
 
 /// SPEC §12.2 "Message sizes" and the `Search` table ("A response over `--max-response-bytes`", checked last):
 /// under `--max-response-bytes 4096` a search whose page of 20 documents is over the limit is refused,
-/// `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and a message that names the page's length, the limit, the flag and the
+/// `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT` and a message that names the limit, the flag and the
 /// client's levers; and the levers work: the same search with `"limit": 3`, and with `"projection": "none"`, is
 /// answered in at most 4 096 bytes. Under load: four clients ask the three searches fifteen times each while two
 /// more put streams into another collection, and every answer is the same.
@@ -981,10 +959,8 @@ fn a_search_page_over_a_lowered_response_limit_is_refused_under_load_and_its_lev
     let searchers: Vec<_> = (0..SEARCHERS)
         .map(|me| clients.spawn(search_over_and_under(addr, ROUNDS, me)))
         .collect();
-    let mut lengths = (usize::MAX, 0);
     for searcher in searchers {
-        let (least, most) = clients.block_on(searcher).unwrap();
-        lengths = (lengths.0.min(least), lengths.1.max(most));
+        clients.block_on(searcher).unwrap();
     }
     done.store(true, Ordering::Relaxed);
     let streams: u64 = writers
@@ -993,11 +969,63 @@ fn a_search_page_over_a_lowered_response_limit_is_refused_under_load_and_its_lev
         .sum();
     drop(clients);
     println!(
-        "limits: {context}: {SEARCHERS} clients, {ROUNDS} rounds each: every page of 20 documents refused ({} to \
-         {} bytes, at most 4096 sent), every search with a smaller limit or no documents answered, beside {streams} \
-         Put streams of 60 documents",
-        lengths.0, lengths.1
+        "limits: {context}: {SEARCHERS} clients, {ROUNDS} rounds each: every page of 20 documents refused, \
+         every search with a smaller limit or no documents answered, beside {streams} Put streams of 60 documents"
     );
+    server.stop_cleanly(context);
+}
+
+/// SPEC §12.2 "Message sizes" (ROADMAP 13.0.35): a refused page costs what the limit allows, not what the page would
+/// have been. A database of 1 024 documents of 64 KiB each is opened by a new server with `--max-response-bytes
+/// 1048576` (the peak of a process, `VmHWM`, is of its whole life, so the one that wrote them is not measured), and a
+/// search for all of them, plain and relaxed, is refused as one longer than the limit: the page is 64 times the limit,
+/// and its hits alone were more than 64 MiB in memory when the job read them all. The peak stays within 16 MiB of
+/// what it was after a search of one document, which reads and answers the same way.
+#[test]
+fn a_refused_page_of_many_times_the_response_limit_takes_no_memory_of_its_size() {
+    const DOCUMENTS: usize = 1_024;
+    const CEILING_KB: u64 = 16 << 10;
+    let context = "refused page";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.persia");
+    {
+        let server = limited(&path, &[], context);
+        let runtime = support::Runtime::new();
+        let mut client = runtime.client(server.addr);
+        create(&runtime, &mut client, STORED, context);
+        let document = |n: usize| stored(&format!("d{n:04}"), 64 << 10);
+        let messages = (0..DOCUMENTS / 64)
+            .map(|m| putting("notes", (0..64).map(|d| document(m * 64 + d)).collect()));
+        put(&runtime, &mut client, messages.collect()).unwrap();
+        drop((client, runtime));
+        server.stop_cleanly(context);
+    }
+
+    let server = limited(&path, &[(RESPONSE_FLAG, 1 << 20)], context);
+    let pid = server.process.child.id();
+    let runtime = support::Runtime::new();
+    let mut client = runtime.client(server.addr);
+    search(&runtime, &mut client, "notes", r#"{"limit": 1}"#).unwrap();
+    let before = peak_resident_kb(pid);
+    for request in [r#"{"relax": false, "limit": 1024}"#, r#"{"limit": 1024}"#] {
+        let refused = search(&runtime, &mut client, "notes", request).unwrap_err();
+        assert_limit(
+            &refused,
+            "a Search response longer than 1048576 bytes: the server sends at most that (--max-response-bytes); \
+             a smaller limit or a projection in the request makes the page shorter",
+            &format!("{context}: {request}"),
+        );
+    }
+    let peak = peak_resident_kb(pid);
+    println!(
+        "limits: {context}: {DOCUMENTS} documents of 65536 bytes asked for at --max-response-bytes 1048576: the \
+         server's peak resident memory (VmHWM) is {peak} kB, {before} kB before"
+    );
+    assert!(
+        peak < before + CEILING_KB,
+        "{context}: a peak of {peak} kB, {before} kB before the refused pages"
+    );
+    drop((client, runtime));
     server.stop_cleanly(context);
 }
 
@@ -1038,18 +1066,12 @@ fn store_under_the_defaults(path: &Path, context: &str) -> Stored {
     kept
 }
 
-/// Under `--max-response-bytes 4096`: the large document and the large blob are refused, each with the message
-/// that names its size; the small document and the blob of the cap are answered.
+/// Under `--max-response-bytes 4096`: the large document is refused with the message that names the limit, and
+/// the large blob with the one that names its size; the small document and the blob of the cap are answered.
 fn read_under_a_lowered_limit(path: &Path, kept: &Stored, context: &str) {
     let server = limited(path, &[(RESPONSE_FLAG, LOWERED)], context);
     let runtime = support::Runtime::new();
     let mut client = runtime.client(server.addr);
-    let manifest_seq = stats(&runtime, &mut client).unwrap();
-    // What the server would send: the text under the default limits, and the commit the server is at.
-    let encoded = persia_proto::encoded_len(&proto::GetResponse {
-        document_json: Some(kept.large.clone()),
-        manifest_seq,
-    });
     for _ in 0..3 {
         let refused = runtime
             .within(
@@ -1057,10 +1079,8 @@ fn read_under_a_lowered_limit(path: &Path, kept: &Stored, context: &str) {
                 client.get(with_id(getting("notes", "large"), "restart-get")),
             )
             .unwrap_err();
-        let message = format!(
-            "a Get response of {encoded} bytes: the server sends at most 4096 (--max-response-bytes)"
-        );
-        assert_limit(&refused, &message, context);
+        let message = "a Get response longer than 4096 bytes: the server sends at most that (--max-response-bytes)";
+        assert_limit(&refused, message, context);
         assert_eq!(
             request_id(refused.metadata()).as_deref(),
             Some("restart-get")
@@ -1083,8 +1103,7 @@ fn read_under_a_lowered_limit(path: &Path, kept: &Stored, context: &str) {
 
 /// SPEC §12.2 "Message sizes" and "The blob cap": the response limit is a setting of the process, and refuses an
 /// answer, never what is stored. A document and a blob stored under the default limits are refused under
-/// `--max-response-bytes 4096`, `Get` with the response's length (measured here as `persia-proto` encodes it) and
-/// `GetBlob` with the blob's size against the cap of 4 080 bytes, both `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`,
+/// `--max-response-bytes 4096`, `Get` with the limit and `GetBlob` with the blob's size against the cap of 4 080 bytes, both `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`,
 /// while a small document and a blob of exactly the cap are answered. After a restart under
 /// `--max-response-bytes 1048576` both read back byte for byte, and the embedded API reads the same from the file.
 #[test]
@@ -1196,10 +1215,8 @@ fn no_write_of_the_binary_is_refused_for_its_answer_at_the_smallest_response_lim
         .expect_err("a document over the response limit was answered");
     assert_eq!(error_code(&refused), Some("PERSIA_LIMIT"), "{refused:?}");
     assert!(
-        refused.message().starts_with("a Get response of 30")
-            && refused
-                .message()
-                .ends_with(" bytes: the server sends at most 1024 (--max-response-bytes)"),
+        refused.message()
+            == "a Get response longer than 1024 bytes: the server sends at most that (--max-response-bytes)",
         "{context}: {refused:?}"
     );
     let refused = search(&runtime, &mut client, "notes", r#"{"relax": false}"#)
