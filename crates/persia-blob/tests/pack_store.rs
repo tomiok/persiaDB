@@ -770,12 +770,15 @@ fn a_pack_poisoned_by_a_failed_slot_sync_reads_as_a_poisoned_store() {
 
 /// The pack's temporary names (`<pack>.tmp.*`) on `fs`, files only.
 fn temporaries(fs: &SimFs) -> Vec<std::path::PathBuf> {
-    let prefix = format!("{PACK}.tmp.");
-    fs.files()
-        .into_iter()
-        .map(|(p, _)| p)
-        .filter(|p| p.to_string_lossy().starts_with(&prefix))
-        .collect()
+    // By directory and name, not as one text: Windows joins them with `\`.
+    let (dir, pack) = (Path::new(PACK).parent(), Path::new(PACK).file_name());
+    let prefix = format!("{}.tmp.", pack.unwrap().to_string_lossy());
+    let temporary = |p: &Path| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        p.parent() == dir && name.starts_with(&prefix)
+    };
+    let files = fs.files().into_iter().map(|(p, _)| p);
+    files.filter(|p| temporary(p)).collect()
 }
 
 fn write_file(fs: &SimFs, path: &str) {
@@ -820,16 +823,13 @@ fn a_read_write_open_sweeps_the_stale_temporary_files_of_the_pack() {
         let writer = open(&fs, PackMode::ReadWrite).unwrap();
         assert_eq!(writer.recovery().swept, 2, "with a pack: {with_pack}");
         assert_eq!(writer.exists(), with_pack);
-        let names: Vec<String> = fs
-            .files()
-            .into_iter()
-            .map(|(p, _)| p.to_string_lossy().into_owned())
-            .collect();
+        let left = fs.files();
+        let there = |name: &str| left.iter().any(|(p, _)| p == Path::new(name));
         for name in &stale {
-            assert!(!names.contains(name), "{name} swept");
+            assert!(!there(name), "{name} swept");
         }
         for name in &kept {
-            assert!(names.contains(name), "{name} kept");
+            assert!(there(name), "{name} kept");
         }
         // The removals are durable: the directory was synced.
         let crashed = fs.crash(CrashLoss::All);
