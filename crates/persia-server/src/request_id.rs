@@ -12,7 +12,8 @@
 //! [`take_in`].
 //!
 //! It also holds the limit on the calls served at a time (SPEC §12.2 "Load limits") and answers the health checks
-//! (SPEC §12.2 "Health"), since it is the one place every request of every connection passes.
+//! (SPEC §12.2 "Health"), since it is the one place every request of every connection passes. A call's place goes
+//! with its response, whose bytes keep it until they are sent ([`Answer`]; ROADMAP 13.0.47).
 
 use std::fmt;
 use std::future::poll_fn;
@@ -23,7 +24,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
-use tokio::time::Sleep;
+use tokio::time::{Instant, Sleep};
 use tonic::codegen::http::header::{AUTHORIZATION, CONNECTION, CONTENT_TYPE};
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Version};
 use tonic::codegen::{Body, BoxFuture, Bytes, Context, Poll, Service};
@@ -35,7 +36,8 @@ use crate::limits::Limits;
 use crate::peers::REFUSAL_WAIT;
 use crate::security::Auth;
 use crate::service::Node;
-use crate::{health, status};
+use crate::unsent::{Answer, Held};
+use crate::{headers, health, status};
 
 /// The metadata key of a request id, on a request and on its response.
 pub(crate) const KEY: &str = "x-request-id";
@@ -45,9 +47,6 @@ const REFUSED_BYTES: usize = 64 << 10;
 
 /// How long the request of a refused call may take to arrive before the rest of it is left ([`take_in`]).
 const REFUSED_TIME: Duration = Duration::from_secs(1);
-
-/// The longest id a client may send, in bytes.
-const MAX_LEN: usize = 128;
 
 /// The id of one call: the client's when it follows the rule, or else one the server made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +63,7 @@ impl RequestId {
         let Some(sent) = headers.get(KEY).map(HeaderValue::as_bytes) else {
             return (Self::generate(), None);
         };
-        // The rule admits ASCII only, so an id that follows it is text.
-        match std::str::from_utf8(sent).ok().filter(|_| is_valid(sent)) {
+        match headers::request_id(sent) {
             Some(id) => (Self(Arc::from(id)), None),
             None => (Self::generate(), Some(sent.len())),
         }
@@ -110,14 +108,6 @@ impl fmt::Display for RequestId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
-}
-
-/// Whether a client's id follows the rule of SPEC §12.2.
-fn is_valid(id: &[u8]) -> bool {
-    (1..=MAX_LEN).contains(&id.len())
-        && id
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
 /// This process's nonce, made once.
@@ -344,9 +334,9 @@ where
     S::Error: Send + 'static,
     ReqBody: Body<Data = Bytes> + Send + 'static,
     ReqBody::Error: Send,
-    ResBody: Default + Send + 'static,
+    ResBody: Body<Data = Bytes> + Default + Send + Unpin + 'static,
 {
-    type Response = S::Response;
+    type Response = Response<Answer<ResBody>>;
     type Error = S::Error;
     type Future = BoxFuture<Self::Response, Self::Error>;
 
@@ -376,7 +366,7 @@ where
             // would run a call over it whatever its content type, so a web page could post one to a server on
             // loopback. A call needs HTTP/2, which no browser speaks in cleartext (SPEC §12.2 "Health").
             if request.version() != Version::HTTP_2 {
-                let mut refused = Response::new(ResBody::default());
+                let mut refused = Response::new(Answer::default());
                 *refused.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
                 return Box::pin(std::future::ready(Ok(closing(refused, last))));
             }
@@ -385,7 +375,7 @@ where
             // the client certificate it holds, and asks first (a preflight, refused here too) only for a content
             // type like gRPC's. The refusal is plain HTTP, as the one above: no call, no id.
             if !is_grpc(request.headers()) {
-                let mut refused = Response::new(ResBody::default());
+                let mut refused = Response::new(Answer::default());
                 *refused.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
                 return self.refused(request, refused);
             }
@@ -415,16 +405,23 @@ where
             return self.refused(request, refusal);
         };
         request.extensions_mut().insert(id.clone());
+        let conn = request.extensions().get::<ConnInfo>();
+        let unsent = conn.map(|conn| Arc::clone(&conn.unsent));
         let call = self.inner.call(request);
         let limits = self.limits;
         let node = self.node.clone();
+        // The response takes the place with it (SPEC §12.2 "Load limits"; ROADMAP 13.0.47), and is late a request
+        // timeout from now. A time no clock reaches is none.
+        let sent = move |response: Response<ResBody>, timeout: Option<Duration>| {
+            let due = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
+            let held = Held::new(place, unsent.zip(due));
+            response.map(|body| Answer::holding(body, held))
+        };
         Box::pin(
             async move {
-                // Held until the service answered: a `Put` stream counts for as long as it is open.
-                let _place = place;
                 // Without a node the service has no stop to race: the call is the inner service's alone.
                 let Some(node) = node else {
-                    return Ok(answered(call.await?, limits, &id));
+                    return Ok(sent(answered(call.await?, limits, &id), None));
                 };
                 let _counted = node.count_call();
                 let marks = Arc::new(Call::default());
@@ -476,7 +473,7 @@ where
                         status::waited_too_long("the call's request", timeout).into_http()
                     }
                 };
-                Ok(answered(response, limits, &id))
+                Ok(sent(answered(response, limits, &id), timeout))
             }
             .instrument(span),
         )
@@ -666,7 +663,10 @@ mod tests {
         let nonces: HashSet<&str> = ids.iter().map(|id| id.as_str().split_at(16).0).collect();
         assert_eq!(nonces.len(), 1);
         // A generated id follows the rule a client's must.
-        assert!(ids.iter().all(|id| is_valid(id.as_str().as_bytes())));
+        assert!(
+            ids.iter()
+                .all(|id| headers::request_id(id.as_str().as_bytes()).is_some())
+        );
     }
 
     #[test]
@@ -687,8 +687,16 @@ mod tests {
                 || byte.is_ascii_lowercase()
                 || byte.is_ascii_digit()
                 || b"-_.:".contains(&byte);
-            assert_eq!(is_valid(&[byte]), allowed, "{byte:#04x}");
-            assert_eq!(is_valid(&[b'a', byte, b'z']), allowed, "{byte:#04x} inside");
+            assert_eq!(
+                headers::request_id(&[byte]).is_some(),
+                allowed,
+                "{byte:#04x}"
+            );
+            assert_eq!(
+                headers::request_id(&[b'a', byte, b'z']).is_some(),
+                allowed,
+                "{byte:#04x} inside"
+            );
             // Through the headers too, for every byte a header value can hold.
             let Ok(value) = HeaderValue::from_bytes(&[b'a', byte, b'z']) else {
                 assert!(!allowed, "{byte:#04x}");
@@ -734,7 +742,7 @@ mod tests {
     }
 
     impl Service<Request<Body>> for Logs {
-        type Response = Response<()>;
+        type Response = Response<Body>;
         type Error = std::convert::Infallible;
         type Future = BoxFuture<Self::Response, Self::Error>;
 
@@ -751,16 +759,16 @@ mod tests {
                 } else {
                     tracing::info!(seen = ?seen.map(|id| id.to_string()), "the stub answers");
                 }
-                Ok(Response::new(()))
+                Ok(Response::new(Body::default()))
             })
         }
     }
 
-    fn called(path: &str, id: Option<&[u8]>) -> Response<()> {
+    fn called(path: &str, id: Option<&[u8]>) -> Response<Answer<Body>> {
         called_on(Logs { failing: false }, path, id)
     }
 
-    fn called_on(service: Logs, path: &str, id: Option<&[u8]>) -> Response<()> {
+    fn called_on(service: Logs, path: &str, id: Option<&[u8]>) -> Response<Answer<Body>> {
         let mut request = Request::new(Body::default());
         *request.uri_mut() = path.parse().unwrap();
         if let Some(id) = id {
@@ -893,7 +901,7 @@ mod tests {
                 .unwrap();
             block_on(service.clone().call(request)).unwrap()
         };
-        let status = |response: &Response<Body>| {
+        let status = |response: &Response<Answer<Body>>| {
             response
                 .headers()
                 .get("grpc-status")
@@ -1118,7 +1126,7 @@ mod tests {
         struct Oversize;
 
         impl Service<Request<Body>> for Oversize {
-            type Response = Response<()>;
+            type Response = Response<Body>;
             type Error = std::convert::Infallible;
             type Future = BoxFuture<Self::Response, Self::Error>;
 
@@ -1127,7 +1135,7 @@ mod tests {
             }
 
             fn call(&mut self, _: Request<Body>) -> Self::Future {
-                Box::pin(async { Ok(tonic::Status::out_of_range(TONICS).into_http::<()>()) })
+                Box::pin(async { Ok(tonic::Status::out_of_range(TONICS).into_http::<Body>()) })
             }
         }
 
@@ -1163,7 +1171,7 @@ mod tests {
         struct Never(Arc<AtomicU64>);
 
         impl Service<Request<Body>> for Never {
-            type Response = Response<()>;
+            type Response = Response<Body>;
             type Error = std::convert::Infallible;
             type Future = BoxFuture<Self::Response, Self::Error>;
 
@@ -1260,7 +1268,7 @@ mod tests {
     }
 
     impl Service<Request<Body>> for Waits {
-        type Response = Response<()>;
+        type Response = Response<Body>;
         type Error = std::convert::Infallible;
         type Future = BoxFuture<Self::Response, Self::Error>;
 
@@ -1282,7 +1290,7 @@ mod tests {
                     Call::wrote();
                 }
                 released.notified().await;
-                let mut response = Response::new(());
+                let mut response = Response::new(Body::default());
                 response
                     .headers_mut()
                     .insert("its-own", HeaderValue::from_static("answer"));
@@ -1604,7 +1612,7 @@ mod tests {
         };
 
         block_on(async {
-            let closes = |answer: &Response<()>| {
+            let closes = |answer: &Response<Answer<Body>>| {
                 assert_eq!(answer.status(), StatusCode::OK);
                 answer.headers().get(CONNECTION).cloned()
             };
@@ -1945,7 +1953,7 @@ mod tests {
                 "a malformed authorization header",
             ),
         ];
-        let header = |answer: &Response<()>, name: &str| {
+        let header = |answer: &Response<Answer<Body>>, name: &str| {
             answer
                 .headers()
                 .get(name)
@@ -1954,7 +1962,7 @@ mod tests {
                 .unwrap()
                 .to_owned()
         };
-        let is_unauthenticated = |answer: &Response<()>, id: &str| {
+        let is_unauthenticated = |answer: &Response<Answer<Body>>, id: &str| {
             assert_eq!(header(answer, GRPC_STATUS), "16", "{id}: UNAUTHENTICATED");
             assert_eq!(
                 header(answer, status::ERROR_CODE_KEY),
@@ -2089,8 +2097,8 @@ mod tests {
             });
             request
         };
-        let code = |answer: Result<Response<()>, _>| {
-            let answer: Response<()> =
+        let code = |answer: Result<Response<Answer<Body>>, _>| {
+            let answer: Response<Answer<Body>> =
                 answer.unwrap_or_else(|never: std::convert::Infallible| match never {});
             answer.headers().get(GRPC_STATUS).cloned()
         };
@@ -2183,7 +2191,7 @@ mod tests {
     struct SeesHeaders(Arc<std::sync::Mutex<Vec<Vec<String>>>>);
 
     impl Service<Request<Body>> for SeesHeaders {
-        type Response = Response<()>;
+        type Response = Response<Body>;
         type Error = std::convert::Infallible;
         type Future = BoxFuture<Self::Response, Self::Error>;
 
@@ -2194,7 +2202,7 @@ mod tests {
         fn call(&mut self, request: Request<Body>) -> Self::Future {
             let names = request.headers().keys().map(ToString::to_string).collect();
             self.0.lock().unwrap().push(names);
-            Box::pin(std::future::ready(Ok(Response::new(()))))
+            Box::pin(std::future::ready(Ok(Response::new(Body::default()))))
         }
     }
 

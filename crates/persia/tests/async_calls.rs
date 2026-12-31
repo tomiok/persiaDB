@@ -1106,6 +1106,29 @@ fn search_json_text_resolves_to_what_its_sync_form_returns() {
         assert_eq!(ran(&probe), (JobKind::SearchJson, None), "{request}");
         assert!(probe.quiet(), "one job: {request}");
         assert_eq!(text, expected, "{request}");
+        // The same text within its own length, and the same refusal one byte below it (13.0.35).
+        let within = block_on(async_notes.search_json_text_within(request, expected.len()));
+        assert_eq!(ran(&probe), (JobKind::SearchJson, None), "{request}");
+        assert_eq!(within.unwrap(), expected, "{request}");
+        let less = expected.len() - 1;
+        let refused = sync_notes
+            .search_json_text_within(request, less)
+            .unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::Limit, "{request}: {refused}");
+        assert_eq!(
+            refused.message(),
+            format!("the JSON text is longer than the {less} bytes asked for")
+        );
+        let err = block_on(async_notes.search_json_text_within(request, less)).unwrap_err();
+        assert_eq!(
+            (ran(&probe), err.code(), err.message()),
+            (
+                (JobKind::SearchJson, Some(ErrorCode::Limit)),
+                refused.code(),
+                refused.message()
+            ),
+            "{request}"
+        );
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         relaxed += usize::from(json["relaxation"]["level"] != "exact");
     }
@@ -1130,6 +1153,34 @@ fn search_json_text_resolves_to_what_its_sync_form_returns() {
             (err.code(), err.message()),
             (expected.code(), expected.message()),
             "{bad}"
+        );
+    }
+
+    let whole = sync_notes.get_json("n01").unwrap().unwrap();
+    for (id, max, expected) in [
+        ("n01", whole.len(), Some(whole.as_str())),
+        ("n01", usize::MAX, Some(whole.as_str())),
+        ("gone", 0, None),
+    ] {
+        assert_eq!(
+            sync_notes.get_json_within(id, max).unwrap().as_deref(),
+            expected
+        );
+        let text = block_on(async_notes.get_json_within(id, max)).unwrap();
+        assert_eq!(
+            (ran(&probe), text.as_deref()),
+            ((JobKind::GetJson, None), expected)
+        );
+    }
+    let less = whole.len() - 1;
+    let refused = sync_notes.get_json_within("n01", less).unwrap_err();
+    let err = block_on(async_notes.get_json_within("n01", less)).unwrap_err();
+    assert_eq!(ran(&probe), (JobKind::GetJson, Some(ErrorCode::Limit)));
+    for err in [refused, err] {
+        assert_eq!(err.code(), ErrorCode::Limit);
+        assert_eq!(
+            err.message(),
+            format!("the JSON text is longer than the {less} bytes asked for")
         );
     }
 

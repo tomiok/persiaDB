@@ -1,10 +1,11 @@
 //! Writing and reading documents through a [`Collection`] (SPEC §6.4, §8.1, §8.2, §9.6; ROADMAP 10.1.3).
 
 use persia_blob::BlobRef;
-use persia_engine::document::{Document, DocumentError};
+use persia_engine::document::{Document, DocumentError, DocumentJson};
 use persia_engine::wal::Durability;
 
 use crate::Blob;
+use crate::bounded::to_json_within;
 use crate::collection::Collection;
 use crate::db::Db;
 use crate::internal::documents::Blob as StoreBlob;
@@ -303,6 +304,39 @@ impl Collection {
         self.read(|c| match c.get(id).map_err(Error::wrap)? {
             None => Ok(None),
             Some(doc) => doc.to_json(c.schema()).map(Some).map_err(unwritable),
+        })
+    }
+
+    /// [`get_json`](Self::get_json) that writes at most `max_bytes` bytes of text: a longer document is refused, and its
+    /// text is never whole in memory (ROADMAP 13.0.35). For a caller that has a use for the text only up to a length,
+    /// as a server has for its response. The document itself is read whole first.
+    ///
+    /// ```
+    /// # if cfg!(miri) { return Ok(()); } // real files: Miri's isolation has no filesystem
+    /// # let dir = tempfile::tempdir()?;
+    /// # let db = persia::Db::open(dir.path().join("app.persia"))?;
+    /// let notes = db.create_collection_json(r#"{"name": "notes", "fields": {}, "strict": false}"#)?;
+    /// notes.put_json(r#"{"id": "a", "mood": "fine"}"#)?;
+    /// assert_eq!(notes.get_json_within("a", 24)?.as_deref(), Some(r#"{"id":"a","mood":"fine"}"#));
+    /// let err = notes.get_json_within("a", 23).unwrap_err();
+    /// assert_eq!(err.code(), persia::ErrorCode::Limit);
+    /// assert_eq!(notes.get_json_within("b", 0)?, None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`get_json`](Self::get_json), and [`ErrorCode::Limit`](crate::ErrorCode::Limit) for a text longer than
+    /// `max_bytes`, with the message `the JSON text is longer than the <max_bytes> bytes asked for`.
+    pub fn get_json_within(&self, id: &str, max_bytes: usize) -> Result<Option<String>> {
+        self.read(|c| match c.get(id).map_err(Error::wrap)? {
+            None => Ok(None),
+            Some(doc) => {
+                let json = DocumentJson::new(&doc, c.schema()).map_err(unwritable)?;
+                to_json_within(&json, max_bytes, |e| {
+                    unwritable(DocumentError::Json(format!("writing the document: {e}")))
+                })
+                .map(Some)
+            }
         })
     }
 

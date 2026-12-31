@@ -872,28 +872,28 @@ struct Shape {
     refusal: (Code, &'static str),
 }
 
-/// What one request message of small entries takes in the server once the transport decoded it (SPEC §12.2
-/// "Message sizes"; ROADMAP 13.0.12, ADR-0079 item 11): the figures of the SPEC are the ones this test prints. The
-/// decoding comes before any handler, so the handler's refusal of such a message (a `Put` message over 10 000
-/// documents, a blob with more than 32 `user_meta` entries) does not bound it; the bound is ROADMAP 13.0.34.
+/// What one request message of small entries takes in the server (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12, 13.0.34;
+/// ADR-0079 item 11): the figures of the SPEC are the ones this test prints. Such a message is over a cap (10 000 documents
+/// of a `Put` message, 32 `user_meta` entries of a blob), and is refused by its count before it is decoded.
 ///
-/// Three shapes, each a message that is entries and nothing else, filled to the request limit:
+/// Four shapes, each a message that is entries and nothing else, filled to the request limit:
 ///
 /// - `Put`: `documents_json` entries with no text, 2 bytes each on the wire (a tag and a length of 0);
 /// - `PutBlob`: `user_meta` entries with no key and no value, 2 bytes each (a tag and a length of 0);
 /// - `PutBlob`: `user_meta` entries with a key of one byte and a value of one byte, 8 bytes each (a tag, a length
-///   of 6, and for each of the two a tag, a length and the byte).
+///   of 6, and for each of the two a tag, a length and the byte);
+/// - `GetBlob`: `blob_ref` written again and again, each with one `user_meta` entry with no key and no value, 4 bytes.
 ///
 /// Each at the default request limit (17 825 792 bytes) and at a lowered one (`--max-request-bytes 1048576`), on a
 /// server of its own: `VmHWM` is the peak of a process's whole life, so one process gives one figure. The message
 /// is sent as bytes made by hand, so the test process builds no entry. The figure is the peak after the call less
-/// the peak before it, of a debug build; it holds the transport's buffer of the message beside what was decoded.
+/// the peak before it, of a debug build.
 ///
-/// The test prints the figures and asserts a loose ceiling only: 64 times the message and 64 MiB above the idle
-/// server, against a server that holds several times what it does today, not against an allocator's rounding.
+/// The test prints the figures and asserts that they are the message's own buffer, which doubles as it grows: at most
+/// twice the message and 8 MiB. Decoded, the four shapes took 13 to 25 times the message.
 #[test]
-fn the_memory_of_a_decoded_message_of_small_entries_is_measured() {
-    const SHAPES: [Shape; 3] = [
+fn a_message_of_many_small_entries_is_refused_in_the_memory_of_its_bytes() {
+    const SHAPES: [Shape; 4] = [
         Shape {
             call: "Put",
             entry: "documents_json entries with no text",
@@ -912,10 +912,16 @@ fn the_memory_of_a_decoded_message_of_small_entries_is_measured() {
             encoded: "\x1a\x06\x0a\x01k\x12\x01v",
             refusal: (Code::InvalidArgument, "PERSIA_INVALID_ARGUMENT"),
         },
+        Shape {
+            call: "GetBlob",
+            entry: "blob_refs, which the decoder merges, of one user_meta entry",
+            encoded: "\x0a\x02\x2a\x00",
+            refusal: (Code::InvalidArgument, "PERSIA_INVALID_ARGUMENT"),
+        },
     ];
     /// The default of `--max-request-bytes`, written out, and the lowered setting.
     const LIMITS: [u32; 2] = [17_825_792, 1_048_576];
-    const SLACK_KB: u64 = 64 << 10;
+    const SLACK_KB: u64 = 8 << 10;
 
     let context = "decoded";
     for shape in &SHAPES {
@@ -972,7 +978,7 @@ fn the_memory_of_a_decoded_message_of_small_entries_is_measured() {
                 tenths / 10,
                 tenths % 10
             );
-            let ceiling = 64 * bytes / 1024 + SLACK_KB;
+            let ceiling = 2 * bytes / 1024 + SLACK_KB;
             assert!(
                 above < ceiling,
                 "{what}: {above} kB above idle, over the ceiling of {ceiling} kB"

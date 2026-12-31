@@ -14,6 +14,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Added
 
+- JSON text of at most a length (ROADMAP 13.0.35; ADR-0063 amended): `Collection::get_json_within` and
+  `Collection::search_json_text_within`, and the same two on `AsyncCollection`, take the most bytes the caller has a
+  use for and refuse a longer text with `ErrorCode::Limit`, without holding it whole; a search stops reading its
+  page's documents once they are known to pass the bound.
 - CI checks `persia`'s public API with cargo-semver-checks (ROADMAP 10.5.12; `just semver`, `scripts/semver.sh`):
   the `semver` job compares it with the release on crates.io (the default features and `async`, the surface
   `docs/stability.md` covers) and fails a change that breaks it without the bump that page requires. Between two
@@ -302,6 +306,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives back its place among the
   `--max-concurrent-requests`. A client that sent a call's headers and nothing more held that place for as long as
   its connection lived.
+- `persia-server` counts a call among its `--max-concurrent-requests` until its response is sent, and gives a client
+  `--request-timeout` to read it (ROADMAP 13.0.47; SPEC §12.2 "Load limits", ADR-0079 item 16): past it the
+  connection is ended. A call gave its place back when it was answered, so clients that did not read held as many
+  responses as they could open streams: 64 answers of 4 MiB at a limit of 8 calls.
 - `/livez` of `persia-server` is 503 once the database is poisoned (ROADMAP 13.0.43, 13.0.46; SPEC §12.2 "Health"),
   as `/readyz` is, from the write, or the background commit, that failed on: both checks ask the database. A
   poisoned writer needs a restart, and an orchestrator that restarts on its liveness check alone, as Kubernetes does,
@@ -385,16 +393,20 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   the memory one message can take: the transport decodes a whole message before any handler runs, and a decoded
   message can take a multiple of its length: measured by a system test, a message of the default limit that is all
   empty entries took about 221 MiB as a `Put` (13 times the message) and 425 MiB as a `PutBlob` of `user_meta` entries
-  (25 times), on Linux in a debug build (a bound before the decoding is ROADMAP 13.0.34). Raising it raises that
+  (25 times), on Linux in a debug build, until the entries were counted before the decoding (ROADMAP 13.0.34, below). Raising it raises that
   memory. The limits on load (concurrent requests, connections, deadlines) are still ROADMAP 13.0.12.
 - `persia-server` bounds the responses that carry stored data back (ROADMAP 13.0.12; SPEC §12.2 "Message sizes",
   ADR-0079 item 11). A `Get` or `Search` response longer than `--max-response-bytes` is refused with
-  `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`; the status message names the response's length, the limit and the flag,
-  and for `Search` the client's levers, `limit` and `projection`. The check comes once the response's text is built
-  (a bound while it is written is ROADMAP 13.0.35). `GetBlob` is bounded before it reads, by the blob cap, the
+  `RESOURCE_EXHAUSTED` and `PERSIA_LIMIT`; the status message names the limit and the flag, and for
+  `Search` the client's levers, `limit` and `projection`. The limit also bounds what a refused call builds (ROADMAP
+  13.0.35): the text stops at it, and a search stops reading its page's documents once they pass it. `GetBlob` is bounded before it reads, by the blob cap, the
   smaller of 16 MiB and `--max-response-bytes` less 16 bytes: `PutBlob` refuses data over it and `GetBlob` a
   reference whose `size` is over it, so every blob `PutBlob` took fits a `GetBlob` answer. No other response is
   checked, so no write is refused for its answer after it was applied.
+- `persia-server` counts the entries of a request message before it decodes it (ROADMAP 13.0.34; SPEC §12.2 "Message
+  sizes"): a `Put` message of more than 10 000 documents, and a `PutBlob` or a `GetBlob` of more than 32 `user_meta`
+  entries, is refused in the memory of its own bytes, where a 17 MiB message of empty entries took 220 to 425 MiB. The
+  refusals are as before, but the `user_meta` count now comes before a blob call's other checks.
 - `persia-server` refuses a `Put` message of more than 10 000 documents (ROADMAP 13.0.12; SPEC §12.2, ADR-0079
   item 11): `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, before the message waits its turn among the writes, and the
   status carries the stream's `persia-put-count`. A client sends more documents in further messages of the stream.
@@ -576,6 +588,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Fixed
 
+- A blob put again no longer grows the blob pack (ROADMAP 13.0.31; SPEC §9.2, ADR-0034 amended): `put_blob`, and so the
+  server's `PutBlob`, wrote the bytes to `<db>.persia.blobs` before it found the blob stored, so a client that repeated
+  a put of 16 MiB grew the file by 16 MiB a call until the database was opened again, or for good when another blob
+  followed. The writer now looks the id up once the bytes are hashed, and writes nothing for a blob it holds. A blob
+  of more than 28 MiB still writes the windows of 8 chunks that filled before its end was read (ROADMAP 10.1.92).
 - `persia-server` no longer takes a whole processor core while it is out of file descriptors (ROADMAP 13.0.24): it
   accepts on a listener of its own, which waits 100 ms after an accept the operating system refused, where the
   transport's loop retried at once.

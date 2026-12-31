@@ -26,7 +26,8 @@
 //! read as ended (tonic reports a cancel as the end of the stream), so the end of a stream writes nothing. The
 //! server bounds the writes it submits at a time (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every
 //! write takes a permit of one gate), its connections, the calls it serves at a time, and how long a call waits for
-//! the gate or for its client's next message (ROADMAP 13.0.12, its half about load; SPEC §12.2 "Load limits"). The
+//! the gate or for its client's next message (ROADMAP 13.0.12, its half about load; SPEC §12.2 "Load limits"). A call
+//! counts among them until its response is sent, and a client has that same time to read it (ROADMAP 13.0.47). The
 //! database's queue itself is not bounded.
 //!
 //! # Start and stop
@@ -46,6 +47,7 @@ mod api_keys;
 mod blobs;
 mod call;
 mod config;
+mod headers;
 mod health;
 mod incoming;
 mod limits;
@@ -59,6 +61,7 @@ mod test_hold;
 #[cfg(test)]
 mod test_log;
 mod tls;
+mod unsent;
 
 use std::fmt;
 use std::future::Future;
@@ -178,6 +181,10 @@ const LARGEST_PUT_BLOB_REQUEST: usize = {
 // At the default limits the blob cap is reachable: no request it allows is refused by the request limit first (SPEC
 // §12.2). A `u32` widens to a length here, where a constant cannot call `try_from`.
 const _: () = assert!(LARGEST_PUT_BLOB_REQUEST <= DEFAULT_MAX_REQUEST_BYTES as usize);
+
+// The count of `user_meta` entries is refused by the codec before a message is decoded, and by the handler after: one cap
+// (SPEC §12.2; ROADMAP 13.0.34).
+const _: () = assert!(persia_proto::MAX_USER_META_ENTRIES == persia::BlobRef::MAX_META_ENTRIES);
 
 /// What [`serve`] is told beside the database, the listener and the stop.
 #[derive(Debug, Clone)]

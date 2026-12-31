@@ -863,3 +863,25 @@ refused it. Approved by the owner on 2026-12-30 (part 42); the rule is SPEC §4.
 6. **The close reports it**, and what a background round was refused for is not what it reports, `Conflict` or
    `Corrupt`: its own final commit asks again and answers for the state it leaves. Any other failure of a round is kept,
    as before.
+
+## Amendment (2026-12-31): JSON text of at most a length (ROADMAP 13.0.35)
+
+The server compared a `Get` or `Search` response with its limit once the whole text was built, so a refused page took
+the memory of the page: a search for 2 000 documents of 50 KB, refused at a limit of 1 MiB, took 258 MiB. Approved by the
+owner on 2026-12-31 (part 43):
+
+1. **`Collection::get_json_within(id, max_bytes)` and `Collection::search_json_text_within(json, max_bytes)`**, and the two
+   on `AsyncCollection`. Each returns what `get_json` or `search_json_text` returns, or `Limit` when the text is longer
+   than `max_bytes`. The writer stops at the first byte over, and its buffer never grows past the bound.
+2. **A second bound inside the engine**, `Execution::page_bytes`: the hits of a page are most of its memory (213 of
+   the 258 MiB), and they are read before a byte is written. Each document read adds a length its JSON is never below,
+   from its values alone; the search stops at the document that passes the bound. It counts nothing it is not sure of, so
+   it never refuses a page that fits, and the writer has the last word.
+3. **The refusal does not say how long the text would have been.** Knowing it means writing it all, about as slow as
+   building it (85 against 87 ms for 100 MB) for a number the caller cannot act on.
+4. **The message is part of the contract**: `the JSON text is longer than the <max_bytes> bytes asked for`. A search
+   request breaks limits of its own (its window, its sort keys) with the same code, and the server must tell its own
+   limit from those. A code of its own was the alternative; `Limit` is what it is, and a code cannot be taken back.
+5. `max_bytes` bounds the text, not the documents: `get_json_within` reads its one document whole (16 MiB of encoding at
+   most), and explanations, cursors and facets of a page are held to the bound only as text.
+6. Additive: two lines of `crates/persia/public-api.txt` for `Collection` and two for `AsyncCollection`.

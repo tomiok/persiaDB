@@ -121,3 +121,25 @@ only atomic primitive; a blob can be larger than memory; uploads from servers ca
 | F | Remote manifest key | `blobs/<xx>/<id>` · `blobs/<xx>/<id>/manifest` · `.bm` suffix | **`blobs/<xx>/<id>`** (one key per blob, also for 9.3.3's inline form) |
 | G | HTTP expected-id header | `Repr-Digest` (RFC 9530, base64) · `x-persia-blob-id` (hex) | **`Repr-Digest`** |
 | H | Backends without `conditional_put` | `Unsupported` · last-writer-wins `put` | **`Unsupported`** |
+
+## Amendment (2026-12-31): the pack looks an id up before it stages (ROADMAP 13.0.31)
+
+"Every upload writes its bytes, even a duplicate" (Consequences) let a client of the server grow the pack by 16 MiB with
+each repeated `PutBlob`, for as long as the server ran and, where another blob was stored after it, until a rewrite.
+Measured (2026-12-30, Linux, over `PutBlob`): 16 MiB put five times left a pack of 83 899 816 bytes. Approved by the
+owner on 2026-12-31 (part 43):
+
+1. **Asked after the hash, never instead of it.** `put_blob` reads and hashes every byte as before, so choice B stands: an
+   id alone still references nothing. Only the write is saved.
+2. **`BlobStore::find_bound`**, `None` by default. The pack answers with its writer mutex held, so what it shows is durable,
+   and refuses as `stage_chunk` does (poisoned, cut, moved): a stopped pack does not answer for some blobs and fail for
+   others. The remote layout keeps the default: the question would cost a request for each new blob, and a duplicate's
+   chunks are deleted there.
+3. **The pin comes first**, as for every look-up (§9.5): a rewrite that planned to drop the blob is deferred, and one that
+   already dropped it leaves nothing to find.
+4. **What still writes twice.** A blob of a window or more has staged its earlier windows; a caller that knows the id could
+   be spared them, which is not done. Puts of one new blob at once each stage it, at most once for each of its threads that runs one.
+5. **Rejected:** cutting the staged bytes back after the bind. It writes first, works only while they are the file's
+   tail, and a cut that fails needs a rule of its own. A bound on the growth bounds the harm and keeps the cause.
+
+No change of the format: the pack holds the same frames, fewer of them.

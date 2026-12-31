@@ -245,6 +245,15 @@ impl Node {
         status::from_error(err, id)
     }
 
+    /// The status of a `Get` or a `Search` (`call`) whose job failed: the service's own refusal when the text would have
+    /// passed the response limit, with the client's `levers`, and otherwise as [`Node::failed`].
+    fn unanswered(&self, err: persia::Error, call: &str, levers: &str, id: &RequestId) -> Status {
+        if self.limits.is_text_too_long(&err) {
+            return self.limits.response_too_long(call, levers);
+        }
+        self.failed(err, id)
+    }
+
     /// Notes the code of a failed embedded call: the first `Poisoned` makes the node not ready, for good.
     fn note(&self, code: persia::ErrorCode) {
         if code == persia::ErrorCode::Poisoned && !self.poisoned.swap(true, Ordering::Relaxed) {
@@ -608,8 +617,8 @@ impl PersiaService for Node {
     /// the read; then `manifest_seq`. A document that is not there is an absent field, never an empty text.
     ///
     /// Last, the response's length against the response limit (SPEC §12.2 "Message sizes"; ROADMAP 13.0.12): the
-    /// exact length of the encoded response, measured once the text is built. The limit bounds what is sent, not
-    /// what the read built (ROADMAP 13.0.35).
+    /// exact length of the encoded response. The job stopped at a text that no response within the limit holds (ROADMAP
+    /// 13.0.35).
     async fn get(
         &self,
         request: Request<proto::GetRequest>,
@@ -619,11 +628,14 @@ impl PersiaService for Node {
         self.at_least(named.min_seq, &id)?;
         let job = self
             .with_db(&id, |db| {
-                db.collection(&named.collection)
-                    .map(|collection| collection.get_json(named.id))
+                db.collection(&named.collection).map(|collection| {
+                    collection.get_json_within(named.id, self.limits.max_response_text())
+                })
             })?
             .map_err(|err| self.failed(err, &id))?;
-        let document_json = job.await.map_err(|err| self.failed(err, &id))?;
+        let document_json = job
+            .await
+            .map_err(|err| self.unanswered(err, "Get", "", &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::GetResponse {
             document_json,
@@ -653,11 +665,17 @@ impl PersiaService for Node {
         self.at_least(asked.min_seq, &id)?;
         let job = self
             .with_db(&id, |db| {
-                db.collection(&asked.collection)
-                    .map(|collection| collection.search_json_text(asked.request_json))
+                db.collection(&asked.collection).map(|collection| {
+                    collection.search_json_text_within(
+                        asked.request_json,
+                        self.limits.max_response_text(),
+                    )
+                })
             })?
             .map_err(|err| self.failed(err, &id))?;
-        let response_json = job.await.map_err(|err| self.failed(err, &id))?;
+        let response_json = job
+            .await
+            .map_err(|err| self.unanswered(err, "Search", SEARCH_LEVERS, &id))?;
         let manifest_seq = self.manifest_seq(&id)?;
         let response = proto::SearchResponse {
             response_json,
@@ -673,8 +691,9 @@ impl PersiaService for Node {
 
     /// `AsyncDb::put_blob` of the message's bytes (ROADMAP 13.0.7; SPEC §12.2). The order is the contract's. The
     /// request's own faults come first, before anything waits or is queued: data over the blob cap
-    /// ([`Limits::blob_cap`]), an `expected_blob_id` that is not an id, more `user_meta` entries than a blob may have,
-    /// a `user_meta` key given twice ([`blobs::user_meta`]). Then the write gate and the stop, as for every write
+    /// ([`Limits::blob_cap`]), an `expected_blob_id` that is not an id, a `user_meta` key given twice
+    /// ([`blobs::user_meta`]); more `user_meta` entries than a blob may have were refused before the message was decoded
+    /// (ROADMAP 13.0.34). Then the write gate and the stop, as for every write
     /// ([`Node::write`]), so data over the cap is a limit also on a stopping node. Then the store's checks, on the
     /// database's thread: the `mime`, the lengths of the keys and values of `user_meta`, and the expected id against
     /// the bytes; a blob refused there is not stored. `manifest_seq` is read last, and a blob does not move it.
@@ -2603,7 +2622,7 @@ mod tests {
             Code::ResourceExhausted,
             "PERSIA_LIMIT",
             &format!(
-                "a Get response of {get_len} bytes: the server sends at most {} (--max-response-bytes)",
+                "a Get response longer than {} bytes: the server sends at most that (--max-response-bytes)",
                 get_len - 1
             ),
         );
@@ -2629,7 +2648,7 @@ mod tests {
             Code::ResourceExhausted,
             "PERSIA_LIMIT",
             &format!(
-                "a Search response of {search_len} bytes: the server sends at most {} \
+                "a Search response longer than {} bytes: the server sends at most that \
                  (--max-response-bytes); a smaller limit or a projection in the request makes the page shorter",
                 search_len - 1
             ),

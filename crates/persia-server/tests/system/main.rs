@@ -28,6 +28,11 @@
 //!   limit and the reserve.
 //! - `strangers`: peers with no credentials that come without a pause, slowed refusals, a stream and a download that
 //!   outlive them, a first call that races a replacement, and a stop under all of it (ROADMAP 13.0.52 to 13.0.54).
+//! - `again`: `kill -9` while clients put blobs the pack holds, or that another is putting at that moment: the answers
+//!   hold, and the pack grows by none of them (ROADMAP 13.0.31).
+//! - `unread`, `crowd`: responses nobody reads (ROADMAP 13.0.47): one at a time, then many beside clients that read, on a
+//!   connection with an open `Put` stream, and at a stop; and many clients at once that ask for more than the limits
+//!   allow, with the memory the server takes for it (ROADMAP 13.0.34, 13.0.35).
 //! - `defects`: what the scenarios found and is not fixed yet, as ignored tests with their ROADMAP leaves, and the
 //!   tests of the ones fixed since, which run.
 //!
@@ -43,9 +48,9 @@
 //! `PERSIA_SYSTEM_SOAK_STEPS`, the calls of `PERSIA_SYSTEM_NOISE`, and the limits of
 //! `PERSIA_SYSTEM_FILE_LIMITS=<first>..<last>` (for the creates) and `PERSIA_SYSTEM_PUT_FILE_LIMITS=<first>..<last>`
 //! (for the puts). `PERSIA_VERIFY_BIN=<path of the persia CLI>` runs `persia verify` on the file after every kill,
-//! and after the stops of `crash`, `stop` and the refused writes of `resources` ([`verify`]). The two loops that
+//! and after the stops of `crash`, `stop` and the refused writes of `resources` ([`verify`]). The three loops that
 //! write blobs to disk have a variable only, which the feature leaves alone: the rounds of
-//! `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS` and of `PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS`.
+//! `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS`, of `PERSIA_SYSTEM_AGAIN_ROUNDS` and of `PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS`.
 //! The rounds under TLS have theirs: `PERSIA_SYSTEM_TLS_STOP_ROUNDS` and `PERSIA_SYSTEM_TLS_KILL_ROUNDS`.
 //!
 //! Linux only: the stop is a signal, the refused write and the missing descriptors are `ulimit`'s, and the peak memory is
@@ -59,7 +64,9 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod again;
 mod crash;
+mod crowd;
 mod defects;
 mod files;
 mod hostile;
@@ -74,6 +81,7 @@ mod signals;
 mod soak;
 mod stop;
 mod strangers;
+mod unread;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader};

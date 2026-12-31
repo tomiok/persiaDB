@@ -491,6 +491,7 @@ impl Classified for RequestError {
         match self {
             Self::TooManySortKeys { .. }
             | Self::Window { .. }
+            | Self::PageTooLong { .. }
             | Self::TooManyFacets { .. }
             | Self::FacetSize { .. } => ErrorCode::Limit,
             Self::SortField { .. }

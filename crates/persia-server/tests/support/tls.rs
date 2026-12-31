@@ -162,6 +162,15 @@ impl Peer {
         connector.connect(Self::name(), stream).await
     }
 
+    /// A blocking stream over `socket`, which makes its handshake at the first write or read.
+    pub fn blocking(
+        &self,
+        socket: std::net::TcpStream,
+    ) -> rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream> {
+        let conn = rustls::ClientConnection::new(self.config(), Self::name()).unwrap();
+        rustls::StreamOwned::new(conn, socket)
+    }
+
     /// The first bytes the peer sends in a handshake: its `ClientHello`.
     pub fn hello(&self) -> Vec<u8> {
         let mut conn = rustls::ClientConnection::new(self.config(), Self::name()).unwrap();

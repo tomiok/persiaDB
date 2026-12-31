@@ -170,6 +170,64 @@ fn a_second_upload_of_the_same_bytes_is_a_duplicate_and_writes_nothing() {
     assert_eq!(read_all(&store, &first).unwrap(), b"same bytes");
 }
 
+/// ROADMAP 13.0.31: the writer asks for a bound blob before it stages the bytes again. The answer writes nothing, and a
+/// pack that would refuse the staging refuses the question, whether it holds the blob or not.
+#[test]
+fn a_bound_blob_is_found_without_a_write() {
+    let (pack, aside) = (Path::new(PACK), Path::new(ASIDE));
+    let fs = sim();
+    let store = open(&fs, PackMode::ReadWrite).unwrap();
+    let held = blob_id_of(b"held");
+    let not_held = blob_id_of(b"not held");
+    assert_eq!(store.find_bound(held).unwrap(), None, "no pack");
+    assert!(!store.exists(), "the question creates none");
+    store.stage_chunk(UploadId::new(9), 0, b"held").unwrap();
+    assert_eq!(store.find_bound(held).unwrap(), None, "staged only");
+    let bound = store_blob(&store, b"held", 4, 1);
+    let mutations = fs.mutations();
+    assert_eq!(store.find_bound(held).unwrap(), Some(bound.clone()));
+    assert_eq!(store.find_bound(not_held).unwrap(), None);
+    assert_eq!(fs.mutations(), mutations);
+
+    // Moved away, then cut: the blob is not said to be stored in a file that is not at the path, or not whole.
+    fs.rename(pack, aside).unwrap();
+    let err = store.find_bound(held).unwrap_err();
+    assert!(matches!(err, Error::PackMoved { .. }), "{err:?}");
+    fs.rename(aside, pack).unwrap();
+    let whole = fs.read(pack).unwrap().len() as u64;
+    let file = fs.open(pack, true).unwrap();
+    file.set_len(whole - 1).unwrap();
+    assert!(store.find_bound(held).unwrap_err().is_corruption());
+    file.set_len(whole).unwrap();
+    assert!(!store.is_poisoned());
+
+    // Stopped by a failed write: refused for every blob, as every `put_blob` is (SPEC §9.3).
+    fs.set_fault(Some(SimFault::FailAt(fs.mutations())));
+    store.stage_chunk(UploadId::new(2), 0, b"x").unwrap_err();
+    fs.set_fault(None);
+    for id in [held, not_held] {
+        let err = store.find_bound(id).unwrap_err();
+        assert!(matches!(err, Error::PackPoisoned), "{err:?}");
+    }
+    assert_eq!(store.manifest(held).unwrap(), Some(bound), "reads go on");
+    drop(store);
+    let reader = open(&fs.crash(CrashLoss::Nothing), PackMode::ReadOnly).unwrap();
+    assert!(matches!(reader.find_bound(held), Err(Error::PackReadOnly)));
+
+    // Stopped by a commit whose outcome is unknown: nothing of this put is in doubt, so it is refused plainly, also
+    // for the blob of that commit.
+    let fs = sim();
+    let store = open(&fs, PackMode::ReadWrite).unwrap();
+    let m = manifest_of(b"held", 4, 1);
+    stage_all(&store, &m, b"held").unwrap();
+    // The index frame, its sync, then the superblock's slot: the sync after it fails.
+    fs.set_fault(Some(SimFault::FailAt(fs.mutations() + 3)));
+    assert!(store.bind(&m).unwrap_err().is_bind_outcome_unknown());
+    fs.set_fault(None);
+    let err = store.find_bound(held).unwrap_err();
+    assert!(matches!(err, Error::PackPoisoned), "{err:?}");
+}
+
 #[test]
 fn a_staged_chunk_is_never_overwritten() {
     let fs = sim();

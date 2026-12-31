@@ -526,7 +526,8 @@ Decided by the owner on 2026-12-26 (part 35, decisions 1 to 3 and 5), before the
    amendment of ROADMAP 13.0.5): a client keeps a page small with `limit` and `projection`. What bounds it is
    ROADMAP 13.0.12, with every other response. **Amended 2026-12-27 (part 36):** `--max-response-bytes` now bounds
    the response the server sends, checked once the page is built (ADR-0079 item 11); a bound while the text is
-   written is ROADMAP 13.0.35.
+   written is ROADMAP 13.0.35 (part 43: the job now writes at most the
+   limit, ADR-0063 amended 2026-12-31).
 6. **The blob calls (ROADMAP 13.0.7) add no row and no mechanism.** The server's `PutBlob` is `AsyncDb::put_blob`
    over the message's bytes, a write: the sixth that takes a permit of the write gate, through the same helper
    (item 2 of the amendment of ROADMAP 13.0.5 lists five: `Commit`, `CreateCollection`, `DropCollection`, `Delete`,

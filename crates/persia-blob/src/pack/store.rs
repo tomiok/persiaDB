@@ -761,6 +761,21 @@ impl<F: ContainerFile + 'static> PackStore<F> {
 }
 
 impl<F: ContainerFile + 'static> BlobStore for PackStore<F> {
+    fn find_bound(&self, blob_id: BlobId) -> Result<Option<BlobManifest>> {
+        // Held to the answer: an entry is published only once its commit synced, and no other upload is between.
+        let _w = self.writer(None)?;
+        let inner = self.read();
+        let Some(pack) = &inner.pack else {
+            return Ok(None);
+        };
+        let Some(entry) = pack.index.get(&blob_id) else {
+            return Ok(None);
+        };
+        // As before an append (SPEC §9.3): this handle's blobs may not be those of the file at the path.
+        self.check_file(pack)?;
+        pack.manifest_of(blob_id, entry).map(Some)
+    }
+
     fn stage_chunk(&self, upload_id: UploadId, index: u32, bytes: &[u8]) -> Result<()> {
         let mut w = self.writer(None)?;
         // Never overwritten (SPEC §9.2): a chunk already there must be these bytes.

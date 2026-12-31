@@ -455,6 +455,14 @@ impl RunOptions {
         self.limits = limits;
         self
     }
+
+    /// Stops the search with [`RequestError::PageTooLong`] once its page's documents are known to take more than `max`
+    /// bytes as JSON ([`Execution::page_bytes`]).
+    #[must_use]
+    pub fn page_bytes(mut self, max: usize) -> Self {
+        self.exec = self.exec.page_bytes(max);
+        self
+    }
 }
 
 /// What [`QueryRequest::run`] returns.

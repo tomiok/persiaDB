@@ -124,6 +124,21 @@ pub trait BlobStore: Send + Sync {
     /// [`Error::Corrupt`] when the stored manifest does not decode or names another blob, or the store's errors.
     fn manifest(&self, blob_id: BlobId) -> Result<Option<BlobManifest>>;
 
+    /// The manifest bound to `blob_id` if an upload of that blob need write nothing, asked by the writer once it hashed
+    /// the bytes and before it stages them, so that a blob put again does not write its bytes again (SPEC §9.2; ROADMAP
+    /// 13.0.31). The answer is what [`BindOutcome::AlreadyBound`] holds, as durable. `None` says nothing: the caller
+    /// stages and binds, and `bind` decides.
+    ///
+    /// The default is `None`, for a store where the question costs a request (the remote layout) and whose duplicates
+    /// are deleted. A store that answers refuses what its `stage_chunk` would refuse, so that a store that stopped
+    /// writing does not answer for some blobs and fail for others.
+    ///
+    /// # Errors
+    /// [`Error::Corrupt`] when the stored manifest does not decode or names another blob, or the store's errors.
+    fn find_bound(&self, _blob_id: BlobId) -> Result<Option<BlobManifest>> {
+        Ok(None)
+    }
+
     /// The raw bytes of chunk `index` of the blob `manifest` describes (staged under its upload id). A store may
     /// check them; [`read_chunk_checked`] always does, so callers use that.
     ///

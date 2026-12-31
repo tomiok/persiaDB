@@ -18,6 +18,7 @@ use serde::ser::{Error as _, SerializeMap, SerializeSeq, SerializeStruct};
 use serde::{Serialize, Serializer};
 
 use super::{Hit, Relaxation, SearchResponse, SortValue};
+use crate::bounded::to_json_within;
 use crate::{Error, Result};
 
 impl SearchResponse {
@@ -45,13 +46,21 @@ impl SearchResponse {
     /// does not fit its collection's schema: a value of another type than its field, a number that is not finite. A
     /// response a search returned always fits.
     pub fn to_json(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(|e| {
-            Error::new(
-                crate::ErrorCode::Io,
-                format!("cannot write the response as JSON: {e}"),
-            )
-        })
+        serde_json::to_string(self).map_err(|e| unwritable(&e))
     }
+
+    /// [`to_json`](Self::to_json) of at most `max` bytes ([`Collection::search_json_text_within`](crate::Collection)).
+    pub(super) fn to_json_within(&self, max: usize) -> Result<String> {
+        to_json_within(self, max, unwritable)
+    }
+}
+
+/// A response that does not fit its collection's schema: a broken invariant.
+fn unwritable(e: &serde_json::Error) -> Error {
+    Error::new(
+        crate::ErrorCode::Io,
+        format!("cannot write the response as JSON: {e}"),
+    )
 }
 
 /// The response JSON of SPEC §7.5.2 ([`SearchResponse::to_json`]).

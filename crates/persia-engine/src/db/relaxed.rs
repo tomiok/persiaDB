@@ -1213,6 +1213,7 @@ impl CollectionViews<'_> {
             .collect();
         let mut skip = request.offset;
         let mut room = request.limit;
+        let mut page_room = exec.page_room();
         let mut hits = Vec::with_capacity(room);
         for (
             step,
@@ -1281,7 +1282,7 @@ impl CollectionViews<'_> {
                 explanations,
                 &request.sort,
                 &request.projection,
-                (plan.proximity(), collected.read_ahead),
+                (plan.proximity(), collected.read_ahead, &mut page_room),
             )?;
             // Step 0 of a cascade that stopped at L0 is what a cursor without a step means.
             let (last, found, relax) = (at.last, at.hit, at.relax);

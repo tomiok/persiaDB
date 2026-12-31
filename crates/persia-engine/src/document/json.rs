@@ -326,6 +326,59 @@ impl Serialize for BlobIdText {
     }
 }
 
+/// A length the JSON text of `document` is never below, from its values alone, with no text written: every byte of a string
+/// is at least one of the text, and so is every other value and separator. A page of documents is held to a bound with it
+/// as they are read (ROADMAP 13.0.35).
+pub(super) fn least_len(document: &Document) -> usize {
+    // `{"id":""}`, and 64 digits of a blob id with its key. A key, whose name only the schema has, is `"n":` at least,
+    // after a comma. An entry of a blob's `user_meta` is two strings, a colon and a comma or brace.
+    const KEY: usize = 5;
+    let blob = document.blob_ref.as_ref().map_or(0, |blob| {
+        let meta = blob.user_meta().iter();
+        meta.fold(add(64 + 12, blob.mime().len()), |len, (key, value)| {
+            add(len, add(key.len(), add(value.len(), 6)))
+        })
+    });
+    let fields = document.fields.values().map(|value| match value {
+        Value::String(text) => add(text.len(), 2),
+        Value::Strings(list) => list
+            .iter()
+            .fold(2, |len, text| add(len, add(text.len(), 2))),
+        Value::Json(value) => least_value_len(value),
+        Value::I64(_) | Value::F64(_) | Value::Bool(_) | Value::Datetime(_) => 1,
+    });
+    let extra = document
+        .extra
+        .iter()
+        .map(|(name, value)| add(name.len().saturating_sub(1), least_value_len(value)));
+    fields
+        .chain(extra)
+        .fold(add(document.id.len(), add(9, blob)), |len, value| {
+            add(len, add(KEY, value))
+        })
+}
+
+/// [`least_len`] of a stored value, nested at most [`super::MAX_STORED_DEPTH`] levels.
+fn least_value_len(value: &J) -> usize {
+    match value {
+        J::Null | J::Bool(_) => 4,
+        J::Number(_) => 1,
+        J::String(text) => add(text.len(), 2),
+        // An element and the comma or bracket after it.
+        J::Array(list) => list
+            .iter()
+            .fold(1, |len, v| add(len, add(1, least_value_len(v)))),
+        J::Object(map) => map.iter().fold(1, |len, (key, v)| {
+            add(len, add(key.len(), add(4, least_value_len(v))))
+        }),
+    }
+}
+
+/// Lengths past `usize::MAX` are over every bound.
+fn add(a: usize, b: usize) -> usize {
+    a.saturating_add(b)
+}
+
 pub(super) fn to_json(doc: &Document, schema: &CollectionSchema) -> Result<String, DocumentError> {
     let view = DocumentJson::new(doc, schema)?;
     // The view was checked: only a broken serializer could fail here, and that is reported, not hidden.
@@ -497,4 +550,157 @@ fn stored_json<'a>(field: &str, value: &'a J) -> Result<&'a J, DocumentError> {
         .ok_or_else(|| DocumentError::TooDeep {
             field: field.to_owned(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // Tests: inputs are fixed.
+
+    use std::collections::BTreeMap;
+
+    use persia_format::{BlobId, BlobRef};
+    use proptest::collection::{btree_map, vec};
+    use proptest::prelude::*;
+    use proptest::test_runner::{RngSeed, TestRunner};
+    use serde_json::{Value as J, json};
+
+    use super::least_len;
+    use crate::document::{Document, Value};
+    use crate::schema::{CollectionSchema, FieldKind, KeywordOptions, SchemaBuilder, TextOptions};
+
+    /// One-letter names, the shortest there are: the bound counts a name it does not have as one byte.
+    fn schema() -> CollectionSchema {
+        SchemaBuilder::new("all")
+            .field("a", FieldKind::Text(TextOptions::default()))
+            .field("b", FieldKind::Keyword(KeywordOptions::default()))
+            .field("c", FieldKind::I64 { stored: true })
+            .field("d", FieldKind::F64 { stored: true })
+            .field("e", FieldKind::Bool { stored: true })
+            .field("f", FieldKind::Datetime { stored: true })
+            .field("g", FieldKind::Stored)
+            .strict(false)
+            .build()
+            .unwrap()
+    }
+
+    /// A value that is not `null`, which no document stores at its top.
+    fn stored() -> impl Strategy<Value = J> {
+        let leaf = prop_oneof![
+            any::<bool>().prop_map(J::from),
+            any::<i64>().prop_map(J::from),
+            (-9_i64..10).prop_map(J::from),
+            ".{0,6}".prop_map(J::from),
+        ];
+        leaf.prop_recursive(3, 24, 4, |inner| {
+            let inner = prop_oneof![9 => inner, 1 => Just(J::Null)];
+            prop_oneof![
+                vec(inner.clone(), 0..4).prop_map(J::from),
+                btree_map(".{0,3}", inner, 0..4)
+                    .prop_map(|map| J::Object(map.into_iter().collect())),
+            ]
+        })
+    }
+
+    fn blob() -> impl Strategy<Value = BlobRef> {
+        (0_u64..12, btree_map("[a-z]{1,3}", ".{0,4}", 0..3)).prop_map(|(size, meta)| {
+            BlobRef::new(BlobId::from_bytes([7; 32]), size, "a/b", 4, meta).unwrap()
+        })
+    }
+
+    fn document() -> impl Strategy<Value = Document> {
+        let values = (
+            proptest::option::of(".{0,8}"),
+            proptest::option::of(vec(".{0,4}", 0..4)),
+            proptest::option::of(prop_oneof![0_i64..10, any::<i64>()]),
+            proptest::option::of(prop_oneof![Just(0.0), -1e300_f64..1e300]),
+            any::<Option<bool>>(),
+            proptest::option::of(0_i64..1_700_000_000_000_000),
+            proptest::option::of(stored()),
+        );
+        let extra = btree_map("[p-z][a-z]{0,3}", stored(), 0..3);
+        (".{1,6}", values, proptest::option::of(blob()), extra).prop_map(
+            |(id, (a, b, c, d, e, f, g), blob, extra)| {
+                let values = [
+                    a.map(Value::String),
+                    b.map(Value::Strings),
+                    c.map(Value::I64),
+                    d.map(Value::F64),
+                    e.map(Value::Bool),
+                    f.map(Value::Datetime),
+                    g.map(Value::Json),
+                ];
+                let schema = schema();
+                let mut doc = Document::new(id);
+                doc.set_blob_ref(blob);
+                for (field, value) in schema.fields().iter().zip(values) {
+                    if let Some(value) = value {
+                        doc.insert(field.id(), value);
+                    }
+                }
+                for (name, value) in extra {
+                    doc.insert_extra(name, value);
+                }
+                doc
+            },
+        )
+    }
+
+    /// ROADMAP 13.0.35: the bound is never above the text, or a page that fits would be refused.
+    #[test]
+    fn the_least_length_is_never_above_the_text() {
+        let config = ProptestConfig {
+            rng_seed: RngSeed::Fixed(0x1300_3500_0001),
+            failure_persistence: None,
+            cases: 2_000,
+            ..ProptestConfig::default()
+        };
+        let schema = schema();
+        TestRunner::new(config)
+            .run(&document(), |doc| {
+                let text = doc.to_json(&schema).unwrap();
+                prop_assert!(
+                    least_len(&doc) <= text.len(),
+                    "{} for {text}",
+                    least_len(&doc)
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    /// What makes a document long is counted, wherever it is: the bound is within 64 bytes a value of the text.
+    #[test]
+    fn the_least_length_counts_every_long_string() {
+        let schema = schema();
+        let long = "x".repeat(10_000);
+        let meta = BTreeMap::from([("k".to_owned(), "v".repeat(1_000))]);
+        let blob = BlobRef::new(BlobId::from_bytes([7; 32]), 1, "a/b", 4, meta).unwrap();
+        let field = |name: &str| schema.field(name).unwrap().id();
+        let mut with_blob = Document::new("1");
+        with_blob.set_blob_ref(Some(blob));
+        let mut with_extra = Document::new("1");
+        with_extra.insert_extra("extra", json!(long));
+        let documents = [
+            Document::new(long.clone()),
+            Document::new("1").with(field("a"), Value::String(long.clone())),
+            Document::new("1").with(field("b"), Value::Strings(vec![long.clone(), long.clone()])),
+            Document::new("1").with(
+                field("g"),
+                Value::Json(json!([[long.clone()], long.clone()])),
+            ),
+            Document::new("1").with(field("g"), Value::Json(json!({ "k": { long.clone(): 1 } }))),
+            Document::new("1").with(field("g"), Value::Json(json!(vec![0; 5_000]))),
+            with_blob,
+            with_extra,
+        ];
+        for doc in documents {
+            let text = doc.to_json(&schema).unwrap();
+            let least = least_len(&doc);
+            assert!(
+                least <= text.len() && text.len() < least + 64,
+                "{least} for {} bytes",
+                text.len()
+            );
+        }
+    }
 }

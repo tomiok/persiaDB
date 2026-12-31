@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-24
 - Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
-  13.0.1–13.0.8, 13.0.10–13.0.13, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44,
+  13.0.1–13.0.8, 13.0.10–13.0.13, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44, 13.0.47,
   11.1.2, 11.2.5, 11.3.1, 11.4.7, 13.2, 14.1, 14.5;
   ADR-0003, ADR-0018 (item 8), ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10
   and 13), ADR-0065, ADR-0080
@@ -226,7 +226,7 @@ critic that checked their claims against the sources) laid out the options; the 
      `RESOURCE_EXHAUSTED` with `PERSIA_LIMIT`, no longer tonic's `OUT_OF_RANGE`; the responses of `Get`, `Search`
      and `GetBlob` are bounded by `--max-response-bytes`; a `Put` message holds at most 10 000 documents, so a
      stream no longer holds a message of empty entries while its batch waits at the write gate. The decoding itself
-     stays unbounded (ROADMAP 13.0.34), and concurrency, deadlines, the header size and the connection limit stay in
+     stays unbounded (ROADMAP 13.0.34, bounded since part 43), and concurrency, deadlines, the header size and the connection limit stay in
      13.0.12.
    - **No new dependency.** No `Cargo.toml` gains a dependency or a feature, and `Cargo.lock` does not change.
      The handler reads the stream with `Streaming::message`, which names no stream trait; the write gate and the
@@ -346,7 +346,8 @@ critic that checked their claims against the sources) laid out the options; the 
       length and not quoted: a status does not carry a peer's megabytes back. What the transport's decoding of
       such a message costs, before any handler runs, is not changed by this: 13.0.12 bounds it. **Amended 2026-12-27
       (part 36):** the half of 13.0.12 that item 11 decides does not bound it. A bound on a message before it is
-      decoded is ROADMAP 13.0.34; until then the operator's lever is a lower `--max-request-bytes`.
+      decoded is ROADMAP 13.0.34; until then the operator's lever is a lower `--max-request-bytes`. **Amended
+      2026-12-31 (part 43):** it is made; the count comes before the decoding, so before `min_seq` and the other checks.
     - **The order of `PutBlob`'s checks**: its own faults, then the write's (the gate, the stop, a read-only
       node), then the store's. So data over the cap is `PERSIA_LIMIT` also on a stopping or a read-only node,
       and a fault of the request never waits behind another write. `GetBlob` checks `min_seq` first, as `Get`
@@ -368,7 +369,8 @@ critic that checked their claims against the sources) laid out the options; the 
       nothing of its own before the write: the store's behaviour is the embedded API's (§9.2, §9.3). What bounds
       a client that repeats a put is 13.0.12's, with the other limits. **Amended 2026-12-27 (part 36):** no limit of
       13.0.12 bounds it. The fix is the store's own, which looks a blob up before it stages it: ROADMAP 13.0.31
-      (item 11).
+      (item 11). **Amended 2026-12-31 (part 43):** done. The pack looks the id up before it stages
+      (ADR-0034, amendment), so the figures above are history: a blob put again leaves the pack as it is.
     - **The server never collects.** A blob no document names stays until `persia gc`, which takes the writer's
       lock and so runs on a database no server holds (a collection through the embedded API is ROADMAP 10.1.47,
       v1.1). `PutBlob` gives a blob no expiry: the client puts the document that names it before anyone runs
@@ -449,7 +451,9 @@ critic that checked their claims against the sources) laid out the options; the 
     - **`Get` and `Search` check after their work is done.** The text is already built in memory when it is
       measured: nothing in the facade or the engine bounds the text a job writes (read). So the limit bounds what
       the server sends, not what one call builds. A bound while the text is written is a counting writer in the
-      facade, with an amendment of ADR-0063: ROADMAP 13.0.35, not this leaf.
+      facade, with an amendment of ADR-0063: ROADMAP 13.0.35, not this leaf. **Amended 2026-12-31
+      (part 43):** the job stops at the limit (ADR-0063, "text of at most a length"), so the refusal no longer names
+      the response's length: nobody has measured it. The check here stays, for the bytes around the text.
     - **The blob cap is the smaller of 16 MiB and `--max-response-bytes` less 16 bytes** (this amends item 10, whose
       cap was one constant). The 16 bytes are the 5 of the data's tag and length and the 11 of the largest
       `manifest_seq`, the arithmetic of the longest `GetBlobResponse`; an upper bound for shorter data, and a
@@ -471,6 +475,16 @@ critic that checked their claims against the sources) laid out the options; the 
       item 8 left the validation of a message to the facade alone. It bounds what a stream holds while its batch
       waits its turn, and the length of one write job: before it, a message of empty texts waited at the gate for
       the facade's refusal. It does not bound the decoding (next).
+    - **Entries are counted before a message is decoded (ROADMAP 13.0.34; added 2026-12-31, part 43).** The codec of the
+      generated code is `persia-proto`'s own (`codec_path` of the generator): prost's, after one walk over the bytes
+      of the three requests that hold a list. It takes no setting, so the caps are constants, the ones the handlers
+      had, and the refusal is theirs, code, text and key; the handlers keep their checks for a caller without the
+      codec. The count is of the whole message, not up to the cap: the walk is cheaper than the bytes were to send,
+      and the text stays what it was. The walk reads with prost's readers, so the two agree on what a field is (a
+      property test and the fuzz target `message_counts`). The generated client has the same codec, and decodes
+      responses, which are not counted. Not chosen: a lower default of `--max-request-bytes`, which the blob cap
+      does not allow; a bound on elements inside prost, which has none. The compressed flag keeps the transport's
+      `INTERNAL`: a codec is asked only after the flag. The next item is what held before.
     - **The decoding of a message is not bounded here.** tonic buffers a whole message and prost decodes all of it
       before any handler runs, one element at a time with no limit on their count, and the generated server builds
       its codec itself (read). A bound before the decoding therefore needs a codec of the repository's own, which
@@ -624,7 +638,7 @@ critic that checked their claims against the sources) laid out the options; the 
       starts, which every handler marks in the same task-local value. tonic reads a unary call's message and the
       end of its stream inside the future that service holds, before the handler runs. A timed request body
       would need the body's frame type, which tonic does not re-export, so a new dependency of the server
-      (`http-body` is allowed in `persia-cloud` only); HTTP/2 keepalive does not time a peer that answers each
+      (`http-body`, which item 16 has since added for responses); HTTP/2 keepalive does not time a peer that answers each
       `PING` and never sends its message.
     - **`/livez` fails for a poisoned server** (13.0.43; owner, 2026-12-28). The alternatives were a server that
       exits by itself, and a deployment guide that restarts on readiness, which Kubernetes does not do.
@@ -665,6 +679,31 @@ critic that checked their claims against the sources) laid out the options; the 
       log.
     - **`16 PERSIA_UNAUTHENTICATED`** is appended to the embedded codes for this one refusal (ADR-0080 item 5),
       and the table of item 7 gets its row: gRPC `UNAUTHENTICATED`.
+
+16. **A call keeps its place until its response is sent, and a client has the request timeout to read it (ROADMAP
+    13.0.47; owner, 2026-12-31, part 43).** No message changes. Measured before, on Linux with an optimized build and
+    8 places: 64 unread `GetBlob` answers of 4 MiB held 284 MiB, and a further call was served.
+    - **The place is in the response's bytes.** The transport takes a unary response whole, and drops its body as soon
+      as the bytes are queued, long before they are sent: a guard in the body measured nothing. So each piece of
+      the body owns a share of the place, and the last share goes when the transport has written it or drops it.
+      The body itself lets its share go before the trailers leave, so a client that has read the end of a
+      response is never refused for it, at a limit of one. A response with no message holds nothing.
+      What the connection has copied into its own buffers holds nothing either: a last frame of under 256 bytes, and
+      over TLS up to 64 KiB.
+    - **`http-body` is a dependency of `persia-server`** (owner, 2026-12-31): a wrapper of the body implements the
+      trait, whose frame type tonic does not re-export. It was in the graph through tonic; `cargo xtask check-deps`
+      allows it in the two crates.
+    - **The connection is ended, not the stream.** The transport offers no reset of one response it has taken,
+      and a reset would wait in the same socket that the peer does not read. The connection lists its unsent responses with
+      the time each is late at, and fails its reads and writes at the first, as one of the reserve does at its time
+      (item 14). The calls beside it on that connection end with it.
+    - **`--request-timeout` and no flag of its own.** It is the server's bound on waiting for a client, and this is
+      one more such wait. It counts from the answer and not from the last byte that moved, so that a client which
+      reads one byte now and then is bounded too; the cost is that a steady reader under some 60 KB/s loses a response
+      of 17 MiB at the default.
+    - Alternatives: to count response bytes against a budget of their own, a second limit to set and to explain, where
+      the places times `--max-response-bytes` already is one; and to hold the place with no time, which lets as many
+      deaf clients as the limit stop the server.
 
 ## Alternatives
 

@@ -14,7 +14,7 @@
 //! [`huffman_codes`] writes down. A header the decoder cannot read fails the test that reads it, with the bytes.
 
 use std::collections::VecDeque;
-use std::io::{Read as _, Write as _};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 
 use super::stop::{ACK, END_HEADERS, GOAWAY, HEADERS, PING, PREFACE, RST_STREAM, SETTINGS, frame};
@@ -272,9 +272,14 @@ impl Hpack {
     }
 }
 
+/// What a peer writes its frames to: a socket, or a TLS stream over one.
+pub(super) trait Socket: Read + Write {}
+
+impl<S: Read + Write> Socket for S {}
+
 /// One raw connection to the server, after the handshake.
 pub(super) struct Peer {
-    socket: TcpStream,
+    socket: Box<dyn Socket>,
     /// The next stream this peer opens: a client's are odd.
     next: u32,
     hpack: Hpack,
@@ -298,9 +303,16 @@ impl Peer {
 
     /// [`Peer::connect`] over a socket the test connected: from an address of its choice (`strangers`).
     pub(super) fn over(socket: TcpStream, context: &str) -> Self {
-        socket.set_nodelay(true).unwrap();
-        socket.set_read_timeout(Some(LIMIT)).unwrap();
-        socket.set_write_timeout(Some(LIMIT)).unwrap();
+        Self::over_any(Box::new(ready(socket)), context)
+    }
+
+    /// [`Peer::connect`] over TLS, with the handshake of `by`, which offers `h2`.
+    pub(super) fn over_tls(addr: SocketAddr, by: &support::tls::Peer, context: &str) -> Self {
+        let socket = ready(TcpStream::connect(addr).unwrap());
+        Self::over_any(Box::new(by.blocking(socket)), context)
+    }
+
+    fn over_any(socket: Box<dyn Socket>, context: &str) -> Self {
         let mut peer = Self {
             socket,
             next: 1,
@@ -451,6 +463,51 @@ impl Peer {
         }
     }
 
+    /// Reads until the server has sent at least `bytes` of DATA on `stream`: true, or false once the server ended the
+    /// stream with fewer, as a refusal does. The error is the connection's end.
+    pub(super) fn has_data(&mut self, stream: u32, bytes: usize) -> std::io::Result<bool> {
+        loop {
+            if let Some(answer) = self.answers.get(&stream) {
+                if answer.data.len() >= bytes {
+                    return Ok(true);
+                }
+                if answer.ended {
+                    return Ok(false);
+                }
+            }
+            self.take()?;
+        }
+    }
+
+    /// Reads until the server has sent the header block of its response on `stream`, which no window holds back.
+    #[track_caller]
+    pub(super) fn until_head(&mut self, stream: u32) {
+        while !self.answers.contains_key(&stream) {
+            self.read();
+        }
+    }
+
+    /// [`Peer::cancel`] for a peer whose connection the server may have closed.
+    pub(super) fn try_cancel(&mut self, stream: u32) -> std::io::Result<()> {
+        self.socket
+            .write_all(&frame(RST_STREAM, 0, stream, &[0, 0, 0, 8]))
+    }
+
+    /// [`Peer::widen`] for a peer whose connection the server may have closed.
+    pub(super) fn try_widen(&mut self, stream: u32, bytes: u32) -> std::io::Result<()> {
+        for of in [0, stream] {
+            let update = frame(WINDOW_UPDATE, 0, of, &bytes.to_be_bytes());
+            self.socket.write_all(&update)?;
+        }
+        Ok(())
+    }
+
+    /// A PING whose acknowledgement nobody waits for: how a peer that must not read finds out that the server closed
+    /// the connection, by the error of a later write.
+    pub(super) fn ping_unread(&mut self) -> std::io::Result<()> {
+        self.socket.write_all(&frame(PING, 0, 0, b"persia??"))
+    }
+
     /// One DATA frame of `bytes` on `stream`, which it ends if `end`.
     #[track_caller]
     pub(super) fn send(&mut self, stream: u32, bytes: &[u8], end: bool) {
@@ -579,6 +636,14 @@ impl Peer {
         self.send(stream, body, true);
         self.answer(stream)
     }
+}
+
+/// `socket` with no delay, and a read and a write that fail after [`LIMIT`] instead of hanging the test.
+fn ready(socket: TcpStream) -> TcpStream {
+    socket.set_nodelay(true).unwrap();
+    socket.set_read_timeout(Some(LIMIT)).unwrap();
+    socket.set_write_timeout(Some(LIMIT)).unwrap();
+    socket
 }
 
 /// A protobuf varint.

@@ -784,6 +784,7 @@ pub fn persia::AsyncCollection::delete(&self, id: impl core::convert::Into<alloc
 pub fn persia::AsyncCollection::durability(&self) -> persia::Durability
 pub fn persia::AsyncCollection::get(&self, id: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<core::option::Option<persia::Document>>
 pub fn persia::AsyncCollection::get_json(&self, id: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<core::option::Option<alloc::string::String>>
+pub fn persia::AsyncCollection::get_json_within(&self, id: impl core::convert::Into<alloc::string::String>, max_bytes: usize) -> persia::JobFuture<core::option::Option<alloc::string::String>>
 pub fn persia::AsyncCollection::get_struct<T>(&self, id: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<core::option::Option<T>> where T: serde_core::de::DeserializeOwned + core::marker::Send + 'static
 pub fn persia::AsyncCollection::name(&self) -> &str
 pub fn persia::AsyncCollection::put(&self, doc: persia::Document) -> persia::JobFuture<()>
@@ -797,6 +798,7 @@ pub fn persia::AsyncCollection::schema_json(&self) -> persia::Result<alloc::stri
 pub fn persia::AsyncCollection::search(&self, request: persia::SearchRequest) -> persia::JobFuture<persia::SearchResponse>
 pub fn persia::AsyncCollection::search_json(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<persia::SearchResponse>
 pub fn persia::AsyncCollection::search_json_text(&self, json: impl core::convert::Into<alloc::string::String>) -> persia::JobFuture<alloc::string::String>
+pub fn persia::AsyncCollection::search_json_text_within(&self, json: impl core::convert::Into<alloc::string::String>, max_bytes: usize) -> persia::JobFuture<alloc::string::String>
 pub fn persia::AsyncCollection::to_struct<T: serde_core::de::DeserializeOwned>(&self, doc: &persia::Document) -> persia::Result<T>
 pub fn persia::AsyncCollection::with_durability(self, durability: persia::Durability) -> Self
 pub fn persia::AsyncDb::backup(&self, dest: impl core::convert::AsRef<std::path::Path>) -> persia::JobFuture<()>
@@ -830,6 +832,7 @@ pub fn persia::Collection::delete(&self, id: &str) -> persia::Result<()>
 pub fn persia::Collection::durability(&self) -> persia::Durability
 pub fn persia::Collection::get(&self, id: &str) -> persia::Result<core::option::Option<persia::Document>>
 pub fn persia::Collection::get_json(&self, id: &str) -> persia::Result<core::option::Option<alloc::string::String>>
+pub fn persia::Collection::get_json_within(&self, id: &str, max_bytes: usize) -> persia::Result<core::option::Option<alloc::string::String>>
 pub fn persia::Collection::get_struct<T: serde_core::de::DeserializeOwned>(&self, id: &str) -> persia::Result<core::option::Option<T>>
 pub fn persia::Collection::name(&self) -> &str
 pub fn persia::Collection::put(&self, doc: &persia::Document) -> persia::Result<()>
@@ -843,6 +846,7 @@ pub fn persia::Collection::schema_json(&self) -> persia::Result<alloc::string::S
 pub fn persia::Collection::search(&self, request: &persia::SearchRequest) -> persia::Result<persia::SearchResponse>
 pub fn persia::Collection::search_json(&self, json: &str) -> persia::Result<persia::SearchResponse>
 pub fn persia::Collection::search_json_text(&self, json: &str) -> persia::Result<alloc::string::String>
+pub fn persia::Collection::search_json_text_within(&self, json: &str, max_bytes: usize) -> persia::Result<alloc::string::String>
 pub fn persia::Collection::to_struct<T: serde_core::de::DeserializeOwned>(&self, doc: &persia::Document) -> persia::Result<T>
 pub fn persia::Collection::with_durability(self, durability: persia::Durability) -> Self
 pub fn persia::CollectionSchema::evolve(&self, proposed: &persia::CollectionSchema) -> core::result::Result<persia::CollectionSchema, persia_engine::schema::evolution::EvolutionError>

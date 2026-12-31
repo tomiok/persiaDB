@@ -18,10 +18,14 @@ persia-engine = { path = "../crates/persia-engine" }
 persia-analysis = { path = "../crates/persia-analysis" }
 persia-blob = { path = "../crates/persia-blob", features = ["testing"] }
 persia = { path = "../crates/persia", features = ["internal"] }
+persia-proto = { path = "../crates/persia-proto" }
+persia-server = { path = "../crates/persia-server" }
 # Same version as the workspace: the `segment` target rebuilds edited TermDict and IdMap FSTs.
 fst = "=0.4.7"
 # Same version and features as the workspace, to build the fixed segment of the `segment` target.
 serde_json = { version = "1.0.151", features = ["float_roundtrip"] }
+# Same version as the workspace, for `Message::decode` in the targets of the server's messages.
+prost = "0.14.6"
 # Same version and features as the workspace (no `legacy`), to read a frame's declared size in the fuzz harness.
 zstd = { version = "0.14.0", default-features = false }
 
@@ -283,6 +287,41 @@ bench = false
 [[bin]]
 name = "jsonl_lines"
 path = "fuzz_targets/jsonl_lines.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_id"
+path = "fuzz_targets/request_id.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "authorization"
+path = "fuzz_targets/authorization.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "api_key_file"
+path = "fuzz_targets/api_key_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_message"
+path = "fuzz_targets/request_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "message_counts"
+path = "fuzz_targets/message_counts.rs"
 test = false
 doc = false
 bench = false
