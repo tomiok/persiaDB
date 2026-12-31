@@ -48,8 +48,10 @@
 //! `PERSIA_SYSTEM_BLOB_CRASH_ROUNDS` and of `PERSIA_SYSTEM_BLOB_MEMORY_ROUNDS`.
 //! The rounds under TLS have theirs: `PERSIA_SYSTEM_TLS_STOP_ROUNDS` and `PERSIA_SYSTEM_TLS_KILL_ROUNDS`.
 //!
-//! Linux only. The stop is a signal, and the refused write and the missing descriptors are `ulimit`'s, so the
-//! scenarios need a Unix; they were written and measured on Linux, and no other Unix has run them (ROADMAP 13.0.21).
+//! Linux only: the stop is a signal, the refused write and the missing descriptors are `ulimit`'s, and the peak memory is
+//! read from `/proc`. CI runs these scenarios on its Ubuntu job alone: the macOS job compiles this binary to no tests
+//! and runs the unit tests, `cli.rs` and `grpc.rs` of this crate, and the Windows job (`test-windows`) runs those three
+//! without the tests that need a Unix signal or `/dev/zero`; no other Unix has run the scenarios (ROADMAP 13.0.21).
 
 #![cfg(target_os = "linux")]
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)] // Tests: inputs are fixed.

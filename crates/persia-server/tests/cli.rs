@@ -415,9 +415,12 @@ fn starts_answers_and_stops_on_sigterm_and_on_sigint() {
         #[cfg(not(unix))]
         {
             // No signal to send: the process is ended, and the next open recovers what it left.
-            let _ = signal;
             started.child.kill().unwrap();
             started.child.wait().unwrap();
+            let (log, stdout) = started.output();
+            assert!(!log.contains("SIG"), "no {signal} was sent: {log}");
+            assert!(!log.contains("DEBUG"), "the default level is info: {log}");
+            assert_eq!(stdout, "", "the log goes to standard error");
         }
         Db::open(&path).unwrap().close().unwrap();
     }
@@ -857,6 +860,7 @@ fn a_tls_file_the_server_refuses_exits_with_one_and_creates_no_database() {
 }
 
 /// A key file in `dir` that holds the entry of the TEST key, a comment and an empty line.
+#[cfg(unix)] // Every test with a key file ends its server by a signal.
 fn test_key_file(dir: &Path) -> std::path::PathBuf {
     let path = dir.join("test-api-keys");
     let text = format!(
@@ -868,6 +872,7 @@ fn test_key_file(dir: &Path) -> std::path::PathBuf {
 }
 
 /// The status line's code of `GET path` over HTTP/1.1 with these headers, on a connection of its own.
+#[cfg(unix)] // As `test_key_file`.
 fn http1_get(addr: SocketAddr, path: &str, headers: &[(&str, &str)]) -> u16 {
     use std::fmt::Write as _;
     use std::io::Write as _;
