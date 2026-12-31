@@ -368,7 +368,8 @@ critic that checked their claims against the sources) laid out the options; the 
       nothing of its own before the write: the store's behaviour is the embedded API's (§9.2, §9.3). What bounds
       a client that repeats a put is 13.0.12's, with the other limits. **Amended 2026-12-27 (part 36):** no limit of
       13.0.12 bounds it. The fix is the store's own, which looks a blob up before it stages it: ROADMAP 13.0.31
-      (item 11).
+      (item 11). **Amended 2026-12-31 (part 43):** done. The pack looks the id up before it stages
+      (ADR-0034, amendment), so the figures above are history: a blob put again leaves the pack as it is.
     - **The server never collects.** A blob no document names stays until `persia gc`, which takes the writer's
       lock and so runs on a database no server holds (a collection through the embedded API is ROADMAP 10.1.47,
       v1.1). `PutBlob` gives a blob no expiry: the client puts the document that names it before anyone runs

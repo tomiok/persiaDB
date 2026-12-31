@@ -482,11 +482,8 @@ fn a_documents_blob_reference_reads_back_through_get_blob() {
 /// The same bytes put twice are one blob (SPEC §12.2, §9.2): the two references have one id, one size and one
 /// chunk size, each carries its own call's `mime` and `user_meta`, and both read the blob back.
 ///
-/// On disk the second put is not free, and the test asserts what was measured, for a blob of 200 000 bytes, for
-/// one of 1 000 and for the empty one: a put of bytes the database holds writes them to the pack again before it
-/// finds the blob bound, whatever the blob's size, so the pack grows by the blob's length again; only the empty
-/// blob, which has no bytes, adds nothing. The server's stop keeps those bytes, and the next read-write open of the
-/// file cuts them off. The numbers are at the assertions.
+/// The later puts write nothing (ROADMAP 13.0.31), for a blob of 200 000 bytes, one of 1 000 and the empty one: the pack
+/// is as long as after the first, through the server's stop and the next read-write open.
 #[test]
 fn the_same_bytes_put_twice_are_one_blob() {
     for (size, stream) in [(200_000, 6), (1_000, 18), (0, 19)] {
@@ -551,33 +548,15 @@ fn the_same_bytes_put_twice_are_one_blob() {
             "pack lengths for a blob of {len} bytes: empty {empty}, put once {once}, twice {twice}, thrice \
              {thrice}, after the stop {stopped}, after a reopen {reopened}"
         );
-        // Measured on 2026-12-26 (Linux). No pack before the first blob, whatever its size. A blob of 200 000
-        // bytes: 212 480 bytes after the first put; 412 544 after the second and 612 608 after the third, 200 064
-        // more each; 612 608 still after the server's stop; 212 480 after the next read-write open. A blob of
-        // 1 000 bytes: 13 480, then 14 544 and 15 608, 1 064 more each; 15 608 after the stop; 13 480 after the
-        // open. The empty blob: 12 408 at every point. So each put of bytes the database holds appends them to
-        // the pack again (the blob's length and a frame's 64 bytes), under the 64 KiB a blob is bound in one step
-        // up to as over it: the embedded `put_blob` stages a blob's bytes before it asks whether the blob is
-        // bound. The server's own close keeps them, and the next writer's open cuts the pack back to what the
-        // first put left (SPEC §9.2, §9.3). The relations are asserted, not the frames' sizes.
+        // No pack before the first blob, whatever its size. Bytes the database holds are looked up before they are
+        // staged, so the later puts write nothing (SPEC §9.2, §9.3; ROADMAP 13.0.31; until then a blob of 200 000 bytes
+        // left a pack of 212 480, 412 544 and 612 608 bytes).
         assert_eq!(empty, 0, "{len}: a database with no blob has no pack");
         assert!(once > len, "{len}: the first put: {once}");
-        let again = twice - once;
-        if len == 0 {
-            assert_eq!(again, 0, "the empty blob has no bytes to write again");
-        } else {
-            assert!(again >= len, "{len}: the second put appended {again} bytes");
-        }
-        assert_eq!(
-            thrice - twice,
-            again,
-            "{len}: the third put appended as the second"
-        );
+        assert_eq!(twice, once, "{len}: the second put");
+        assert_eq!(thrice, once, "{len}: the third put");
         assert_eq!(stopped, thrice, "{len}: the server's close cut the pack");
-        assert_eq!(
-            reopened, once,
-            "{len}: the next writer's open leaves one copy"
-        );
+        assert_eq!(reopened, once, "{len}: the next writer's open");
 
         let db = Db::open(&path).unwrap();
         for reference in [&first, &second, &third] {
@@ -588,54 +567,52 @@ fn the_same_bytes_put_twice_are_one_blob() {
     }
 }
 
-/// The other half of what a second put of the same bytes costs on disk (SPEC §9.2: "unless a later bind was
-/// committed after them"): when another blob is stored after the duplicate, the duplicate's bytes lie before the
-/// new blob in the pack, and the next read-write open cannot cut them off. Measured, and asserted as measured: see
-/// the numbers at the assertions.
+/// Puts of the same bytes by several clients at once, and again with another blob stored between them (SPEC §9.2; ROADMAP
+/// 13.0.31): the bytes are in the pack at most once for each write permit, and never again once the blob is bound,
+/// whatever was stored after it.
 #[test]
-fn a_duplicate_followed_by_another_blob_stays_in_the_pack_after_a_reopen() {
+fn a_blob_put_by_many_clients_and_between_others_is_written_once_bound_never_again() {
     let served = Served::start(OpenOptions::new());
     let mut client = served.client();
     let data = bytes(200_000, 16);
     let other = bytes(100_000, 17);
     let len = u64::try_from(data.len()).unwrap();
+    let empty = stored(&served, &mut client, of(&[]));
+    assert_eq!(empty.size, 0);
+    let before = pack_len(&served.path);
 
-    let first = stored(&served, &mut client, of(&data));
-    let once = pack_len(&served.path);
-    let again = stored(&served, &mut client, of(&data));
-    assert_eq!(again, first);
-    let twice = pack_len(&served.path);
+    let answers = served.runtime.block_on(async {
+        let calls: Vec<_> = (0..12)
+            .map(|_| {
+                let mut client = client.clone();
+                let request = of(&data);
+                tokio::spawn(async move { client.put_blob(request).await })
+            })
+            .collect();
+        let mut answers = Vec::new();
+        for call in calls {
+            answers.push(call.await.unwrap().unwrap().into_inner().blob_ref.unwrap());
+        }
+        answers
+    });
+    let first = &answers[0];
+    assert!(answers.iter().all(|answer| answer == first), "{answers:?}");
+    let bound = pack_len(&served.path);
+    let copies = (bound - before) / len;
+    let permits = u64::try_from(WRITE_PERMITS).unwrap();
+    assert!((1..=permits).contains(&copies), "{copies} copies");
+
     let later = stored(&served, &mut client, of(&other));
     let with_other = pack_len(&served.path);
+    assert!(with_other > bound, "the other blob: {with_other}");
+    assert_eq!(&stored(&served, &mut client, of(&data)), first);
+    assert_eq!(stored(&served, &mut client, of(&other)), later);
+    assert_eq!(pack_len(&served.path), with_other, "both are bound");
 
     drop(client);
     let (path, _notes, _dir) = served.stop();
-    let stopped = pack_len(&path);
-    Db::open(&path).unwrap().close().unwrap();
-    let reopened = pack_len(&path);
-    println!(
-        "pack lengths for a blob of {len} bytes, put twice, then another of {}: put once {once}, twice {twice}, \
-         with the other {with_other}, after the stop {stopped}, after a reopen {reopened}",
-        other.len()
-    );
-    // Measured on 2026-12-26 (Linux): 212 480 bytes after the first put, 412 544 after the second, 512 736 with
-    // the other blob, and 512 736 still after the stop and after the next read-write open. The duplicate's
-    // 200 064 bytes stay in the pack until a pack rewrite (`persia gc`, SPEC §9.5): the open cuts only what lies
-    // after the last blob that was bound.
-    let duplicate = twice - once;
-    assert!(
-        duplicate >= len,
-        "the second put appended {duplicate} bytes"
-    );
-    assert!(with_other > twice, "the other blob: {with_other}");
-    assert_eq!(stopped, with_other, "the server's close changed the pack");
-    assert_eq!(
-        reopened, with_other,
-        "the next writer's open cut bytes that lie before a bound blob"
-    );
-
     let db = Db::open(&path).unwrap();
-    assert!(db.get_blob_range(&as_embedded(&first), 0..len).unwrap() == data);
+    assert!(db.get_blob_range(&as_embedded(first), 0..len).unwrap() == data);
     let read = db.get_blob_range(&as_embedded(&later), 0..later.size);
     assert!(read.unwrap() == other, "the other blob");
     db.close().unwrap();

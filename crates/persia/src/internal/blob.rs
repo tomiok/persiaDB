@@ -295,11 +295,13 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
             self.check_expected(&blob, upload_id, options, false)?;
             let manifest =
                 BlobManifest::new(blob.blob_id, blob.size, blob.chunk_size, upload_id, crcs)?;
-            pins.add(Pinned::Blob(manifest.blob_id()));
-            // An unknown outcome is retried with `bind_small` and the same bytes, never `bind` (the contract).
-            let outcome = self.bind(upload_id, options, || {
-                self.store.bind_small(&manifest, &head)
-            });
+            let outcome = match self.find_bound(&manifest, &mut pins)? {
+                Some(bound) => (Ok(bound), false),
+                // An unknown outcome is retried with `bind_small` and the same bytes, never `bind` (the contract).
+                None => self.bind(upload_id, options, || {
+                    self.store.bind_small(&manifest, &head)
+                }),
+            };
             (manifest, outcome)
         } else {
             // ADR-0053: what a later `put_blob` resumes with, once a chunk write was attempted (a store that cannot
@@ -332,14 +334,17 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
             })?;
             // Checked before the last window is staged: a mismatch stages nothing more.
             self.check_expected(&blob, upload_id, options, true)?;
-            // The last window: a chunk write is attempted only when it holds a chunk.
-            let attempted = attempted || !staged.is_empty();
-            self.stage(upload_id, &mut staged)
-                .map_err(|e| interrupted(token.filter(|_| attempted), e))?;
             let manifest =
                 BlobManifest::new(blob.blob_id, blob.size, blob.chunk_size, upload_id, crcs)?;
-            pins.add(Pinned::Blob(manifest.blob_id()));
-            let outcome = self.bind(upload_id, options, || self.store.bind(&manifest));
+            let outcome = if let Some(bound) = self.find_bound(&manifest, &mut pins)? {
+                (Ok(bound), false)
+            } else {
+                // The last window: a chunk write is attempted only when it holds a chunk.
+                let attempted = attempted || !staged.is_empty();
+                self.stage(upload_id, &mut staged)
+                    .map_err(|e| interrupted(token.filter(|_| attempted), e))?;
+                self.bind(upload_id, options, || self.store.bind(&manifest))
+            };
             (manifest, bind_interrupted(token, outcome))
         };
         let blob_ref = self.bound(&manifest, outcome, options, &mut pins, true)?;
@@ -423,6 +428,15 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .next_id()
+    }
+
+    /// Pins `manifest`'s blob, then asks the store whether it holds it already ([`BlobStore::find_bound`]), before the
+    /// bytes in memory are staged: a blob of fewer chunks than a window is then not written again (ROADMAP 13.0.31). Pinned
+    /// before the look-up (SPEC §9.5), so that GC does not take the blob between the answer and its document.
+    fn find_bound(&self, manifest: &BlobManifest, pins: &mut Pins) -> Result<Option<BindOutcome>> {
+        pins.add(Pinned::Blob(manifest.blob_id()));
+        let bound = self.store.find_bound(manifest.blob_id())?;
+        Ok(bound.map(BindOutcome::AlreadyBound))
     }
 
     /// Stages `chunks` (consecutive, from the first one's index) in one call, then empties it.

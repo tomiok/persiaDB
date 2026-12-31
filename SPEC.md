@@ -3542,7 +3542,14 @@ staged chunk is never overwritten. When the last byte is read the id is known; t
 its **blob manifest** (`blob_id`, `size`, `chunk_size`, `upload_id`, one CRC32C per chunk; encoding in §9.1.1) is
 durable, and only after every chunk write it names was acknowledged. If the id is already bound, the upload is a
 duplicate and `put_blob` returns a `BlobRef` with the bound blob's `chunk_size`; the duplicate's staged chunks are
-deleted best-effort remotely (GC is the backstop). Locally the duplicate's bind writes nothing, so its chunks lie
+deleted best-effort remotely (GC is the backstop). Locally the writer asks first (ROADMAP 13.0.31): once the last byte is
+read and the id is known, it pins the id (§9.5) and looks it up, before it stages the chunks it still has in memory. If
+the id is bound it writes nothing more, so **a blob put again leaves the pack as it is** when it has fewer chunks
+than a window of the upload (8 chunks of the default 4 MiB, so a blob of up to 28 MiB; at most 64 chunks), as every blob
+a server takes has (§12.2). The look-up is made by the pack's writer and refused as an append would be: on a pack that stopped, was cut,
+grown, moved or replaced (§9.3), a `put_blob` fails also for bytes the pack holds. Two cases still write bytes that are
+not used: a longer blob staged its earlier windows before its id was known, and puts of one new blob at the same time
+each stage it, since none is bound yet, and one binds. The duplicate's bind writes nothing, so those chunks lie
 past `log_end`: the next read-write open truncates them (§9.3), unless a later bind was committed after them, which
 leaves them to the pack rewrite. Before it returns the bound blob, `put_blob` decodes its manifest and checks it
 names the id (`check_blob_id`): a manifest that does not decode or names another blob is `Corrupt`, never silently
@@ -4789,13 +4796,11 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     away after the upload started stores the blob all the same.
   - **The same bytes put twice are one blob**, by its id (§9.2). The second answer carries its own call's `mime`
     and `user_meta`, which are no part of a blob's identity, and the stored blob's `chunk_size`; both references
-    read the blob. On disk the second put is not free: the blob's bytes are written to the pack again before the
-    put finds it bound, a small blob's as a large one's (only the empty blob has none to write), and those bytes
-    stay, through the server's stop too (§9.2, §9.3). The next read-write open of the database cuts them off only
-    when no other blob was stored after them; otherwise they stay until a pack rewrite (`persia gc`, §9.5). So a
-    client that puts the same 16 MiB again and again grows `<db>.blobs` by 16 MiB each time while the server
-    runs, and a server that also takes new blobs keeps those bytes across its restarts. No limit of the server
-    bounds that: the fix is the store's own, which looks a blob up before it stages it (ROADMAP 13.0.31).
+    read the blob. The second put writes nothing to the pack: the server knows the blob's id
+    before it writes, and finds it bound (§9.2; ROADMAP 13.0.31). So a client that repeats a put does not make
+    `<db>.blobs` grow. Puts of one new blob at the same time can each write it, at most as many as the write gate
+    lets in (§14): what is left over stays until the next read-write open, or, when another blob was stored after it,
+    until a pack rewrite (`persia gc`, §9.5).
   - **A blob no document names** stays until a garbage collection (§9.5), which only `persia gc` runs, on a
     database no server holds: the command takes the writer's lock. The server never collects, and gives a blob no
     expiry. A client puts the document that names the blob (`Put`, whose `blob` object holds the `BlobRef`) before

@@ -213,3 +213,50 @@ fn a_stream_open_across_a_rewrite_reads_on_and_its_blob_goes_once_it_is_dropped(
     assert_eq!(report.sweep.blobs_deleted, 1, "{report:?}");
     assert!(!store.contains(&streamed).unwrap());
 }
+
+/// ROADMAP 13.0.31: a blob put again while a sweep is about to drop it. The put pins the blob before it asks whether the
+/// blob is bound, so the rewrite is deferred and the answer names a blob that is there. A put that comes once the
+/// rewrite dropped the blob finds nothing and stores it again.
+#[test]
+fn a_blob_put_again_while_a_sweep_drops_it_is_kept_or_stored_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = pack_database(dir.path());
+    let (r, data) = orphan(&db, 70 << 10, 2);
+    let mark = db.mark().unwrap();
+    assert!(!mark.blobs.contains(&r.blob_id()));
+    let set: &Arc<PinSet> = db.blobs().pin_set();
+    let store = Arc::clone(db.blobs().store());
+    let (report, again) = std::thread::scope(|scope| {
+        let put: Mutex<Option<std::thread::ScopedJoinHandle<'_, _>>> = Mutex::new(None);
+        // The sweep planned to drop the blob and holds the pack's writer: the put pins, then waits for its answer.
+        let hooked = Hooked {
+            set,
+            hook: Mutex::new(Some(Box::new(|| {
+                *put.lock().unwrap() =
+                    Some(scope.spawn(|| db.put_blob(&data[..], &options()).unwrap()));
+                let asked = std::time::Instant::now();
+                while !set.is_pinned(Pinned::Blob(r.blob_id())) {
+                    assert!(asked.elapsed().as_secs() < 30, "the put did not pin");
+                    std::thread::yield_now();
+                }
+            }))),
+        };
+        let report = store.sweep(&mark, &hooked, &FORCE).unwrap();
+        let put = put.lock().unwrap().take().unwrap();
+        (report, put.join().unwrap())
+    });
+    assert_eq!(report.rewrite, Some(Rewrite::Deferred), "{report:?}");
+    let (again, pins) = again;
+    assert_eq!(again, r);
+    assert_eq!(db.get_blob_range(&r, 0..r.size()).unwrap(), data);
+    // Pinned until its document is durable: another sweep keeps it.
+    let report = sweep(&db, &**set);
+    assert_eq!(report.blobs_deleted, 0, "{report:?}");
+    drop(pins);
+    let report = sweep(&db, &**set);
+    assert_eq!(report.blobs_deleted, 1, "{report:?}");
+    assert!(!store.contains(&r).unwrap());
+    let (again, _pins) = db.put_blob(&data[..], &options()).unwrap();
+    assert_eq!(again, r);
+    assert_eq!(db.get_blob_range(&r, 0..r.size()).unwrap(), data);
+}

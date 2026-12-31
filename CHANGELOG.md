@@ -576,6 +576,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Fixed
 
+- A blob put again no longer grows the blob pack (ROADMAP 13.0.31; SPEC §9.2, ADR-0034 amended): `put_blob`, and so the
+  server's `PutBlob`, wrote the bytes to `<db>.persia.blobs` before it found the blob stored, so a client that repeated
+  a put of 16 MiB grew the file by 16 MiB a call until the database was opened again, or for good when another blob
+  followed. The writer now looks the id up once the bytes are hashed, and writes nothing for a blob it holds. A blob
+  of more than 28 MiB (a window of 8 chunks) still writes all of it but its last window.
 - `persia-server` no longer takes a whole processor core while it is out of file descriptors (ROADMAP 13.0.24): it
   accepts on a listener of its own, which waits 100 ms after an accept the operating system refused, where the
   transport's loop retried at once.
