@@ -2071,6 +2071,10 @@ fn credentials_fetched_from_metadata_and_container_endpoints_show_no_secret() {
             let err = bounded("a credential fetch", Duration::from_secs(30), move || {
                 traced.get(&key).unwrap_err()
             });
+            if status == 403 {
+                // Refused where the credentials come from, the call is refused (SPEC §10.1.2, Errors).
+                assert_eq!(err.kind(), ErrorKind::Denied, "{test}: {err:?}");
+            }
             let wire = wire_secrets(&failing.seen());
             assert_clean(&test, &chain_text(&err), &wire);
             assert_capture_clean(&wire);

@@ -160,22 +160,19 @@ fn name_element<'a>(entry: &Entry, whole: &'a str) -> Option<NameElement<'a>> {
             continue;
         };
         let rest = whole.get(after_tag..)?;
-        if let Some(attributes) = attributes.strip_suffix('/') {
+        let (attributes, text, after) = if let Some(attributes) = attributes.strip_suffix('/') {
             // `<Key/>`: the empty name.
-            return Some(NameElement {
-                before: whole.get(..at)?,
-                attributes,
-                text: "",
-                after: rest,
-            });
-        }
-        let (text, _) = rest.split_once('<')?;
-        // The element has text only: anything else in it is not a listing's.
-        let after = rest
-            .get(text.len()..)?
-            .strip_prefix("</")?
-            .strip_prefix(entry.name)?
-            .strip_prefix('>')?;
+            (attributes, "", rest)
+        } else {
+            let (text, _) = rest.split_once('<')?;
+            // The element has text only: anything else in it is not a listing's.
+            let after = rest
+                .get(text.len()..)?
+                .strip_prefix("</")?
+                .strip_prefix(entry.name)?
+                .strip_prefix('>')?;
+            (attributes, text, after)
+        };
         // A second name: which of the two the library takes is not this module's to say.
         if after.contains(&format!("<{}", entry.name)) {
             return None;
@@ -416,6 +413,7 @@ mod tests {
             "<CommonPrefixes><Prefix>a//</Prefix><Prefix>b/</Prefix></CommonPrefixes>",
             "<Contents><Key>/</Key><Size>1</Size><Key>b</Key></Contents>",
             "<Blob><Name>/</Name><Name Encoded=\"true\">b</Name></Blob>",
+            "<Contents><Key/><Key>b</Key></Contents>",
         ] {
             assert_eq!(without_foreign_names(entry.as_bytes()), None, "{entry}");
         }

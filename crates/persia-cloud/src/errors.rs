@@ -73,6 +73,8 @@ impl fmt::Display for Cause {
                 write!(f, "HTTP {status}")?;
                 if let Some(code) = self.code {
                     write!(f, " {code}")?;
+                } else if self.unknown_code {
+                    f.write_str(" with a code Persia does not know")?;
                 }
             }
             (None, Some(http)) => {

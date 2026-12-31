@@ -19,8 +19,9 @@ use super::relay::{Break, Relay};
 use super::{AZURITE_KEY, fresh, gcs_shim_endpoint, key, listed, open, place};
 
 const SERVERS: [&str; 3] = ["MinIO", "Azurite", "fake-gcs-server"];
-/// A hang detector, never pacing.
-const LIMIT: Duration = Duration::from_secs(60);
+/// A hang detector for all of a test's cases on one server, never pacing: they take seconds, and longer on emulators
+/// that hold earlier runs' objects.
+const LIMIT: Duration = Duration::from_secs(300);
 /// More attempts than any test's cuts can use up.
 const PATIENT: RetryPolicy = RetryPolicy {
     max_attempts: 40,
@@ -290,10 +291,23 @@ fn a_chain_of_creates_over_cut_connections_has_one_winner_a_key() {
     });
 }
 
+/// The first answer of `call` that is not `Transient`, of five.
+fn answered<T>(call: impl Fn() -> Result<T, Error>) -> Result<T, Error> {
+    let mut last = call();
+    for _ in 1..5 {
+        match &last {
+            Err(err) if err.kind() == ErrorKind::Transient => last = call(),
+            _ => break,
+        }
+    }
+    last
+}
+
 #[test]
 fn a_large_upload_refused_before_it_is_read_keeps_the_refusal() {
     // These servers answer from the head of the request, with most of the body unsent, and may close the connection:
-    // the answer must not become the failed upload's `Transient`. One attempt, so no retry hides it.
+    // the answer must not become the failed upload's `Transient`. One attempt a call, so no retry of the store hides it.
+    // A server's close can still discard an answer on its way (TCP's reset), so one of a few calls has to get it.
     let body = Bytes::from(vec![NEW; 16 << 20]);
     for name in ["MinIO", "Azurite"] {
         let endpoint = format!("http://{}", address(name));
@@ -303,12 +317,12 @@ fn a_large_upload_refused_before_it_is_read_keeps_the_refusal() {
         };
         let taken = once(&place());
         taken.put(&key("k"), "old".into()).unwrap();
-        let outcome = taken.put_if_absent(&key("k"), body.clone()).unwrap();
-        assert_eq!(outcome, PutOutcome::AlreadyExists, "{name}");
+        let outcome = answered(|| taken.put_if_absent(&key("k"), body.clone()));
+        assert_eq!(outcome.unwrap(), PutOutcome::AlreadyExists, "{name}");
         assert_eq!(taken.get(&key("k")).unwrap(), "old", "{name}");
 
         let nowhere = once(&format!("{}/{}", super::NO_BUCKET, fresh()));
-        let err = nowhere.put(&key("k"), body.clone()).unwrap_err();
+        let err = answered(|| nowhere.put(&key("k"), body.clone())).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Io, "{name}: {err:?}");
     }
 }

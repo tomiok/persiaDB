@@ -4211,8 +4211,8 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   hold a response body, a request URL, a header or a credential: a cloud error is described by its operation, its
   key, the HTTP status and, for a request that got no response, the transport cause (connect, timeout, interrupted,
   with the operating system's error kind); the library's error is read to classify it, then dropped. The provider's
-  error code (the body's first `<Code>`) joins the status when it is one Persia lists (ROADMAP 12.1.6); a code it does
-  not list is not shown.
+  error code (the body's first `<Code>`) joins the status when it is one Persia lists (ROADMAP 12.1.6); of a code it
+  does not list the error says only that there was one.
 - **A missing bucket** or container (ROADMAP 12.1.6) is `Io` for every call, naming the bucket, not retried: never
   `NotFound`, an empty listing or a delete's success, as a missing root is locally (§10.1.1). A 404 with the code
   `NoSuchBucket` (S3, GCS) or `ContainerNotFound` (Azure) is one. A 404 to a write or a listing is one too when it has
@@ -4224,10 +4224,11 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   Batch, whose library keeps no code; after a 404 from either, one read of the object's first byte asks for the code. A
   read refused there is `Denied`, so deleting a missing blob on Azure needs the read permission too.
 - **A request given up on** (a timeout, a lost connection) can still reach the provider and be applied later, after its
-  call was retried and returned, and after calls made since. A key that is only ever created conditionally and never
-  deleted is safe: the late create is refused. A key that is overwritten or deleted is not: a late `put` can undo a newer
-  one, and a late create can bring back a deleted object. Seen on the three emulators with a relay that held a request;
-  what the lease and garbage collection need against it is not decided (ROADMAP 12.1.39).
+  call was retried and returned, and after calls made since. A late create is refused only when its key exists by then. So a
+  late `put` can undo a newer one, a late create can bring back a deleted object, and a create that failed for its
+  caller can succeed after the caller read the key and found nothing: that read does not settle a commit (§10.4, step 2).
+  The first was seen on the three emulators in an experiment with a relay that held a request; no test keeps it. What
+  the commit, the lease and garbage collection need against it is not decided (ROADMAP 12.1.39).
 - **Capabilities.** `conditional_put` for the providers' own endpoints (unless `CloudOptions::conditional_put(false)`).
   With an overridden endpoint a store that ignores `If-None-Match` would let two writers both see `Created`, so it is
   claimed only when `CloudOptions::conditional_put(true)` says the endpoint honours it. That claim is trusted: nothing
@@ -4415,7 +4416,7 @@ Remote layout:
   LEASE                          writer lease (SPEC §11.3)
 ```
 1. Upload new segments/WAL objects (any order, immutable, content-named).
-2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**. `Created` ⇒ committed. `AlreadyExists` ⇒ another writer won ⇒ fence/abort (resolved against the writer's own bytes first, §10.1). An error ⇒ outcome unknown: the writer keeps its uploads (they may be referenced by the manifest) and reads `manifests/<seq+1>.mf` to resolve the outcome before retrying or aborting.
+2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**. `Created` ⇒ committed. `AlreadyExists` ⇒ another writer won ⇒ fence/abort (resolved against the writer's own bytes first, §10.1). An error ⇒ outcome unknown: the writer keeps its uploads (they may be referenced by the manifest) and reads `manifests/<seq+1>.mf` to resolve the outcome before retrying or aborting. A read that finds nothing does not resolve it: the create can still land (§10.1.2, "A request given up on"; what the writer does then is ROADMAP 12.1.39).
 3. Readers find the latest manifest by `list` (or a best-effort `CURRENT` hint) and may tail for newer ones.
 
 ### 10.5 Local-first replication ("replicated" mode)

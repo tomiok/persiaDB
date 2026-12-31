@@ -46,6 +46,8 @@ const PROVIDERS: [Provider; 3] = [
     },
 ];
 
+/// What an error says of a code that is not on Persia's list.
+const UNKNOWN: &str = " with a code Persia does not know";
 /// Text a body holds and no error may show.
 const LEAK: &str = "FAKE-REQUEST-ID";
 
@@ -299,10 +301,10 @@ fn a_404_without_a_code_to_a_write_or_a_listing_is_about_the_bucket() {
     // nothing is empty, so what is missing is the bucket. Never `NotFound`, which `put_if_absent` would not return.
     for provider in &PROVIDERS {
         for (name, call) in [CALLS[2], CALLS[3], CALLS[4]] {
-            for reply in [
-                bare(404),
-                Response::new(404).body("Not Found\n"),
-                error(404, "SomethingNew"),
+            for (reply, code) in [
+                (bare(404), ""),
+                (Response::new(404).body("Not Found\n"), ""),
+                (error(404, "SomethingNew"), UNKNOWN),
             ] {
                 let (server, store) = scripted(provider.url, vec![reply; 5]);
                 let err = call(&store).unwrap_err();
@@ -310,7 +312,10 @@ fn a_404_without_a_code_to_a_write_or_a_listing_is_about_the_bucket() {
                 assert_eq!(err.kind(), ErrorKind::Io, "{at}: {err:?}");
                 assert_eq!(
                     cause(&err),
-                    format!("{} may not exist: HTTP 404 [NotFound]", provider.bucket),
+                    format!(
+                        "{} may not exist: HTTP 404{code} [NotFound]",
+                        provider.bucket
+                    ),
                     "{at}"
                 );
                 assert_eq!(server.seen().len(), 1, "{at}");
@@ -372,7 +377,7 @@ fn a_404_with_a_code_persia_does_not_know_is_no_missing_object() {
             } else {
                 "NotFound"
             };
-            assert_eq!(cause(&err), format!("HTTP 404 [{class}]"), "{at}");
+            assert_eq!(cause(&err), format!("HTTP 404{UNKNOWN} [{class}]"), "{at}");
             assert!(!chain(&err).contains("SomethingNew"), "{at}");
             assert_eq!(server.seen().len(), requests, "{at}: {:?}", server.seen());
         }
@@ -418,6 +423,15 @@ fn a_bucket_that_goes_missing_during_a_conditional_create_ends_it() {
     assert!(cause(&err).contains("the S3 bucket \"bucket\" does not exist"));
     assert_eq!(server.seen().len(), 2);
 
+    // Nor is a reason Persia does not know: it is no missing object.
+    let (server, store) = scripted(
+        "s3://bucket/apps",
+        vec![error(412, "PreconditionFailed"), error(404, "SomethingNew")],
+    );
+    let err = store.put_if_absent(&key(), "m".into()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Io, "{err:?}");
+    assert_eq!(server.seen().len(), 2);
+
     // An object that is gone is: the create runs again.
     let (server, store) = scripted(
         "s3://bucket/apps",
@@ -448,7 +462,7 @@ fn every_error_with_a_response_shows_a_known_code_and_nothing_else_of_the_body()
 
         let (_server, store) = scripted("s3://bucket/apps", vec![error(status, LEAK)]);
         let err = store.get(&key()).unwrap_err();
-        assert_eq!(cause(&err), format!("HTTP {status} [{class}]"));
+        assert_eq!(cause(&err), format!("HTTP {status}{UNKNOWN} [{class}]"));
         assert!(!chain(&err).contains(LEAK), "{}", chain(&err));
     }
 }
