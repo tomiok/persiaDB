@@ -426,8 +426,14 @@ const LAST_MODIFIED: &str = "Last-Modified: Wed, 23 Dec 2026 10:00:00 GMT\r\n";
 fn echo(status: u16, head: &Head, extra: &str) -> String {
     let authorization = head.header("authorization").unwrap_or("none");
     let proxy_authorization = head.header("proxy-authorization").unwrap_or("none");
+    // A 404's code says what is missing (ROADMAP 12.1.6).
+    let code = if status == 404 {
+        "NoSuchKey"
+    } else {
+        "AccessDenied"
+    };
     let body = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDenied</Code><Message>FAKE-ECHO-BODY \
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>FAKE-ECHO-BODY \
          {AKID} {AWS_SECRET} {SESSION} {SAS} {AZURE_KEY} {PROXY_PASSWORD} {GCS_PRIVATE_KEY}</Message>\
          <Request>{}</Request></Error>",
         head.dump()

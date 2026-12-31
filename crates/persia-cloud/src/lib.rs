@@ -41,6 +41,7 @@ mod credentials_file;
 mod driver;
 mod endpoint;
 mod environment;
+mod error_body;
 mod errors;
 mod http;
 mod options;

@@ -385,10 +385,11 @@ fn a_refused_request_shows_no_body_url_or_header() {
     assert_eq!(err.kind(), ErrorKind::Denied);
     let text = chain_text(&err);
     assert!(
-        text.contains("HTTP 403") && text.contains("manifests/"),
+        text.contains("HTTP 403 AccessDenied") && text.contains("manifests/"),
         "{text}"
     );
-    for leak in ["FAKE", "AccessDenied", "127.0.0.1", "http://"] {
+    // The provider's code is Persia's own text (ROADMAP 12.1.6); nothing else of the body is shown.
+    for leak in ["FAKE", "<Code>", "X-Amz-Credential", "127.0.0.1", "http://"] {
         assert!(!text.contains(leak), "{leak}: {text}");
     }
 }

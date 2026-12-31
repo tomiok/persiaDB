@@ -4194,7 +4194,7 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   unless the options allow them (an emulator), except the endpoints the libraries read credentials from: the instance
   metadata endpoints, ECS's `169.254.170.2`, a container full URI on a host §10.3 allows, and Azure's identity
   endpoint.
-- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx other than 501, a 429, a 408, a
+- **Errors**, mapped from the library's: a missing object is `NotFound` (a 404 to a read or a delete); a 5xx other than 501, a 429, a 408, a
   timeout (connect or idle), a connection or transfer failure and a response the HTTP stack cannot parse are
   `Transient`; a 501 to a conditional create is `Unsupported` (the endpoint does not implement it; ROADMAP 12.1.4);
   any other 501, and a 3xx (redirects are not followed: S3's answer to a bucket in another region than the store's is
@@ -4206,7 +4206,17 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   hold a response body, a request URL, a header or a credential: a cloud error is described by its operation, its
   key, the HTTP status and, for a request that got no response, the transport cause (connect, timeout, interrupted,
   with the operating system's error kind); the library's error is read to classify it, then dropped. The provider's
-  error code joins it with ROADMAP 12.1.6.
+  error code (the body's first `<Code>`) joins the status when it is one Persia lists (ROADMAP 12.1.6); a code it does
+  not list is not shown.
+- **A missing bucket** or container (ROADMAP 12.1.6) is `Io` for every call, naming the bucket, not retried: never
+  `NotFound`, an empty listing or a delete's success, as a missing root is locally (§10.1.1). A 404 with the code
+  `NoSuchBucket` (S3, GCS) or `ContainerNotFound` (Azure) is one. A 404 to a write or a listing is one too when it has
+  no code Persia knows, since neither needs an object; the error then says the bucket may not exist. A read or a delete
+  answered so is a missing object: an endpoint that names no code there (fake-gcs-server) cannot be told apart. A
+  404 with a code about something else (Azure's `ResourceNotFound`, for a request without credentials) is `Io` for
+  every call. Two answers have no body to read: a HEAD's (an empty range asks the object's size), and Azure's Blob
+  Batch, whose library keeps no code; after a 404 from either, one read of the object's first byte asks for the code. A
+  read refused there is `Denied`, so deleting a missing blob on Azure needs the read permission too.
 - **Capabilities.** `conditional_put` for the providers' own endpoints (unless `CloudOptions::conditional_put(false)`).
   With an overridden endpoint a store that ignores `If-None-Match` would let two writers both see `Created`, so it is
   claimed only when `CloudOptions::conditional_put(true)` says the endpoint honours it. That claim is trusted: nothing
@@ -4227,9 +4237,7 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   metadata endpoint from the environment) with user information, a query or a fragment fails the open. Credentials are
   not wiped from memory: the provider library keeps its own copies.
 - **What a store reads from its machine** is §10.3's.
-- **Decided, not yet built**: a bucket or container that does not exist is never `NotFound` or an empty listing, the
-  cloud form of §10.1.1's "a missing root is `Io`" (ROADMAP 12.1.6); the AWS shared config and credentials files
-  (12.1.8).
+- **Decided, not yet built**: the AWS shared config and credentials files (ROADMAP 12.1.8).
 
 ### 10.2 URL schemes
 `persia::open("app.persia")`, `file:///…`, `s3://bucket/prefix`, `gs://bucket/prefix`, `az://account/container/prefix`,

@@ -30,7 +30,7 @@ use crate::chain::{AzurePlan, GCS_BASE_URL, GcsPlan, METADATA_HOSTS, Refusal, S3
 use crate::driver::Driver;
 use crate::endpoint::{ENDPOINT_RULE, Endpoint, redact};
 use crate::environment::Environment;
-use crate::errors;
+use crate::errors::{self, Bucket};
 use crate::http::Connector;
 use crate::options::CloudOptions;
 use crate::proxy;
@@ -94,7 +94,7 @@ pub struct CloudStorage {
     driver: Driver,
     store: Arc<dyn ObjectStore>,
     root: Option<Key>,
-    provider: CloudProvider,
+    bucket: Bucket,
     /// The `conditional_put` capability: what the options claim, until the endpoint answers a conditional create
     /// with a 501 (SPEC §10.1.2, Capabilities).
     conditional_put: AtomicBool,
@@ -195,7 +195,13 @@ impl CloudStorage {
             driver: Driver::start().map_err(OpenError::Thread)?,
             store,
             root: url.prefix().cloned(),
-            provider: url.provider(),
+            bucket: Bucket {
+                provider: url.provider(),
+                name: match url.account() {
+                    Some(account) => format!("{account}/{}", url.bucket()),
+                    None => url.bucket().to_owned(),
+                },
+            },
             conditional_put: AtomicBool::new(options.claims_conditional_put()),
             unclaimed: if options.claims_conditional_put() {
                 None
@@ -252,7 +258,7 @@ impl CloudStorage {
     {
         match self.driver.run(future) {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(err)) => Err(errors::map(err, op, target, key)),
+            Ok(Err(err)) => Err(errors::map(err, op, target, key, &self.bucket)),
             Err(stopped) => Err(errors::stopped(op, target, stopped)),
         }
     }
@@ -294,7 +300,12 @@ impl CloudStorage {
         let path = self.path(key, Op::GetRange)?;
         self.call(deadline, Op::GetRange, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
-            async move { Ok(store.head(&path).await?.size) }
+            async move {
+                match store.head(&path).await {
+                    Ok(meta) => Ok(meta.size),
+                    Err(err) => Err(why_missing(&*store, &path, err).await),
+                }
+            }
         })
     }
 
@@ -314,7 +325,7 @@ impl CloudStorage {
         if !self.warned.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 target: "persia_cloud",
-                provider = %self.provider,
+                provider = %self.bucket.provider,
                 "put_if_absent is not supported: {reason}"
             );
         }
@@ -364,9 +375,35 @@ impl CloudStorage {
                 self.conditional_put.store(false, Ordering::Relaxed);
                 Err(self.unsupported_create())
             }
-            Ok(Err(err)) => Err(errors::map(err, Op::PutIfAbsent, key.as_str(), Some(key))),
+            Ok(Err(err)) => Err(errors::map(
+                err,
+                Op::PutIfAbsent,
+                key.as_str(),
+                None,
+                &self.bucket,
+            )),
             Err(stopped) => Err(errors::stopped(Op::PutIfAbsent, key.as_str(), stopped)),
         }
+    }
+}
+
+/// `err`, or what a read of the same object says instead when `err` is a 404 whose response had no body to say whether
+/// the object or its bucket is missing: a HEAD's, and Azure's Blob Batch, whose per-key answer the library keeps only as
+/// text (SPEC §10.1.2, Errors). One more request, only for an object that is not there.
+async fn why_missing(
+    store: &dyn ObjectStore,
+    path: &Path,
+    err: object_store::Error,
+) -> object_store::Error {
+    // A 404 with a code already says it: Azure answers a whole batch with one when the container is missing.
+    if !matches!(err, object_store::Error::NotFound { .. }) || errors::code(&err).is_some() {
+        return err;
+    }
+    match store.get_range(path, 0..1).await {
+        // The object is there by now, whole or empty (416): it was not when the first request asked.
+        Ok(_) => err,
+        Err(read) if errors::status(&read) == Some(416) => err,
+        Err(read) => read,
     }
 }
 
@@ -592,10 +629,12 @@ impl Storage for CloudStorage {
             Ok(bytes) => range_source(key, range, bytes),
             // A range the store refuses (416, or out of bounds) is one past the end, which is corruption (SPEC §10.1):
             // the size tells.
-            Err(err) if err.kind() == ErrorKind::Io => match self.size(key, deadline) {
-                Ok(size) if range.end > size => Err(Self::short_read(key, range, size)),
-                _ => Err(err),
-            },
+            Err(err) if err.kind() == ErrorKind::Io && !errors::is_missing_bucket(&err) => {
+                match self.size(key, deadline) {
+                    Ok(size) if range.end > size => Err(Self::short_read(key, range, size)),
+                    _ => Err(err),
+                }
+            }
             Err(err) => Err(err),
         }
     }
@@ -610,7 +649,7 @@ impl Storage for CloudStorage {
 
     fn put(&self, key: &Key, data: Bytes) -> Result<()> {
         let path = self.path(key, Op::Put)?;
-        self.call(self.deadline(), Op::Put, key.as_str(), Some(key), || {
+        self.call(self.deadline(), Op::Put, key.as_str(), None, || {
             let (store, path, payload) = (
                 Arc::clone(&self.store),
                 path.clone(),
@@ -697,7 +736,13 @@ impl Storage for CloudStorage {
         let path = self.path(key, Op::Delete)?;
         let deleted = self.call(self.deadline(), Op::Delete, key.as_str(), Some(key), || {
             let (store, path) = (Arc::clone(&self.store), path.clone());
-            async move { store.delete(&path).await }
+            let batched = self.bucket.provider == CloudProvider::Azure;
+            async move {
+                match store.delete(&path).await {
+                    Err(err) if batched => Err(why_missing(&*store, &path, err).await),
+                    other => other,
+                }
+            }
         });
         match deleted {
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
@@ -723,7 +768,7 @@ impl Storage for CloudStorage {
             .unwrap_or("the endpoint answered 501 (not implemented) to a conditional create");
         Cow::Owned(format!(
             "{}: {why} (CloudOptions::conditional_put)",
-            self.provider
+            self.bucket.provider
         ))
     }
 }

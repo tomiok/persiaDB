@@ -8,9 +8,10 @@ use std::io;
 
 use object_store::RetryError;
 use object_store::client::{HttpError, HttpErrorKind};
-use persia_storage::{Error, Key, Op};
+use persia_storage::{CloudProvider, Error, Key, Op};
 
 use crate::driver::Stopped;
+use crate::error_body::{self, Missing};
 use crate::service::Transport;
 
 /// What went wrong with a cloud request, in Persia's words: the HTTP status or, for a request that got no response,
@@ -21,6 +22,8 @@ pub(crate) struct Cause {
     /// The library error's variant (`NotFound`, `Generic`, ...).
     class: &'static str,
     status: Option<u16>,
+    /// The provider's error code, one of Persia's list ([`error_body::KNOWN`]).
+    code: Option<&'static str>,
     http: Option<HttpErrorKind>,
     /// The transport's failure in Persia's words, when it came from Persia's HTTP service.
     what: Option<&'static str>,
@@ -33,6 +36,7 @@ impl Cause {
         let mut cause = Self {
             class: class(err),
             status: status(err),
+            code: code(err),
             http: None,
             what: None,
             io: None,
@@ -60,7 +64,12 @@ impl Cause {
 impl fmt::Display for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.status, self.http) {
-            (Some(status), _) => write!(f, "HTTP {status}")?,
+            (Some(status), _) => {
+                write!(f, "HTTP {status}")?;
+                if let Some(code) = self.code {
+                    write!(f, " {code}")?;
+                }
+            }
             (None, Some(http)) => {
                 write!(f, "no response ({http:?}")?;
                 if let Some(what) = self.what {
@@ -79,6 +88,43 @@ impl fmt::Display for Cause {
 }
 
 impl StdError for Cause {}
+
+/// The bucket of a store, or Azure's container: what a 404 may say does not exist (SPEC §10.1.2, Errors).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bucket {
+    pub(crate) provider: CloudProvider,
+    /// The bucket's name; `account/container` on Azure.
+    pub(crate) name: String,
+}
+
+impl fmt::Display for Bucket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = match self.provider {
+            CloudProvider::Azure => "container",
+            _ => "bucket",
+        };
+        write!(f, "the {} {what} {:?}", self.provider, self.name)
+    }
+}
+
+/// A 404 that is about the store's bucket and not about an object: the cause of an `Io` error that names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingBucket {
+    bucket: Bucket,
+    /// Whether the provider said so by its code. A write or a listing answered 404 without one can be about nothing
+    /// else on the three providers, but an endpoint that is not one of them may answer it for another reason.
+    said: bool,
+    cause: Cause,
+}
+
+impl fmt::Display for MissingBucket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let verb = if self.said { "does" } else { "may" };
+        write!(f, "{} {verb} not exist: {}", self.bucket, self.cause)
+    }
+}
+
+impl StdError for MissingBucket {}
 
 /// The variant of `err`, by name.
 fn class(err: &object_store::Error) -> &'static str {
@@ -100,15 +146,22 @@ fn class(err: &object_store::Error) -> &'static str {
 }
 
 /// `err`, from operation `op` on `target` (a key, or the prefix of a listing), as a storage error. `key` is the key
-/// a `NotFound` names (`None` for a listing, where a missing object is not an error).
-pub(crate) fn map(err: object_store::Error, op: Op, target: &str, key: Option<&Key>) -> Error {
+/// a `NotFound` names: `None` for a listing and for a write, where a missing object is not an error. `bucket` is where
+/// the request went.
+pub(crate) fn map(
+    err: object_store::Error,
+    op: Op,
+    target: &str,
+    key: Option<&Key>,
+    bucket: &Bucket,
+) -> Error {
     let cause = Cause::of(&err);
+    // By its code, whatever the library makes of the response: Azure answers a whole batch with it.
+    if cause.status == Some(404) && cause.code.map(error_body::missing) == Some(Missing::Bucket) {
+        return missing_bucket(op, target, cause, bucket, true);
+    }
     match err {
-        object_store::Error::NotFound { .. } => match key {
-            Some(key) => Error::NotFound { key: key.clone() },
-            // A listing of a missing prefix is empty, not an error: a 404 there is something else.
-            None => io_error(op, target, cause),
-        },
+        object_store::Error::NotFound { .. } => not_found(op, target, key, cause, bucket),
         // A 409 outside a conditional create: a write conflicting with one in flight (SPEC §10.1.2), retryable.
         object_store::Error::AlreadyExists { .. } => transient(op, target, cause),
         object_store::Error::PermissionDenied { .. }
@@ -128,12 +181,59 @@ pub(crate) fn map(err: object_store::Error, op: Op, target: &str, key: Option<&K
     }
 }
 
+/// A 404 whose code, if any, is not a missing bucket's (SPEC §10.1.2, Errors): `NotFound` where an object was read or
+/// deleted, unless the code is about something else. A missing bucket is never `NotFound`, which a caller takes for the
+/// object's absence and a delete for its success.
+fn not_found(op: Op, target: &str, key: Option<&Key>, cause: Cause, bucket: &Bucket) -> Error {
+    match (key, cause.code.map(error_body::missing)) {
+        // No code, or one this crate does not know (a HEAD has no body, an emulator another one).
+        (Some(key), None | Some(Missing::Object)) => Error::NotFound { key: key.clone() },
+        // A listing of a missing prefix is empty, and a write needs no object: what is missing is the bucket.
+        (None, None) => missing_bucket(op, target, cause, bucket, false),
+        // A code that is about something else (Azure's `ResourceNotFound`, for a request without credentials).
+        (_, Some(_)) => io_error(op, target, cause),
+    }
+}
+
+fn missing_bucket(op: Op, target: &str, cause: Cause, bucket: &Bucket, said: bool) -> Error {
+    Error::Io {
+        op,
+        target: target.to_owned(),
+        source: io::Error::other(MissingBucket {
+            bucket: bucket.clone(),
+            said,
+            cause,
+        }),
+    }
+}
+
+/// Whether `err` is the `Io` of a missing bucket: nothing more to ask the provider about the object.
+pub(crate) fn is_missing_bucket(err: &Error) -> bool {
+    let Error::Io { source, .. } = err else {
+        return false;
+    };
+    source
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<MissingBucket>())
+        .is_some()
+}
+
+/// The provider's error code in the body of the response `err` came from, if it is one this crate knows.
+pub(crate) fn code(err: &(dyn StdError + 'static)) -> Option<&'static str> {
+    retry_error(err)?.body().and_then(error_body::code)
+}
+
 /// The HTTP status of the response `err` came from, if it came from one.
 pub(crate) fn status(err: &(dyn StdError + 'static)) -> Option<u16> {
-    let mut next: Option<&(dyn StdError + 'static)> = Some(err);
+    retry_error(err)?.status().map(|status| status.as_u16())
+}
+
+/// The library's error for a response it gave up on, in `err`'s causes.
+fn retry_error<'a>(err: &'a (dyn StdError + 'static)) -> Option<&'a RetryError> {
+    let mut next: Option<&'a (dyn StdError + 'static)> = Some(err);
     while let Some(err) = next {
         if let Some(retry) = err.downcast_ref::<RetryError>() {
-            return retry.status().map(|status| status.as_u16());
+            return Some(retry);
         }
         next = err.source();
     }
@@ -230,6 +330,13 @@ mod tests {
         Key::new("segments/c/1.seg").unwrap()
     }
 
+    fn bucket() -> Bucket {
+        Bucket {
+            provider: CloudProvider::S3,
+            name: "b".to_owned(),
+        }
+    }
+
     fn boxed(message: &str) -> Box<dyn StdError + Send + Sync> {
         message.to_owned().into()
     }
@@ -297,7 +404,7 @@ mod tests {
         for (err, kind) in cases {
             let shown = err.to_string();
             assert_eq!(
-                map(err, Op::Get, "segments/c/1.seg", Some(&k)).kind(),
+                map(err, Op::Get, "segments/c/1.seg", Some(&k), &bucket()).kind(),
                 kind,
                 "{shown}"
             );
@@ -314,6 +421,7 @@ mod tests {
             Op::Put,
             "k",
             Some(&key()),
+            &bucket(),
         );
         assert!(!err.is_retryable());
         assert!(
@@ -328,7 +436,10 @@ mod tests {
             path: "p".into(),
             source: boxed("404"),
         };
-        assert_eq!(map(err, Op::List, "segments/", None).kind(), ErrorKind::Io);
+        assert_eq!(
+            map(err, Op::List, "segments/", None, &bucket()).kind(),
+            ErrorKind::Io
+        );
     }
 
     #[test]
@@ -413,7 +524,7 @@ mod tests {
             [(err, false), (again, true)]
         }) {
             let class = class(&err);
-            let mapped = map(err, Op::Get, k.as_str(), (!list).then_some(&k));
+            let mapped = map(err, Op::Get, k.as_str(), (!list).then_some(&k), &bucket());
             let text = chain_text(&mapped);
             assert!(!text.contains("FAKE"), "{text}");
             assert!(!text.contains("https:"), "{text}");
