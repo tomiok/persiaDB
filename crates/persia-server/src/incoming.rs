@@ -14,6 +14,9 @@
 //! On a server that authenticates, a connection that has authenticated nothing gives its place to a new one when the
 //! limit is held (SPEC §12.3 "What authentication bounds"; ROADMAP 13.0.53; ADR-0080 item 12): [`make_room`].
 //!
+//! A connection whose peer does not read a response in the request timeout ends too (SPEC §12.2 "Load limits"; ROADMAP
+//! 13.0.47; ADR-0079 item 16): the request-id service lists the responses in the connection's [`Unsent`].
+//!
 //! With TLS (SPEC §12.3; ROADMAP 13.0.11; ADR-0080 item 2) the listener also makes each connection's handshake, in
 //! a task of its own, and yields the connection once the handshake has finished: an [`Io`] is the accepted socket
 //! or a TLS stream over it. The handshake and the first byte of a request share the silent-peer bound, counted from
@@ -40,6 +43,7 @@ use tonic::transport::server::Connected;
 use crate::peers::{Peer, Room, Seat, Strangers};
 use crate::security::Security;
 use crate::tls::Tls;
+use crate::unsent::Unsent;
 
 /// How long the listener waits after an accept that the operating system refused (SPEC §12.2): long enough that a
 /// process out of file descriptors is idle, short enough that a freed descriptor is used at once to a person.
@@ -68,10 +72,13 @@ pub(crate) struct ConnInfo {
     pub(crate) client_cert: bool,
     /// The connection's peer, on a server that authenticates.
     pub(crate) peer: Option<Arc<Peer>>,
+    /// The connection's responses that are not sent yet, where the service lists each one it answers.
+    pub(crate) unsent: Arc<Unsent>,
 }
 
 /// One accepted connection: its socket, the permit that counts it against `--max-connections` or against the
-/// reserve, the timer of a peer that has not spoken yet, and the timer of a connection of the reserve.
+/// reserve, the timer of a peer that has not spoken yet, the timer of a connection of the reserve, and that of the
+/// responses the peer has not read.
 #[derive(Debug)]
 pub(crate) struct Conn {
     stream: TcpStream,
@@ -80,6 +87,11 @@ pub(crate) struct Conn {
     silent: Option<Pin<Box<Sleep>>>,
     /// Set for a connection of the reserve: past it a read fails, whatever the peer has sent.
     reserve: Option<Pin<Box<Sleep>>>,
+    /// The responses that are not sent yet, each with the time it is late at: past the first of them a read, a write
+    /// and a flush fail.
+    unsent: Arc<Unsent>,
+    /// The timer of `unsent`, made at its first response.
+    late: Option<Pin<Box<Sleep>>>,
     /// The connection's peer, on a server that authenticates. Its place among those that have authenticated nothing
     /// goes with the connection.
     peer: Option<Seat>,
@@ -113,6 +125,8 @@ impl Conn {
             stream,
             silent: Some(Box::pin(tokio::time::sleep(silent_bound))),
             reserve: reserve.map(|lifetime| Box::pin(tokio::time::sleep(lifetime))),
+            unsent: Arc::default(),
+            late: None,
             peer: None,
             replaced: Replaced::Never,
             permit: Some(permit),
@@ -144,9 +158,10 @@ impl Conn {
         self.silent.as_ref().map(|timer| timer.deadline())
     }
 
-    /// The failure of a connection that was replaced (SPEC §12.3 "What authentication bounds"), and of a connection of
-    /// the reserve that has reached its time, whatever it has read or has to write (SPEC §12.2 "Load limits"). Asked at every read, write and flush, which also wakes the transport when it
-    /// happens: at the reads alone, a peer that reads nothing would keep its connection, since a transport with
+    /// The failure of a connection that was replaced (SPEC §12.3 "What authentication bounds"), of one whose peer has
+    /// not read a response in its time, and of a connection of the reserve that has reached its time, whatever it has
+    /// read or has to write (SPEC §12.2 "Load limits"). Asked at every read, write and flush, which also wakes the
+    /// transport when it happens: at the reads alone, a peer that reads nothing would keep its connection, since a transport with
     /// an answer it cannot write does not read (found in the review of part 39, by a run).
     fn is_over(&mut self, cx: &mut Context<'_>) -> Option<io::Error> {
         if let Replaced::When(ended) = &mut self.replaced
@@ -163,6 +178,12 @@ impl Conn {
                 "a connection that had authenticated nothing gave its place to a new one",
             ));
         }
+        if self.is_late(cx) {
+            return Some(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the peer did not read a response within the request timeout",
+            ));
+        }
         let timer = self.reserve.as_mut()?;
         timer.as_mut().poll(cx).is_ready().then(|| {
             io::Error::new(
@@ -170,6 +191,21 @@ impl Conn {
                 "a connection of the health checks' reserve reached its time",
             )
         })
+    }
+
+    /// Whether a response is late (SPEC §12.2 "Load limits"; ROADMAP 13.0.47). A response is listed before the
+    /// transport has it, so the write of its headers is what arms the timer.
+    fn is_late(&mut self, cx: &mut Context<'_>) -> bool {
+        let Some(due) = self.unsent.due() else {
+            return false;
+        };
+        let timer = self
+            .late
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep_until(due)));
+        if timer.deadline() != due {
+            timer.as_mut().reset(due);
+        }
+        timer.as_mut().poll(cx).is_ready()
     }
 }
 
@@ -251,6 +287,7 @@ impl Connected for Conn {
             reserve: self.reserve.is_some(),
             client_cert: false,
             peer: self.peer().cloned(),
+            unsent: Arc::clone(&self.unsent),
         }
     }
 }
@@ -831,6 +868,46 @@ mod tests {
             assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
             let flushed = std::future::poll_fn(|cx| Pin::new(&mut reserved).poll_flush(cx)).await;
             assert_eq!(flushed.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        });
+    }
+
+    /// SPEC §12.2 "Load limits" (ROADMAP 13.0.47): a response that its peer does not read ends the connection at its
+    /// time, though the transport waits in a write; one that was sent in its time does not, and then the next one's
+    /// time counts.
+    #[test]
+    fn a_connection_ends_at_the_time_of_its_oldest_unsent_response() {
+        runtime().block_on(async {
+            let (mut incoming, addr) = listening(1, Duration::from_secs(3600)).await;
+            let _deaf = TcpStream::connect(addr).await.unwrap();
+            let mut conn = accepted(&mut incoming).await;
+            let unsent = conn.connect_info().unsent;
+            let place = || Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+            let after = |millis| tokio::time::Instant::now() + Duration::from_millis(millis);
+
+            // The first is due before the second, arms the timer, and is sent.
+            let first = crate::unsent::Held::new(place(), Some((Arc::clone(&unsent), after(50))));
+            conn.write_all(b"headers").await.unwrap();
+            let due = after(400);
+            let second = crate::unsent::Held::new(place(), Some((Arc::clone(&unsent), due)));
+            conn.flush().await.unwrap();
+            drop(first);
+
+            let chunk = vec![0_u8; 1 << 16];
+            let writes = async {
+                loop {
+                    if let Err(cut) = conn.write_all(&chunk).await {
+                        break cut;
+                    }
+                }
+            };
+            let cut = tokio::time::timeout(Duration::from_secs(10), writes)
+                .await
+                .expect("the write ends at the response's time");
+            assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
+            assert!(tokio::time::Instant::now() >= due, "cut early");
+            let flushed = std::future::poll_fn(|cx| Pin::new(&mut conn).poll_flush(cx)).await;
+            assert_eq!(flushed.unwrap_err().kind(), io::ErrorKind::TimedOut);
+            drop(second);
         });
     }
 

@@ -349,3 +349,54 @@ fn a_write_still_queued_when_its_clients_deadline_passed_never_runs() {
     drop(client);
     served.stop();
 }
+
+/// SPEC §12.2 "Load limits" (ROADMAP 13.0.47): a place comes back before its client can read the end of the response,
+/// so a client that makes one call after another is never refused at a limit of one, whatever the response: small, one
+/// of 1 MiB, which the flow-control windows cut in many, and a refusal, which is headers alone.
+#[test]
+fn calls_one_after_another_are_never_refused_at_a_limit_of_one() {
+    let served = Served::start_loaded(Load {
+        max_concurrent_requests: 1,
+        request_timeout: Duration::from_secs(300),
+        ..Load::DEFAULT
+    });
+    let rt = &served.runtime;
+    let mut client = served.client();
+    let data = vec![7_u8; 1 << 20];
+    let stored = rt
+        .within(
+            LIMIT,
+            client.put_blob(proto::PutBlobRequest {
+                data: data.clone(),
+                ..proto::PutBlobRequest::default()
+            }),
+        )
+        .unwrap()
+        .into_inner();
+    for n in 0..300 {
+        rt.within(LIMIT, client.stats(proto::StatsRequest {}))
+            .unwrap_or_else(|status| panic!("Stats {n}: {status:?}"));
+        let missing = proto::GetRequest {
+            collection: "no-such".to_owned(),
+            ..proto::GetRequest::default()
+        };
+        let refused = rt.within(LIMIT, client.get(missing)).unwrap_err();
+        assert_ne!(
+            text(refused.metadata(), ERROR_CODE),
+            Some("PERSIA_TRANSIENT"),
+            "Get {n}: {refused:?}"
+        );
+        if n % 10 == 0 {
+            let request = proto::GetBlobRequest {
+                blob_ref: stored.blob_ref.clone(),
+                ..proto::GetBlobRequest::default()
+            };
+            let read = rt
+                .within(LIMIT, client.get_blob(request))
+                .unwrap_or_else(|status| panic!("GetBlob {n}: {status:?}"));
+            assert!(read.into_inner().data == data, "GetBlob {n}");
+        }
+    }
+    drop(client);
+    served.stop();
+}

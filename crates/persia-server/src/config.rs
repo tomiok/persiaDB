@@ -81,7 +81,8 @@ pub struct Config {
 
     /// The longest a call waits for its turn among the writes, or for the next message of its stream, in seconds: a
     /// plain count from 1 to 86400. Past it the call ends (`DEADLINE_EXCEEDED`, `PERSIA_CANCELLED`). A write or a
-    /// read that has started is never cut by it.
+    /// read that has started is never cut by it. Also the longest a client may take to read a response: past it the
+    /// connection is ended.
     #[arg(
         long = "request-timeout",
         value_name = "SECONDS",

@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-12-24
 - Related: SPEC §6.2, §6.4.1, §7.1.4, §7.4, §7.5.2, §8.2.1, §8.4, §9.1, §9.6, §12.1, §12.2, §13.2, §14; ROADMAP
-  13.0.1–13.0.8, 13.0.10–13.0.13, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44,
+  13.0.1–13.0.8, 13.0.10–13.0.13, 13.0.18, 13.0.20, 13.0.25, 13.0.31, 13.0.34–13.0.36, 13.0.41, 13.0.43, 13.0.44, 13.0.47,
   11.1.2, 11.2.5, 11.3.1, 11.4.7, 13.2, 14.1, 14.5;
   ADR-0003, ADR-0018 (item 8), ADR-0034 (item 5, amended here), ADR-0062 (item 1), ADR-0063, ADR-0064 (items 1, 10
   and 13), ADR-0065, ADR-0080
@@ -638,7 +638,7 @@ critic that checked their claims against the sources) laid out the options; the 
       starts, which every handler marks in the same task-local value. tonic reads a unary call's message and the
       end of its stream inside the future that service holds, before the handler runs. A timed request body
       would need the body's frame type, which tonic does not re-export, so a new dependency of the server
-      (`http-body` is allowed in `persia-cloud` only); HTTP/2 keepalive does not time a peer that answers each
+      (`http-body`, which item 16 has since added for responses); HTTP/2 keepalive does not time a peer that answers each
       `PING` and never sends its message.
     - **`/livez` fails for a poisoned server** (13.0.43; owner, 2026-12-28). The alternatives were a server that
       exits by itself, and a deployment guide that restarts on readiness, which Kubernetes does not do.
@@ -679,6 +679,29 @@ critic that checked their claims against the sources) laid out the options; the 
       log.
     - **`16 PERSIA_UNAUTHENTICATED`** is appended to the embedded codes for this one refusal (ADR-0080 item 5),
       and the table of item 7 gets its row: gRPC `UNAUTHENTICATED`.
+
+16. **A call keeps its place until its response is sent, and a client has the request timeout to read it (ROADMAP
+    13.0.47; owner, 2026-12-31, part 43).** No message changes. Measured before, on Linux with an optimized build and
+    8 places: 64 unread `GetBlob` answers of 4 MiB held 284 MiB, and a further call was served.
+    - **The place is in the response's bytes.** The transport takes a unary response whole, and drops its body as soon
+      as the bytes are queued, long before they are sent: a guard in the body measured nothing. So each piece of
+      the body owns a share of the place, and the last share goes when the transport has written it or drops it.
+      The body itself lets its share go before the trailers leave, so a client that has read the end of a
+      response is never refused for it, at a limit of one. A response with no message holds nothing.
+    - **`http-body` is a dependency of `persia-server`** (owner, 2026-12-31): a wrapper of the body implements the
+      trait, whose frame type tonic does not re-export. It was in the graph through tonic; `cargo xtask check-deps`
+      allows it in the two crates.
+    - **The connection is ended, not the stream.** The transport offers no reset of one response it has taken,
+      and a reset would wait in the same socket that the peer does not read. The connection lists its unsent responses with
+      the time each is late at, and fails its reads and writes at the first, as one of the reserve does at its time
+      (item 14). The calls beside it on that connection end with it.
+    - **`--request-timeout` and no flag of its own.** It is the server's bound on waiting for a client, and this is
+      one more such wait. It counts from the answer and not from the last byte that moved, so that a client which
+      reads one byte now and then is bounded too; the cost is that a steady reader under some 60 KB/s loses a response
+      of 17 MiB at the default.
+    - Alternatives: to count response bytes against a budget of their own, a second limit to set and to explain, where
+      the places times `--max-response-bytes` already is one; and to hold the place with no time, which lets as many
+      deaf clients as the limit stop the server.
 
 ## Alternatives
 

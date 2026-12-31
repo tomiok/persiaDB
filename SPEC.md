@@ -4876,7 +4876,11 @@ server queues none of it.
   connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
   request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). What the client
   still sends of a refused call is read and dropped after the answer ("Load", above). A call counts
-  from its headers until the service has answered it, so a `Put` stream counts for as long as it is open. The same
+  from its headers until its response is sent (ROADMAP 13.0.47): until the transport has written the last byte of the
+  response message to the connection's socket, or has dropped it, because the client reset the stream or the connection
+  ended. So a `Put` stream counts for as long as it is open, and a client that does not read a response holds the
+  call's place, for at most the request timeout, below. A response with no message (every refusal, and every failure of
+  a call) holds no place while it is sent. A client that has read the end of a response finds its place free. The same
   number is the most streams one HTTP/2 connection may have open (`SETTINGS_MAX_CONCURRENT_STREAMS`): the transport
   refuses a stream over that itself (`REFUSED_STREAM`), with no status of the service.
 - **Request timeout.** `--request-timeout` (default 300 seconds) bounds each wait of a call that is not a job: a
@@ -4893,8 +4897,15 @@ server queues none of it.
   not arrived by then is answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives its place back, and nothing
   of it was submitted. Without that, a client that sent a call's headers and nothing more held one of the
   `--max-concurrent-requests` for as long as its connection lived. The stop does not end this wait; the stop bound
-  does (§14). A client's own
-  deadline (`grpc-timeout`) is kept by the transport, not by the service ("Errors", below).
+  does (§14).
+  And it bounds the time a response takes to be sent (ROADMAP 13.0.47), counted from the service's answer: a response
+  that is not sent by then, because its client does not read, ends the connection, with every other call on it. The
+  connection and not the stream, because a peer that does not read its socket would not see the end of a stream
+  either. No status says so, since what is left of the response stands before it: the client reads the end of its
+  connection, which tonic's client reports as `UNKNOWN`. A client that reads steadily and too slowly for the timeout
+  is cut too: at the default, 300 seconds, a response of 17 MiB needs 60 KB/s. What a call whose response was cut did
+  is done: a write is applied.
+  A client's own deadline (`grpc-timeout`) is kept by the transport, not by the service ("Errors", below).
 
 Three constants of the transport are set beside them. A request's header list is at most 16 384 bytes
 (`SETTINGS_MAX_HEADER_LIST_SIZE`, the transport's default, now set explicitly): a call over it is answered by the
@@ -4908,9 +4919,9 @@ that each assemble one request message of at most `--max-request-bytes`, 17 MiB,
 read. An operator lowers the three numbers together: the sum is `--max-connections` plus 8, times 2 MiB, and
 `--max-concurrent-requests` times `--max-request-bytes`. Under TLS each connection also has the library's record
 buffers, which the sum leaves out.
-The sum is of request bytes only: a call gives its place back when the service has answered, before the response
-is sent, so a client that reads slowly holds a response of up to `--max-response-bytes` with no place (ROADMAP
-13.0.47).
+The responses are bounded by the same number of calls, since a call keeps its place until its response is sent: at most
+`--max-concurrent-requests` of `--max-response-bytes` each.
+What a call holds while it makes its response (a page of hits before it is text, a document) is not in either sum.
 
 **Health.** The server answers two health checks on the port of the gRPC service, as plain HTTP, over HTTP/1.1 and
 over HTTP/2 (ROADMAP 13.0.9, 13.0.19): `GET` or `HEAD` of `/livez` and of `/readyz`. An answer is a status with no
@@ -5436,7 +5447,7 @@ digits alone, with no sign, separator or unit: `--max-connections <COUNT>` (defa
 connections the server holds), `--max-concurrent-requests <COUNT>` (default `128`, from 1 to 65 536: the calls it
 serves at a time, and the streams of one connection) and `--request-timeout <SECONDS>` (default `300`, from 1 to
 86 400: the longest a call waits for its turn among the writes, for its client's next message, or for the request
-of a unary call). A value of another form or outside its flag's range is a usage error. `--shutdown-timeout <SECONDS>`
+of a unary call, and the longest a client may take to read a response, §12.2 "Load limits"). A value of another form or outside its flag's range is a usage error. `--shutdown-timeout <SECONDS>`
 (default `5`, from 1 to 86 400, in the same form) is the stop bound, below (ROADMAP 13.0.10). Five flags are those
 of §12.3 (ROADMAP 13.0.11), each off unless given: `--tls-cert <PATH>` and `--tls-key <PATH>` (the server's
 certificate chain and its private key, PEM; both or neither, and with them the port serves TLS only),

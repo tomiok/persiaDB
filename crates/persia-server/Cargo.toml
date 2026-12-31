@@ -25,6 +25,10 @@ tonic = { workspace = true, features = ["server", "codegen"] }
 # parses the PEM files (`rustls::pki_types`).
 rustls.workspace = true
 tokio-rustls.workspace = true
+# The body of a response, which keeps its call's place until it is sent (`src/unsent.rs`; ROADMAP 13.0.47; ADR-0079 item
+# 16): the trait is tonic's `codegen::Body`, but tonic does not export the frame type its method names. Already in the
+# graph through tonic.
+http-body.workspace = true
 # The SHA-256 digests of the API keys (ROADMAP 13.0.11; SPEC §12.3; ADR-0080 item 3): the key file holds digests,
 # and the server hashes the key a call carries. The crate the blob ids already use (ADR-0002).
 sha2.workspace = true

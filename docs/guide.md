@@ -680,7 +680,8 @@ nothing, below),
 `PERSIA_TRANSIENT`, worth retrying with backoff) and `--request-timeout <SECONDS>` (default 300; the longest a call
 waits for its turn among the writes, for the next message of its `Put` stream or for the request of a unary call,
 then `DEADLINE_EXCEEDED`; a write
-or a read that has started is never cut by it), the flags of TLS and authentication below, and
+or a read that has started is never cut by it; also the longest a client may take to read a response, which counts
+among the concurrent requests until it is sent: past it the connection is ended, 13.0.47), the flags of TLS and authentication below, and
 `--version`. Two health checks are answered on the same port as plain HTTP (13.0.9; SPEC §12.2 "Health"): `GET /livez`
 is 200 while the process serves and 503 once the database or its blob pack is poisoned (13.0.43, 13.0.46: the server needs a
 restart; where a full or broken disk is the cause, the restarted server is poisoned again), and `GET /readyz` is 200

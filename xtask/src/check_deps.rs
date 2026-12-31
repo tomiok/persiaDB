@@ -78,11 +78,12 @@ const SYS_CRATE: &str = "persia-storage";
 /// The cloud backends' crate (ADR-0078): the only library that may use the [`CLOUD_ONLY`] crates.
 const CLOUD_CRATE: &str = "persia-cloud";
 /// Cloud I/O (ADR-0078), with the crates that may depend on each, as any kind of dependency: `object_store` and the HTTP
-/// and TLS stack Persia builds for it in `persia-cloud` only (rustls also in the binaries, for the server's TLS), tokio
+/// and TLS stack Persia builds for it in `persia-cloud` only (rustls also in the binaries, for the server's TLS, and
+/// http-body in `persia-server`, for the body of a response, ADR-0079 item 16), tokio
 /// in `persia-cloud` and `persia-server`, and tokio-rustls in `persia-server` only, for the TLS handshake of its own
 /// listener (ADR-0080). The embedded stack never reaches a runtime ([`no_async`]).
 const CLOUD_ONLY: &[(&str, &[&str])] = &[
-    ("http-body", &[CLOUD_CRATE]),
+    ("http-body", &[CLOUD_CRATE, "persia-server"]),
     ("object_store", &[CLOUD_CRATE]),
     ("reqwest", &[CLOUD_CRATE]),
     ("ring", &[CLOUD_CRATE]),
@@ -645,6 +646,7 @@ mod tests {
                 ("persia-server", "tokio", None),
                 ("persia-server", "rustls", None),
                 ("persia-server", "tokio-rustls", None),
+                ("persia-server", "http-body", None),
                 ("persia-cli", "rustls", None),
             ],
             &[],

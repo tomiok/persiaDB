@@ -26,7 +26,8 @@
 //! read as ended (tonic reports a cancel as the end of the stream), so the end of a stream writes nothing. The
 //! server bounds the writes it submits at a time (ROADMAP 13.0.5: a `Put` stream has one batch in flight, and every
 //! write takes a permit of one gate), its connections, the calls it serves at a time, and how long a call waits for
-//! the gate or for its client's next message (ROADMAP 13.0.12, its half about load; SPEC §12.2 "Load limits"). The
+//! the gate or for its client's next message (ROADMAP 13.0.12, its half about load; SPEC §12.2 "Load limits"). A call
+//! counts among them until its response is sent, and a client has that same time to read it (ROADMAP 13.0.47). The
 //! database's queue itself is not bounded.
 //!
 //! # Start and stop
@@ -60,6 +61,7 @@ mod test_hold;
 #[cfg(test)]
 mod test_log;
 mod tls;
+mod unsent;
 
 use std::fmt;
 use std::future::Future;

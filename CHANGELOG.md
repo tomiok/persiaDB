@@ -306,6 +306,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   answered `DEADLINE_EXCEEDED` with `PERSIA_CANCELLED` and gives back its place among the
   `--max-concurrent-requests`. A client that sent a call's headers and nothing more held that place for as long as
   its connection lived.
+- `persia-server` counts a call among its `--max-concurrent-requests` until its response is sent, and gives a client
+  `--request-timeout` to read it (ROADMAP 13.0.47; SPEC §12.2 "Load limits", ADR-0079 item 16): past it the
+  connection is ended. A call gave its place back when it was answered, so clients that did not read held as many
+  responses as they could open streams: 64 answers of 4 MiB at a limit of 8 calls.
 - `/livez` of `persia-server` is 503 once the database is poisoned (ROADMAP 13.0.43, 13.0.46; SPEC §12.2 "Health"),
   as `/readyz` is, from the write, or the background commit, that failed on: both checks ask the database. A
   poisoned writer needs a restart, and an orchestrator that restarts on its liveness check alone, as Kubernetes does,

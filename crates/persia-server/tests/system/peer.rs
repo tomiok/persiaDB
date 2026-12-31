@@ -14,7 +14,7 @@
 //! [`huffman_codes`] writes down. A header the decoder cannot read fails the test that reads it, with the bytes.
 
 use std::collections::VecDeque;
-use std::io::{Read as _, Write as _};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 
 use super::stop::{ACK, END_HEADERS, GOAWAY, HEADERS, PING, PREFACE, RST_STREAM, SETTINGS, frame};
@@ -272,9 +272,14 @@ impl Hpack {
     }
 }
 
+/// What a peer writes its frames to: a socket, or a TLS stream over one.
+pub(super) trait Socket: Read + Write {}
+
+impl<S: Read + Write> Socket for S {}
+
 /// One raw connection to the server, after the handshake.
 pub(super) struct Peer {
-    socket: TcpStream,
+    socket: Box<dyn Socket>,
     /// The next stream this peer opens: a client's are odd.
     next: u32,
     hpack: Hpack,
@@ -298,9 +303,16 @@ impl Peer {
 
     /// [`Peer::connect`] over a socket the test connected: from an address of its choice (`strangers`).
     pub(super) fn over(socket: TcpStream, context: &str) -> Self {
-        socket.set_nodelay(true).unwrap();
-        socket.set_read_timeout(Some(LIMIT)).unwrap();
-        socket.set_write_timeout(Some(LIMIT)).unwrap();
+        Self::over_any(Box::new(ready(socket)), context)
+    }
+
+    /// [`Peer::connect`] over TLS, with the handshake of `by`, which offers `h2`.
+    pub(super) fn over_tls(addr: SocketAddr, by: &support::tls::Peer, context: &str) -> Self {
+        let socket = ready(TcpStream::connect(addr).unwrap());
+        Self::over_any(Box::new(by.blocking(socket)), context)
+    }
+
+    fn over_any(socket: Box<dyn Socket>, context: &str) -> Self {
         let mut peer = Self {
             socket,
             next: 1,
@@ -579,6 +591,14 @@ impl Peer {
         self.send(stream, body, true);
         self.answer(stream)
     }
+}
+
+/// `socket` with no delay, and a read and a write that fail after [`LIMIT`] instead of hanging the test.
+fn ready(socket: TcpStream) -> TcpStream {
+    socket.set_nodelay(true).unwrap();
+    socket.set_read_timeout(Some(LIMIT)).unwrap();
+    socket.set_write_timeout(Some(LIMIT)).unwrap();
+    socket
 }
 
 /// A protobuf varint.
