@@ -23,6 +23,8 @@ use object_store::client::{
 };
 use tokio::time::{Instant, Sleep};
 
+use crate::listing;
+
 /// The largest piece of a request body handed to the HTTP stack at once, so taking the next one is a sign of progress
 /// at least every 64 KiB (SPEC §10.1.2).
 pub(crate) const PIECE: usize = 64 * 1024;
@@ -41,6 +43,8 @@ impl IdleService {
 
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let (parts, body) = request.into_parts();
+        let lists =
+            parts.method.as_str() == "GET" && parts.uri.query().is_some_and(listing::is_listing);
         let url = reqwest::Url::parse(&parts.uri.to_string()).map_err(|_| {
             Transport::error(
                 HttpErrorKind::InvalidRequest,
@@ -78,7 +82,16 @@ impl IdleService {
             response.version(),
             response.headers().clone(),
         );
-        let mut out = HttpResponse::new(HttpResponseBody::new(IdleBody::new(response, self.idle)?));
+        let body = IdleBody::new(response, self.idle)?;
+        let mut out = HttpResponse::new(if lists && status.is_success() {
+            HttpResponseBody::new(Page {
+                inner: body,
+                held: Vec::new(),
+                done: false,
+            })
+        } else {
+            HttpResponseBody::new(body)
+        });
         *out.status_mut() = status;
         *out.version_mut() = version;
         *out.headers_mut() = headers;
@@ -249,6 +262,54 @@ impl Body for IdleBody {
 
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
+    }
+}
+
+/// A page of a listing, held until it is whole and then given without the names Persia does not list ([`listing`]).
+/// The library holds a page whole too before it parses it, so this is a second copy of at most one page.
+struct Page {
+    inner: IdleBody,
+    held: Vec<u8>,
+    done: bool,
+}
+
+impl Body for Page {
+    type Data = Bytes;
+    type Error = HttpError;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, HttpError>>> {
+        let this = &mut *self;
+        while !this.done {
+            match Pin::new(&mut this.inner).poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => {
+                    // Anything but data (trailers) is nothing the library reads of a listing.
+                    if let Ok(data) = frame.into_data() {
+                        this.held.extend_from_slice(&data);
+                    }
+                }
+                Poll::Ready(None) => {
+                    this.done = true;
+                    let page = std::mem::take(&mut this.held);
+                    let page = listing::without_foreign_names(&page)
+                        .map_or_else(|| Bytes::from(page), Bytes::from);
+                    return Poll::Ready(Some(Ok(Frame::data(page))));
+                }
+                Poll::Ready(Some(Err(err))) => {
+                    this.done = true;
+                    return Poll::Ready(Some(Err(err)));
+                }
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        Poll::Ready(None)
+    }
+
+    // The default size hint: how long the page is without the names is known at its end.
+    fn is_end_stream(&self) -> bool {
+        self.done
     }
 }
 

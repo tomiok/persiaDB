@@ -118,8 +118,7 @@ fn chain(err: &Error) -> String {
 }
 
 fn cause(err: &Error) -> String {
-    let source = err.source().unwrap_or_else(|| panic!("no cause: {err:?}"));
-    source.to_string()
+    err.source().unwrap().to_string()
 }
 
 type Call = (&'static str, fn(&CloudStorage) -> Result<(), Error>);

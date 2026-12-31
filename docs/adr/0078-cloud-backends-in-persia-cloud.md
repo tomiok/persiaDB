@@ -145,7 +145,7 @@ the "also decided" list; SPEC §10.1, §10.1.2, §10.2 and §10.3 have the rules
   (naming the provider and `CloudOptions::conditional_put`) moves into ROADMAP 12.1.7, which already breaks that
   crate; a `warn` event names them until then.
 
-## Amendment (2026-12-31, ROADMAP 12.1.7)
+## Amendment (2026-12-31, ROADMAP 12.1.6, 12.1.7, 12.1.18)
 
 The breaking change of `persia-storage` the amendment above put off, approved by the owner on 2026-12-31 (part 44):
 
@@ -157,6 +157,17 @@ The breaking change of `persia-storage` the amendment above put off, approved by
   without anything to say compiles unchanged; every wrapper in the workspace forwards it. The `warn` event stays.
 - **`ErrorKind` is `#[non_exhaustive]`**, so the next kind breaks no one. What that costs, the compile error a mapping
   got for a kind it does not know, a test over `ErrorKind::ALL` gives back.
+
+Two places where Persia reads a provider's answer itself, both checked against real servers (ROADMAP 12.2.4):
+
+- **The error code** (12.1.6; decision 7 above kept only the status). The library keeps a failed response's body, and
+  Persia takes the first `<Code>` from it, only if it is on a fixed list: the text shown is Persia's own, so the rule that
+  no body text reaches an error stands. Matching the library's message instead would tie the mapping to its wording. Where
+  the library keeps no body (a HEAD, Azure's Blob Batch), one read of the object asks again, after a 404 only.
+- **A listing's foreign names** (12.1.18) are cut out of the XML in Persia's `HttpService`, before the library parses the
+  page: the library has no hook for a name it refuses, and one such name failed the whole listing. The filter cuts whole
+  entries, only when it has read a name that is no `Key`, and leaves everything else for the library to parse or refuse.
+  Listing without the library was the alternative: signing, paging and three formats of its own.
 
 ## Consequences
 

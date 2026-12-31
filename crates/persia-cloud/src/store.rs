@@ -702,9 +702,13 @@ impl Storage for CloudStorage {
                             .into_iter()
                             .filter(|meta| meta.location.as_ref().starts_with(&whole)),
                     );
+                    let depth = dir.as_ref().map_or(0, |dir| dir.as_ref().len());
                     for sub in listed.common_prefixes {
                         let sub_dir = format!("{}/", sub.as_ref());
-                        if sub_dir.starts_with(&whole) || whole.starts_with(&sub_dir) {
+                        // Only ever deeper, whatever the server names: the descent ends.
+                        if sub.as_ref().len() > depth
+                            && (sub_dir.starts_with(&whole) || whole.starts_with(&sub_dir))
+                        {
                             dirs.push(Some(sub));
                         }
                     }

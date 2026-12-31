@@ -190,7 +190,7 @@ impl Request {
         percent_decode(raw)
     }
 
-    /// The query's pairs, percent-decoded.
+    /// The query's pairs, percent-decoded, a `+` being a space.
     pub fn query(&self) -> Vec<(String, String)> {
         let Some((_, query)) = self.target.split_once('?') else {
             return Vec::new();
@@ -200,7 +200,8 @@ impl Request {
             .filter(|pair| !pair.is_empty())
             .map(|pair| {
                 let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                (percent_decode(k), percent_decode(v))
+                let decoded = |text: &str| percent_decode(&text.replace('+', " "));
+                (decoded(k), decoded(v))
             })
             .collect()
     }
@@ -289,11 +290,12 @@ impl Response {
     }
 
     fn write_to(&self, stream: &mut TcpStream) -> std::io::Result<()> {
-        let mut out = format!(
-            "HTTP/1.1 {} X\r\nContent-Length: {}\r\n",
-            self.status,
-            self.body.len()
-        );
+        self.write_head_and_body(stream, self.body.len())
+    }
+
+    /// The answer with a `Content-Length` of `length`, whatever the body's is.
+    fn write_head_and_body(&self, stream: &mut TcpStream, length: usize) -> std::io::Result<()> {
+        let mut out = format!("HTTP/1.1 {} X\r\nContent-Length: {length}\r\n", self.status);
         let has = |name: &str| {
             self.headers
                 .iter()
@@ -327,6 +329,8 @@ pub enum Reply {
     Respond(Response),
     /// Answers without `Connection: close` (the client may reuse the connection), then closes it at once.
     RespondThenClose(Response),
+    /// Sends the answer without its last bytes, this many of them, then closes the connection.
+    CutOff(Response, usize),
     /// Closes the connection without answering: the request was read (and may have been applied).
     Drop,
 }
@@ -464,6 +468,9 @@ fn serve(
     closed: &mpsc::Sender<usize>,
     client_closes: &AtomicUsize,
 ) {
+    // An answer is two writes, its head and its body: without this the second waits for the client's delayed ACK of the
+    // first, 40 ms a request.
+    stream.set_nodelay(true).unwrap();
     let mut writer = stream.try_clone().unwrap();
     let mut reader = BufReader::new(stream);
     for nth in 0.. {
@@ -499,6 +506,13 @@ fn serve(
                 drop(reader);
                 drop(writer);
                 closed.send(conn).unwrap_or(());
+                return;
+            }
+            Reply::CutOff(mut response, missing) => {
+                let whole = response.body.len();
+                response.body.truncate(whole - missing);
+                let _written = response.write_head_and_body(&mut writer, whole);
+                drop(writer.shutdown(Shutdown::Both));
                 return;
             }
             Reply::Drop => {

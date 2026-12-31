@@ -4145,9 +4145,11 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   refused by the provider (`Io`).
   `list` lists the objects under the directory part of `<prefix>/<list prefix>` (up to its last `/`) and keeps the
   names that start with the whole of it, so a prefix matches by plain bytes as §10.1 says; a name outside the URL's
-  prefix, or not a valid key once the prefix is taken off, is skipped. A name the library cannot parse (an empty or
-  `.` segment, a control character) fails the whole listing (`Io`) instead, and a name ending in `/` (a console's
-  folder marker) is listed without it; Persia never writes either (ROADMAP 12.1.18). `get_range` checks that the
+  prefix, or not a valid key once the prefix is taken off, is skipped. Such a name's entry is cut out of the
+  provider's answer before the library parses it (ROADMAP 12.1.18): the library fails a whole listing for a name it
+  refuses (an empty or `.` segment, a control character) and drops a `/` at a name's end (a console's folder marker).
+  Azure's percent-encoded names (`Encoded="true"`, for a character XML cannot hold) are decoded there too. An answer
+  that is not a listing's XML is left as it is, and fails the call. `get_range` checks that the
   store returned exactly the bytes asked for (`ShortRead` otherwise, §10.1; a response that ignores the range is
   `Io`); `delete` of a missing object succeeds. S3 and GCS delete with one request per key, never their bulk calls;
   Azure's library deletes through Blob Batch, which reports a failed key inside a successful response, so a busy

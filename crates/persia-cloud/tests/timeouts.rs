@@ -1255,8 +1255,14 @@ fn a_connection_that_does_not_open_fails_transient_at_the_smaller_of_the_connect
             took >= bound && took < bound + Duration::from_secs(10),
             "{connect:?}/{idle:?}: {took:?}"
         );
+        // The client's connect timeout is the smaller of the two, so with the idle timeout the smaller both end at once
+        // and either may answer first.
         let text = chain(&err);
-        assert!(text.contains("timed out"), "{text}");
+        assert!(
+            text.contains("timed out")
+                || (idle < connect && text.contains("no progress within the idle timeout")),
+            "{text}"
+        );
     }
 }
 
