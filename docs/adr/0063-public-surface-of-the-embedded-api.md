@@ -854,8 +854,9 @@ refused it. Approved by the owner on 2026-12-30 (part 42); the rule is SPEC §4.
    The engine asks once, before it plans.
 4. **Asked at each such write, not on a timer.** Measured on Linux (ext4 and tmpfs): about 2 µs for the path and 0.6 µs
    for the length, beside a sync of 1.2 ms at the median (ext4). `Buffered` and `Async` writes (0.8 and 3 µs) are not
-   checked: their levels do not promise that the write lasts, and the commit that follows is. The cost on Windows, which
-   opens the path to read its identity, is UNVERIFIED.
+   checked: their levels do not promise that the write lasts, and the commit that follows is. On Windows, which
+   opens the path to read its identity, it is about 50 µs for the path (p90 89) and 6 µs for the length, beside a sync of
+   3 ms at the median (p90 16): 300 rounds on the `windows-latest` runner, twice (13.0.21).
 5. **A canonical path is part of an open database.** Renaming its directory, or changing the process's root, refuses writes
    though the file is intact. Accepted by the owner: following the file instead would need its path from the handle,
    which not every platform gives.
