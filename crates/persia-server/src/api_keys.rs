@@ -16,22 +16,19 @@ use sha2::{Digest as _, Sha256};
 use tonic::codegen::http::header::AUTHORIZATION;
 use tonic::codegen::http::{HeaderMap, HeaderValue};
 
+pub(crate) use crate::headers::Presented;
+use crate::headers::{self, is_key};
+pub use crate::headers::{MAX_KEY_BYTES, MIN_KEY_BYTES};
+
 /// The longest key file the server reads, in bytes (SPEC §12.3): 1 MiB.
 pub const MAX_KEY_FILE_BYTES: usize = 1 << 20;
 /// The most entries of a key file (SPEC §12.3).
 pub const MAX_KEYS: usize = 1024;
-/// The shortest key the server admits, in bytes (SPEC §12.3): 32 characters of a random key hold 128 bits or more.
-pub const MIN_KEY_BYTES: usize = 32;
-/// The longest key the server admits, in bytes (SPEC §12.3).
-pub const MAX_KEY_BYTES: usize = 512;
 
 /// What an entry of the key file starts with: the digest's name.
 const ENTRY_PREFIX: &[u8] = b"sha256:";
 /// The hex digits of a SHA-256 digest.
 const HEX_DIGITS: usize = 64;
-/// The scheme of the `authorization` header, compared in any case.
-const SCHEME: &[u8] = b"bearer";
-
 /// A SHA-256 digest.
 type Digest = [u8; 32];
 
@@ -87,12 +84,6 @@ fn entry(line: &[u8]) -> Option<Digest> {
         *byte = (hex_value(*high)? << 4) | hex_value(*low)?;
     }
     Some(digest)
-}
-
-/// Whether `key` is within the rule of a key (SPEC §12.3): 32 to 512 visible ASCII characters.
-fn is_key(key: &[u8]) -> bool {
-    (MIN_KEY_BYTES..=MAX_KEY_BYTES).contains(&key.len())
-        && key.iter().all(|byte| (0x21..=0x7e).contains(byte))
 }
 
 /// Whether two digests are the same, written so that the time does not depend on where they differ: every byte is
@@ -212,52 +203,11 @@ impl ApiKeys {
     }
 }
 
-/// What a request's `authorization` header holds.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Presented<'a> {
-    /// No such header.
-    Absent,
-    /// More than one such header, another scheme than `Bearer`, or a key outside the rule of a key.
-    Malformed,
-    /// A key within the rule: 32 to 512 visible ASCII characters. Whether it is one of the server's is
-    /// [`ApiKeys::admits`]'s to say.
-    Key(&'a [u8]),
-}
-
-/// The kind and, for a key, its length: never the key, so a log line or a failed assertion that formats one of
-/// these holds no key (SPEC §12.3).
-impl fmt::Debug for Presented<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Absent => f.write_str("Absent"),
-            Self::Malformed => f.write_str("Malformed"),
-            Self::Key(key) => write!(f, "Key({} bytes)", key.len()),
-        }
-    }
-}
-
 /// The key a request carries (SPEC §12.3): `authorization: Bearer <key>`, the scheme in any case, one space, the
 /// key and nothing after it.
 pub(crate) fn presented(headers: &HeaderMap) -> Presented<'_> {
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    let Some(value) = values.next().map(HeaderValue::as_bytes) else {
-        return Presented::Absent;
-    };
-    if values.next().is_some() {
-        return Presented::Malformed;
-    }
-    let (Some(scheme), Some(b' '), Some(key)) = (
-        value.get(..SCHEME.len()),
-        value.get(SCHEME.len()),
-        value.get(SCHEME.len().saturating_add(1)..),
-    ) else {
-        return Presented::Malformed;
-    };
-    if scheme.eq_ignore_ascii_case(SCHEME) && is_key(key) {
-        Presented::Key(key)
-    } else {
-        Presented::Malformed
-    }
+    let values = headers.get_all(AUTHORIZATION).iter();
+    headers::presented(values.map(HeaderValue::as_bytes))
 }
 
 #[cfg(test)]

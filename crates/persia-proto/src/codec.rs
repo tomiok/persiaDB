@@ -228,6 +228,15 @@ mod tests {
         }
     }
 
+    /// A field of the right number and another wire type is no entry: the decoder refuses it and fills nothing.
+    #[test]
+    fn a_field_of_another_wire_type_is_not_counted() {
+        let varints = b"\x10\x00".repeat(10_001);
+        assert_eq!(counts::put_documents(&varints), 0);
+        admit::<PutRequest>(&varints).unwrap();
+        PutRequest::decode(varints.as_slice()).unwrap_err();
+    }
+
     /// Only the three requests are counted: the same bytes as another message pass, a response with a reference too.
     #[test]
     fn no_other_message_is_counted() {

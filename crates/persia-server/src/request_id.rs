@@ -35,7 +35,7 @@ use crate::limits::Limits;
 use crate::peers::REFUSAL_WAIT;
 use crate::security::Auth;
 use crate::service::Node;
-use crate::{health, status};
+use crate::{headers, health, status};
 
 /// The metadata key of a request id, on a request and on its response.
 pub(crate) const KEY: &str = "x-request-id";
@@ -45,9 +45,6 @@ const REFUSED_BYTES: usize = 64 << 10;
 
 /// How long the request of a refused call may take to arrive before the rest of it is left ([`take_in`]).
 const REFUSED_TIME: Duration = Duration::from_secs(1);
-
-/// The longest id a client may send, in bytes.
-const MAX_LEN: usize = 128;
 
 /// The id of one call: the client's when it follows the rule, or else one the server made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +61,7 @@ impl RequestId {
         let Some(sent) = headers.get(KEY).map(HeaderValue::as_bytes) else {
             return (Self::generate(), None);
         };
-        // The rule admits ASCII only, so an id that follows it is text.
-        match std::str::from_utf8(sent).ok().filter(|_| is_valid(sent)) {
+        match headers::request_id(sent) {
             Some(id) => (Self(Arc::from(id)), None),
             None => (Self::generate(), Some(sent.len())),
         }
@@ -110,14 +106,6 @@ impl fmt::Display for RequestId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
-}
-
-/// Whether a client's id follows the rule of SPEC §12.2.
-fn is_valid(id: &[u8]) -> bool {
-    (1..=MAX_LEN).contains(&id.len())
-        && id
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
 /// This process's nonce, made once.
@@ -666,7 +654,10 @@ mod tests {
         let nonces: HashSet<&str> = ids.iter().map(|id| id.as_str().split_at(16).0).collect();
         assert_eq!(nonces.len(), 1);
         // A generated id follows the rule a client's must.
-        assert!(ids.iter().all(|id| is_valid(id.as_str().as_bytes())));
+        assert!(
+            ids.iter()
+                .all(|id| headers::request_id(id.as_str().as_bytes()).is_some())
+        );
     }
 
     #[test]
@@ -687,8 +678,16 @@ mod tests {
                 || byte.is_ascii_lowercase()
                 || byte.is_ascii_digit()
                 || b"-_.:".contains(&byte);
-            assert_eq!(is_valid(&[byte]), allowed, "{byte:#04x}");
-            assert_eq!(is_valid(&[b'a', byte, b'z']), allowed, "{byte:#04x} inside");
+            assert_eq!(
+                headers::request_id(&[byte]).is_some(),
+                allowed,
+                "{byte:#04x}"
+            );
+            assert_eq!(
+                headers::request_id(&[b'a', byte, b'z']).is_some(),
+                allowed,
+                "{byte:#04x} inside"
+            );
             // Through the headers too, for every byte a header value can hold.
             let Ok(value) = HeaderValue::from_bytes(&[b'a', byte, b'z']) else {
                 assert!(!allowed, "{byte:#04x}");
