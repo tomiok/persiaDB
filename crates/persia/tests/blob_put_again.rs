@@ -3,7 +3,8 @@
 //!
 //! Invariants:
 //! 1. A blob of fewer chunks than a window put again leaves the pack's bytes as they are, whatever its size, and answers
-//!    the bound blob with this call's own `mime`; one of several windows writes again no more than all but the last.
+//!    the bound blob with this call's own `mime`; one of a window or more writes again the windows that filled before
+//!    its end was read, which is all of it when its last chunk fills one.
 //! 2. Puts of one new blob at once are one blob; each writes it at most once, and none after them writes at all.
 #![allow(clippy::unwrap_used, clippy::cast_possible_truncation, missing_docs)] // Tests: inputs are fixed.
 

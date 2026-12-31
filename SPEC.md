@@ -4876,9 +4876,10 @@ server queues none of it.
   connections (default 128). A call over that is answered at once, `UNAVAILABLE` with `PERSIA_TRANSIENT`, before its
   request message is read, and waits nowhere: it is worth retrying with backoff ("Errors", below). What the client
   still sends of a refused call is read and dropped after the answer ("Load", above). A call counts
-  from its headers until its response is sent (ROADMAP 13.0.47): until the transport has written the last byte of the
-  response message to the connection's socket, or has dropped it, because the client reset the stream or the connection
-  ended. So a `Put` stream counts for as long as it is open, and a client that does not read a response holds the
+  from its headers until its response is sent (ROADMAP 13.0.47): until the last byte of the
+  response message has left for the connection's socket, or was dropped, because the client reset the stream or the
+  connection ended. A tail that fits the connection's own write buffers (some 16 KiB, and under TLS up to 64 KiB) has left
+  once it is in them, so it holds no place and is not timed. So a `Put` stream counts for as long as it is open, and a client that does not read a response holds the
   call's place, for at most the request timeout, below. A response with no message (every refusal, and every failure of
   a call) holds no place while it is sent. A client that has read the end of a response finds its place free. The same
   number is the most streams one HTTP/2 connection may have open (`SETTINGS_MAX_CONCURRENT_STREAMS`): the transport
@@ -5027,7 +5028,8 @@ the decoder sees it (ROADMAP 13.0.34): the documents of a `Put` message, and the
 the reference of a `GetBlob`. A message over its cap (10 000, and 32) is refused then, with the refusal "Calls" gives
 and the count of all its entries, also when something behind them would not have decoded; a message that breaks off
 before it reaches the cap is the decoder's to refuse. No other request has a list. So what a message decodes to is at
-most its own length and 240 KB more. Lowering `--max-request-bytes` bounds the message itself, at the price of the
+most its own length and less than 1 MiB more (computed: 10 000 texts of 24 bytes in a list that doubles as it grows,
+and an allocation for each). Lowering `--max-request-bytes` bounds the message itself, at the price of the
 longest one a client can send. Raising the flag raises that memory with it, and has a
 cost of its own: the transport reserves a message's declared length when its five-byte prefix arrives, before any
 byte of the body. On Linux that reservation took no memory until the bytes came (measured, ADR-0079 item 8). Where

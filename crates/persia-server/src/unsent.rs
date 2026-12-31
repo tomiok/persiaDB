@@ -3,8 +3,9 @@
 //! A response leaves the service whole: the transport takes its bytes at once and keeps them until the client's windows and
 //! its socket have room. So the end of the call, and the end of the body, say nothing of what the server still holds.
 //! [`Answer`] is the body of every call's response. The bytes it hands out own a share of a [`Held`], which has the
-//! call's place among `--max-concurrent-requests`: the place goes back when the last of them was written to the socket,
-//! or dropped with its stream or its connection.
+//! call's place among `--max-concurrent-requests`: the place goes back when the transport lets the last of them
+//! go: written to the connection, or dropped with its stream or its connection. "Written" is into the connection's own
+//! buffers for a last frame under 256 bytes (h2 copies it) and over TLS (up to 64 KiB of records): that tail is not held.
 //!
 //! [`Unsent`] is the list of one connection's responses that are held so, each with the time it must be sent by. The
 //! connection asks it at every read and write (`incoming`), and ends when one is late: a client that reads nothing would

@@ -690,6 +690,7 @@ version = "0.1.0-alpha"
 dependencies = [
  "anyhow",
  "clap",
+ "http-body",
  "persia",
  "persia-proto",
  "rustls",

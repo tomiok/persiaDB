@@ -283,19 +283,50 @@ mod tests {
             })
     }
 
-    /// Whatever the bytes, a message that decodes has as many entries as the walk counted.
+    /// Whatever the bytes, a message that decodes has as many entries as the walk counted, and one that does not had
+    /// filled at most one more when the decoder stopped (see `counts`).
     #[track_caller]
     fn assert_counts_agree(bytes: &[u8]) {
-        if let Ok(put) = PutRequest::decode(bytes) {
-            assert_eq!(counts::put_documents(bytes), put.documents_json.len());
-        }
-        if let Ok(put) = PutBlobRequest::decode(bytes) {
-            assert_eq!(counts::put_blob_user_meta(bytes), put.user_meta.len());
-        }
-        if let Ok(get) = GetBlobRequest::decode(bytes) {
-            let entries = get.blob_ref.map_or(0, |blob_ref| blob_ref.user_meta.len());
-            assert_eq!(counts::get_blob_user_meta(bytes), entries);
-        }
+        let agree = |counted: usize, held: usize, whole: bool| {
+            assert!(
+                if whole {
+                    held == counted
+                } else {
+                    held <= counted + 1
+                },
+                "{held}, {counted}, {whole}"
+            );
+        };
+        let mut put = PutRequest::default();
+        let whole = put.merge(bytes).is_ok();
+        agree(
+            counts::put_documents(bytes),
+            put.documents_json.len(),
+            whole,
+        );
+        let mut put = PutBlobRequest::default();
+        let whole = put.merge(bytes).is_ok();
+        agree(
+            counts::put_blob_user_meta(bytes),
+            put.user_meta.len(),
+            whole,
+        );
+        let mut get = GetBlobRequest::default();
+        let whole = get.merge(bytes).is_ok();
+        let held = get.blob_ref.map_or(0, |blob_ref| blob_ref.user_meta.len());
+        agree(counts::get_blob_user_meta(bytes), held, whole);
+    }
+
+    /// Found by the fuzz target: the decoder bounds a nested field by the whole message and only then by the field around
+    /// it, so an entry that runs past its `blob_ref` is in the list when the message is refused.
+    #[test]
+    fn an_entry_past_the_end_of_its_blob_ref_is_the_one_not_counted() {
+        let bytes = b"\x0a\x02\x2a\x02\x2a\x00\x00\x2a";
+        let mut get = GetBlobRequest::default();
+        get.merge(&bytes[..]).unwrap_err();
+        assert_eq!(get.blob_ref.unwrap().user_meta.len(), 1);
+        assert_eq!(counts::get_blob_user_meta(bytes), 0);
+        assert_counts_agree(bytes);
     }
 
     proptest! {

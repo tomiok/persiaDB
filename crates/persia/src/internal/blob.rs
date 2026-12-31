@@ -228,6 +228,9 @@ impl<S: BlobStore + ?Sized> Blobs<S> {
     /// A resume that fails again returns [`Error::UploadInterrupted`] with the upload it was staging then: after a
     /// conflict, the new upload, even when the copy was empty, since the token's upload holds other bytes there.
     ///
+    /// A new upload asks the store for the blob once its bytes are hashed, before it stages what it still has in memory
+    /// ([`BlobStore::find_bound`]; ROADMAP 13.0.31): one that is bound is returned, and nothing more is written.
+    ///
     /// A token is not checked against the store ([`ResumeToken`]). Its upload listed empty (an unknown upload id, a
     /// token of another prefix or bucket, an upload GC swept) starts the blob from chunk 0 under the token's upload
     /// id (an empty blob writes no chunk, so the 9.3.6 restage binds it under a new upload id, with no chunk).

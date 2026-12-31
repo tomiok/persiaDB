@@ -210,6 +210,10 @@ impl BlobStore for FaultyStore {
         Ok(())
     }
 
+    fn find_bound(&self, blob_id: BlobId) -> Result<Option<BlobManifest>> {
+        self.inner.find_bound(blob_id)
+    }
+
     fn bind(&self, manifest: &BlobManifest) -> Result<BindOutcome> {
         self.bind_with(manifest, false, false, || self.inner.bind(manifest))
     }

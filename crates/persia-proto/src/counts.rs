@@ -5,8 +5,9 @@
 //! entries decodes to 13 to 25 times its length. A count costs one walk over the message's keys and lengths, and no
 //! memory. The walk reads with `prost`'s own readers, so it sees the fields the decoder would.
 //!
-//! Untrusted bytes: a message that breaks off or does not parse is counted up to that point, which is also as far as the
-//! decoder would have filled its lists. Nothing here says whether a message is valid: the decoder does.
+//! Untrusted bytes: a message that breaks off or does not parse is counted up to that point, which is as far as the
+//! decoder would have filled its lists but for one entry: one that runs past the `blob_ref` around it is decoded before it
+//! is refused. Nothing here says whether a message is valid: the decoder does.
 //!
 //! This file depends on `prost` alone, so that its fuzz target can include it (`fuzz/fuzz_targets/message_counts.rs`).
 
@@ -47,8 +48,8 @@ fn count(message: &[u8], field: u32) -> usize {
     entries
 }
 
-/// Calls `found` with the bytes of each length-delimited field `field` of `message`, until its end or until the first
-/// thing the decoder would refuse.
+/// Calls `found` with the bytes of each length-delimited field `field` of `message`, until its end or until it does not
+/// parse. That is no earlier than the decoder stops, which also refuses a field of the wrong type.
 fn each<'a>(mut message: &'a [u8], field: u32, mut found: impl FnMut(&'a [u8])) {
     while !message.is_empty() {
         let Ok((tag, wire_type)) = decode_key(&mut message) else {

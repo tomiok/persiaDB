@@ -691,8 +691,9 @@ impl PersiaService for Node {
 
     /// `AsyncDb::put_blob` of the message's bytes (ROADMAP 13.0.7; SPEC §12.2). The order is the contract's. The
     /// request's own faults come first, before anything waits or is queued: data over the blob cap
-    /// ([`Limits::blob_cap`]), an `expected_blob_id` that is not an id, more `user_meta` entries than a blob may have,
-    /// a `user_meta` key given twice ([`blobs::user_meta`]). Then the write gate and the stop, as for every write
+    /// ([`Limits::blob_cap`]), an `expected_blob_id` that is not an id, a `user_meta` key given twice
+    /// ([`blobs::user_meta`]); more `user_meta` entries than a blob may have were refused before the message was decoded
+    /// (ROADMAP 13.0.34). Then the write gate and the stop, as for every write
     /// ([`Node::write`]), so data over the cap is a limit also on a stopping node. Then the store's checks, on the
     /// database's thread: the `mime`, the lengths of the keys and values of `user_meta`, and the expected id against
     /// the bytes; a blob refused there is not stored. `manifest_seq` is read last, and a blob does not move it.

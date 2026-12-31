@@ -463,6 +463,45 @@ impl Peer {
         }
     }
 
+    /// Reads until the server has sent at least `bytes` of DATA on `stream`: true, or false once the server ended the
+    /// stream with fewer, as a refusal does. The error is the connection's end.
+    pub(super) fn has_data(&mut self, stream: u32, bytes: usize) -> std::io::Result<bool> {
+        loop {
+            if let Some(answer) = self.answers.get(&stream) {
+                if answer.data.len() >= bytes {
+                    return Ok(true);
+                }
+                if answer.ended {
+                    return Ok(false);
+                }
+            }
+            self.take()?;
+        }
+    }
+
+    /// Reads until the server has sent the header block of its response on `stream`, which no window holds back.
+    #[track_caller]
+    pub(super) fn until_head(&mut self, stream: u32) {
+        while !self.answers.contains_key(&stream) {
+            self.read();
+        }
+    }
+
+    /// [`Peer::widen`] for a peer whose connection the server may have closed.
+    pub(super) fn try_widen(&mut self, stream: u32, bytes: u32) -> std::io::Result<()> {
+        for of in [0, stream] {
+            let update = frame(WINDOW_UPDATE, 0, of, &bytes.to_be_bytes());
+            self.socket.write_all(&update)?;
+        }
+        Ok(())
+    }
+
+    /// A PING whose acknowledgement nobody waits for: how a peer that must not read finds out that the server closed
+    /// the connection, by the error of a later write.
+    pub(super) fn ping_unread(&mut self) -> std::io::Result<()> {
+        self.socket.write_all(&frame(PING, 0, 0, b"persia??"))
+    }
+
     /// One DATA frame of `bytes` on `stream`, which it ends if `end`.
     #[track_caller]
     pub(super) fn send(&mut self, stream: u32, bytes: &[u8], end: bool) {

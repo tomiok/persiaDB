@@ -163,7 +163,7 @@ async fn searching_in_a_loop(mut client: Client, me: usize, answers: Arc<AtomicU
 
 /// A stop that its bound of one second cut: status 0, no sooner than the bound and within this scenario's ceiling
 /// of 60 s, and the one warning of the bound, which prints the bound the server used.
-fn assert_cut_at_one_second(exit: ExitStatus, took: Duration, log: &str, context: &str) {
+pub(super) fn assert_cut_at_one_second(exit: ExitStatus, took: Duration, log: &str, context: &str) {
     assert_eq!(exit.code(), Some(0), "{context}: {log}");
     assert!(
         took >= Duration::from_secs(1),

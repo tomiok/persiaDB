@@ -381,8 +381,11 @@ fn a_pack_moved_away_refuses_blobs_only() {
     let pack = dir.path().join("app.persia.blobs");
     let aside = dir.path().join("aside");
     std::fs::rename(&pack, &aside).unwrap();
-    let e = db.put_blob(&b"refused"[..], &options).unwrap_err();
-    assert_eq!(e.code(), ErrorCode::Conflict, "{e}");
+    // Bytes the pack holds too (ROADMAP 13.0.31): the answer would name a blob that no reopen finds.
+    for data in [&b"refused"[..], b"stored"] {
+        let e = db.put_blob(data, &options).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Conflict, "{e}");
+    }
     assert!(!db.is_poisoned());
     let mut read = Vec::new();
     std::io::Read::read_to_end(&mut db.get_blob(&stored).unwrap(), &mut read).unwrap();
