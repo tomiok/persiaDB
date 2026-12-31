@@ -138,7 +138,7 @@ owner on 2026-12-31 (part 43):
 3. **The pin comes first**, as for every look-up (§9.5): a rewrite that planned to drop the blob is deferred, and one that
    already dropped it leaves nothing to find.
 4. **What still writes twice.** A blob of a window or more has staged its earlier windows; a caller that knows the id could
-   be spared them, which is not done. Puts of one new blob at once each stage it, at most once for each writer let in.
+   be spared them, which is not done. Puts of one new blob at once each stage it, at most once for each of its threads that runs one.
 5. **Rejected:** cutting the staged bytes back after the bind. It writes first, works only while they are the file's
    tail, and a cut that fails needs a rule of its own. A bound on the growth bounds the harm and keeps the cause.
 

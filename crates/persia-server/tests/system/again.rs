@@ -42,8 +42,9 @@ impl Content {
         }
     }
 
-    /// Adds the copies the server that just ended may have written: SPEC §12.2, "at most as many as the write gate lets
-    /// in", and never more than were sent before the first answer. A put sent after it writes none.
+    /// Adds the copies the server that just ended may have written: SPEC §12.2, at most one for each job the database runs
+    /// at a time, so no more than the write gate lets in and the puts whose clients went away (each gives its place back
+    /// while its job runs); and never more than were sent before the first answer. A put sent after it writes none.
     fn settle(&mut self, gate: u64) {
         self.copies += self.before.min(gate + self.given_up);
         (self.before, self.given_up) = (0, 0);
@@ -315,7 +316,7 @@ fn assert_kept_and_put_again(server: &Server, path: &Path, state: &Mutex<State>,
 /// kill. Then:
 ///
 /// - the pack of the killed server is no longer than every copy that could have been written: for each content, the puts
-///   sent before its first answer, at most as many as the write gate lets in at once. A put sent after an answer adds
+///   sent before its first answer, at most as many as can run at once. A put sent after an answer adds
 ///   nothing, whatever ran beside it;
 /// - the server that opens it reads back every answered blob whole, the ones answered from the pack's index included, and
 ///   the same bytes put again leave the file as it is, byte for byte: one after the other, and then by the six clients at

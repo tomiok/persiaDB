@@ -487,6 +487,12 @@ impl Peer {
         }
     }
 
+    /// [`Peer::cancel`] for a peer whose connection the server may have closed.
+    pub(super) fn try_cancel(&mut self, stream: u32) -> std::io::Result<()> {
+        self.socket
+            .write_all(&frame(RST_STREAM, 0, stream, &[0, 0, 0, 8]))
+    }
+
     /// [`Peer::widen`] for a peer whose connection the server may have closed.
     pub(super) fn try_widen(&mut self, stream: u32, bytes: u32) -> std::io::Result<()> {
         for of in [0, stream] {

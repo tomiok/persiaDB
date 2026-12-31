@@ -201,7 +201,24 @@ impl Node {
                 return;
             }
         }
-        panic!("{context}: {places} calls were never let in together: a place did not come back");
+        panic!(
+            "{context}: {places} calls were never let in together within {timeout:?}: a place did not come back, or the \
+             machine is too slow to ask for {places} responses in that time"
+        );
+    }
+
+    /// [`Node::ask`] on `peer`, again while the limit refuses it: a place of a peer that has gone may still be on its way
+    /// back. The stream, and a time before the call that was let in.
+    #[track_caller]
+    fn ask_until_admitted(&self, peer: &mut Peer) -> (u32, Instant) {
+        let first = Instant::now();
+        loop {
+            let began = Instant::now();
+            if let Some(stream) = self.ask(peer, Deaf::AtItsWindow) {
+                return (stream, began);
+            }
+            assert!(first.elapsed() < LIMIT, "{}: no place", self.context);
+        }
     }
 
     /// The next call of `other` is served once the server has seen the peers go.
@@ -221,7 +238,9 @@ impl Node {
 
 impl Unread {
     /// The connection ended, `timeout` after the call or later. A peer that must not read its socket learns it from a write:
-    /// it writes nothing before the time, so nothing but the server's own timer wakes the connection for it.
+    /// it writes nothing until `timeout` after its call. The server's time counts from its answer, a little later, so a write
+    /// may be what wakes the connection; that the timer alone does it is shown by the places that come back meanwhile
+    /// (`a_peer_that_opens_its_windows_and_reads_nothing_is_ended_at_the_request_timeout`).
     #[track_caller]
     fn until_cut(mut self, how: Deaf, timeout: Duration, context: &str) -> Duration {
         match how {
@@ -288,9 +307,12 @@ struct Read {
     refused: usize,
 }
 
-/// `call`, again while the limit refuses it.
+/// `call`, again while the limit refuses it, or when it failed after `timeout` or longer: a machine that stalled for that
+/// long keeps a client from reading, or a write from its turn, and the server is right to end the call. One that
+/// failed sooner fails the test. A `Put` sent again puts the same documents.
 async fn admitted<T, F>(
     refused: &mut usize,
+    timeout: Duration,
     context: &str,
     mut call: impl FnMut() -> F,
 ) -> tonic::Response<T>
@@ -299,11 +321,13 @@ where
 {
     let began = Instant::now();
     loop {
+        let called = Instant::now();
         match call().await {
             Ok(answer) => return answer,
             Err(status) => assert!(
-                is_transient(&status) && began.elapsed() < LIMIT,
-                "{context}: {status:?}"
+                (is_transient(&status) || called.elapsed() >= timeout) && began.elapsed() < LIMIT,
+                "{context}: after {:?}: {status:?}",
+                called.elapsed()
             ),
         }
         *refused += 1;
@@ -312,7 +336,12 @@ where
 }
 
 /// A client that puts streams of three messages and reads what it put, until no deaf peer is left.
-async fn writes(client: Client, deaf: Arc<AtomicUsize>, context: String) -> Read {
+async fn writes(
+    client: Client,
+    deaf: Arc<AtomicUsize>,
+    timeout: Duration,
+    context: String,
+) -> Read {
     let mut read = Read::default();
     for step in 0_u64.. {
         if deaf.load(Ordering::SeqCst) == 0 {
@@ -325,13 +354,13 @@ async fn writes(client: Client, deaf: Arc<AtomicUsize>, context: String) -> Read
             let mut client = client.clone();
             async move { client.put(messages).await }
         };
-        admitted(&mut read.refused, &context, put).await;
+        admitted(&mut read.refused, timeout, &context, put).await;
         let last = ids.last().unwrap().clone();
         let get = || {
             let (mut client, request) = (client.clone(), getting(NOTES, &last));
             async move { client.get(request).await }
         };
-        let got = admitted(&mut read.refused, &context, get).await;
+        let got = admitted(&mut read.refused, timeout, &context, get).await;
         assert_eq!(
             got.into_inner().document_json,
             Some(bare(&last)),
@@ -347,6 +376,7 @@ async fn reads(
     client: Client,
     (reference, data): (proto::BlobRef, Vec<u8>),
     deaf: Arc<AtomicUsize>,
+    timeout: Duration,
     context: String,
 ) -> Read {
     let mut read = Read::default();
@@ -355,7 +385,7 @@ async fn reads(
             let (mut client, request) = (client.clone(), getting_blob(&reference));
             async move { client.get_blob(request).await }
         };
-        let got = admitted(&mut read.refused, &context, get).await;
+        let got = admitted(&mut read.refused, timeout, &context, get).await;
         assert!(got.into_inner().data == data, "{context}: not the blob");
         read.blobs += 1;
     }
@@ -500,24 +530,27 @@ fn is_deaf(node: &Node, me: u64, timeout: Duration) -> usize {
     refused
 }
 
-/// ROADMAP 13.0.47 under load, `--max-concurrent-requests 12 --request-timeout 2`: eight deaf peers beside four clients
+/// ROADMAP 13.0.47 under load, `--max-concurrent-requests 12 --request-timeout 5`: eight deaf peers beside four clients
 /// that read, each with one call at a time, so there is a place for each.
 ///
 /// The deaf ones read one window of a response and then wait to be cut (at their window, or at their socket), give the
 /// call up, or go away. Beside them one client puts streams and reads them back, one reads a blob of 4 MiB, one keeps a
-/// `Put` stream open, and one reads that blob slowly, over 0.8 s of its 2, again and again on one connection. All that these
+/// `Put` stream open, and one reads that blob slowly, over 0.8 s of its 5, again and again on one connection. All that these
 /// read is right and none of them is cut. A refusal is theirs only for the moment between a peer's end and its place's,
 /// so they call again.
 ///
 /// Then the places are counted: twelve unread responses are let in at once and a thirteenth call is not. One place that was
 /// lost, or given back twice, by any of the endings fails that. And the server has no socket more than it had.
+///
+/// Five seconds, and not the two of the tests beside it: the open stream has no second try, and a sync of this suite was
+/// seen to take that long on a busy disk (ROADMAP 13.0.49).
 #[test]
 fn deaf_peers_beside_clients_that_read_cost_no_place_and_cut_nobody_else() {
     const PLACES: usize = 12;
     const DEAF: u64 = 8;
-    let timeout = Duration::from_secs(2);
+    let timeout = Duration::from_secs(5);
     let context = format!("seed {}, deaf peers", seed());
-    let flags = ["--max-concurrent-requests", "12", "--request-timeout", "2"];
+    let flags = ["--max-concurrent-requests", "12", "--request-timeout", "5"];
     let node = Node::start(&flags, false, &context);
     let pid = node.server.process.child.id();
     let once = support::Runtime::new();
@@ -538,11 +571,17 @@ fn deaf_peers_beside_clients_that_read_cost_no_place_and_cut_nobody_else() {
     let began = Instant::now();
     let reading = [
         clients.spawn(streams(connected(), left(), format!("{context}, a stream"))),
-        clients.spawn(writes(connected(), left(), format!("{context}, a writer"))),
+        clients.spawn(writes(
+            connected(),
+            left(),
+            timeout,
+            format!("{context}, a writer"),
+        )),
         clients.spawn(reads(
             connected(),
             node.small.clone(),
             left(),
+            timeout,
             format!("{context}, a reader"),
         )),
     ];
@@ -573,7 +612,11 @@ fn deaf_peers_beside_clients_that_read_cost_no_place_and_cut_nobody_else() {
     }
     drop(clients);
     let took = began.elapsed();
-    assert!(blobs > 0 && !ids.is_empty(), "{context}: nothing was read");
+    assert!(
+        blobs > 0 && slow > 0 && !ids.is_empty(),
+        "{context}: {blobs} blobs read, {slow} slowly, {} documents put",
+        ids.len()
+    );
 
     node.assert_places(PLACES, timeout, &once, &mut other);
     node.assert_served(&once, &mut other);
@@ -607,12 +650,13 @@ fn deaf_peers_beside_clients_that_read_cost_no_place_and_cut_nobody_else() {
 
 /// ROADMAP 13.0.47: the peer whose windows are open and who does not read its socket, with three responses of
 /// 16 MiB on one connection. The server's write does not end, so only the connection's own timer can wake it: nothing
-/// arrives. `--max-concurrent-requests 3 --request-timeout 2`: every call of another client is refused for the two seconds,
+/// arrives. `--max-concurrent-requests 3 --request-timeout 5`: every call of another client is refused for the five seconds,
 /// and then it is served, though the peer has not read or written a byte since it opened its windows; and the three
 /// places are back. In cleartext and over TLS.
 #[test]
 fn a_peer_that_opens_its_windows_and_reads_nothing_is_ended_at_the_request_timeout() {
-    let timeout = Duration::from_secs(2);
+    // The three responses must begin, and the windows open, within it.
+    let timeout = Duration::from_secs(5);
     std::thread::scope(|scope| {
         for tls in [false, true] {
             scope.spawn(move || {
@@ -621,7 +665,7 @@ fn a_peer_that_opens_its_windows_and_reads_nothing_is_ended_at_the_request_timeo
                 } else {
                     "at its socket, cleartext"
                 };
-                let flags = ["--max-concurrent-requests", "3", "--request-timeout", "2"];
+                let flags = ["--max-concurrent-requests", "3", "--request-timeout", "5"];
                 let node = Node::start(&flags, tls, context);
                 let runtime = support::Runtime::new();
                 let mut other = node.client(&runtime);
@@ -682,7 +726,8 @@ struct Beside {
 }
 
 impl Beside {
-    /// The first message of a `Put` stream on `peer`: its document is there before anything else is asked.
+    /// The first message of a `Put` stream on `peer`: its document is there before anything else is asked. A stream that the
+    /// limit refused, since a place of a peer that has gone was not back yet, is opened again.
     fn open(
         node: &Node,
         peer: &mut Peer,
@@ -690,15 +735,30 @@ impl Beside {
         other: &mut Client,
         prefix: &str,
     ) -> (Self, u32) {
-        let stream = peer.open("Put", None);
-        let mut beside = Self {
-            sent: Vec::new(),
-            pause: Duration::ZERO,
-        };
-        beside.next(peer, stream, prefix).unwrap();
         let context = &node.context;
-        wait_for_the_document(runtime, other, NOTES, beside.sent.first().unwrap(), context);
-        (beside, stream)
+        let began = Instant::now();
+        loop {
+            let stream = peer.open("Put", None);
+            let mut beside = Self {
+                sent: Vec::new(),
+                pause: Duration::ZERO,
+            };
+            beside.next(peer, stream, prefix).unwrap();
+            let id = beside.sent.first().unwrap();
+            // The answer of a refused stream is among the frames that some acknowledgement of a PING comes after.
+            while !peer.has_answered(stream) {
+                match runtime.within(LIMIT, other.get(getting(NOTES, id))) {
+                    Ok(got) if got.get_ref().document_json.is_some() => return (beside, stream),
+                    Ok(_) => {}
+                    Err(status) => assert!(is_transient(&status), "{context}: {status:?}"),
+                }
+                assert!(began.elapsed() < LIMIT, "{context}: {id} is not there");
+                peer.round_trip();
+            }
+            let refused = peer.answer(stream).status(context);
+            assert!(is_transient(&refused), "{context}: {refused:?}");
+            peer.end_refused(stream);
+        }
     }
 
     fn next(&mut self, peer: &mut Peer, stream: u32, prefix: &str) -> std::io::Result<()> {
@@ -751,24 +811,27 @@ fn a_put_stream_beside_an_unread_response_lives_if_that_is_given_up_and_ends_wit
         let prefix = format!("g{attempt}-");
         let mut peer = node.peer();
         let (mut beside, stream) = Beside::open(&node, &mut peer, &runtime, &mut other, &prefix);
-        let began = Instant::now();
-        let unread = node.ask(&mut peer, Deaf::AtItsWindow).unwrap();
+        let (unread, began) = node.ask_until_admitted(&mut peer);
         let refused = runtime.within(LIMIT, other.stats(empty())).err();
         assert!(
             began.elapsed() >= timeout || refused.as_ref().is_some_and(is_transient),
             "{context}: a third call: {refused:?}"
         );
         let half = beside.feed(&mut peer, stream, &prefix, || began.elapsed() < timeout / 2);
+        // A machine that stalled past the timeout ended the stream, or the connection, and not the server.
+        if began.elapsed() >= timeout || beside.pause >= timeout {
+            continue;
+        }
+        half.unwrap_or_else(|err| panic!("{context}: the connection ended early: {err}"));
+        let given = peer.try_cancel(unread);
         let in_time = began.elapsed() < timeout;
-        let rest = half.and_then(|()| {
-            peer.cancel(unread);
+        let rest = given.and_then(|()| {
             // The connection's own window is what the response took: the stream's answer needs some of it.
-            peer.widen(stream, 1 << 16);
+            peer.try_widen(stream, 1 << 16)?;
             beside.feed(&mut peer, stream, &prefix, || {
                 began.elapsed() < timeout + timeout / 2
             })
         });
-        // A machine that stalled past the timeout ended the stream, or the connection, and not the server.
         if !in_time || beside.pause >= timeout {
             continue;
         }
@@ -786,8 +849,7 @@ fn a_put_stream_beside_an_unread_response_lives_if_that_is_given_up_and_ends_wit
 
     let mut peer = node.peer();
     let (mut beside, stream) = Beside::open(&node, &mut peer, &runtime, &mut other, "u-");
-    let began = Instant::now();
-    node.ask(&mut peer, Deaf::AtItsWindow).unwrap();
+    let (_, began) = node.ask_until_admitted(&mut peer);
     let fed = beside.feed(&mut peer, stream, "u-", || began.elapsed() < CUT_CEILING);
     let took = began.elapsed();
     assert!(
@@ -913,15 +975,24 @@ fn stopped_unread(ends: Stop) {
     db.close().unwrap();
 }
 
-/// A client whose every call is within every limit, until `done`: it puts a document and a blob, reads both,
+/// A client whose every call is within every limit: one round alone, then, once `first` lets it on, one round at least
+/// beside the clients that ask too much, and more until `done`. In a round it puts a document and a blob, reads both,
 /// and searches. Every answer is right and none is a refusal. Returns how long each call took.
-async fn behaves(addr: SocketAddr, me: u64, done: Arc<AtomicUsize>) -> Vec<Duration> {
+async fn behaves(
+    addr: SocketAddr,
+    me: u64,
+    first: Arc<tokio::sync::Barrier>,
+    done: Arc<AtomicUsize>,
+) -> Vec<Duration> {
     let context = format!("a client within the limits, {me}");
     let mut client = connect(addr).await.unwrap();
     let mut rng = Rng::new(seed(), 0x600D_0000 | me);
     let mut times = Vec::new();
     for step in 0_u64.. {
-        if done.load(Ordering::SeqCst) == 0 {
+        if step == 1 {
+            first.wait().await;
+        }
+        if step > 1 && done.load(Ordering::SeqCst) == 0 {
             break;
         }
         let id = format!("good{me}-{step}");
@@ -971,7 +1042,7 @@ async fn behaves(addr: SocketAddr, me: u64, done: Arc<AtomicUsize>) -> Vec<Durat
     times
 }
 
-/// Runs `asking` beside three clients that behave: how much the server's peak memory grew, in kB, and how many calls those
+/// Runs `asking` beside three clients that behave, each of which had a whole round before: how much the server's peak memory grew, in kB, and how many calls those
 /// clients made, with the median, the 99th percentile and the longest of their times.
 fn growth_beside_clients<T: Send + 'static>(
     clients: &tokio::runtime::Runtime,
@@ -982,9 +1053,16 @@ fn growth_beside_clients<T: Send + 'static>(
     let pid = server.process.child.id();
     let before = peak_resident_kb(pid);
     let running = Arc::new(AtomicUsize::new(1));
+    let first = Arc::new(tokio::sync::Barrier::new(4));
     let good: Vec<_> = (0..3)
-        .map(|me| clients.spawn(behaves(server.addr, me, Arc::clone(&running))))
+        .map(|me| {
+            let (first, running) = (Arc::clone(&first), Arc::clone(&running));
+            clients.spawn(behaves(server.addr, me, first, running))
+        })
         .collect();
+    clients
+        .block_on(async { tokio::time::timeout(LIMIT, first.wait()).await })
+        .unwrap_or_else(|_| panic!("{context}: a client within the limits had no whole round"));
     let asking: Vec<_> = asking.into_iter().map(|asks| clients.spawn(asks)).collect();
     for client in asking {
         clients
@@ -1003,6 +1081,8 @@ fn growth_beside_clients<T: Send + 'static>(
                 .unwrap_or_else(|panic| panic!("{context}: {panic}"))
         })
         .collect();
+    // Three clients, two rounds at least, five calls in each.
+    assert!(times.len() >= 30, "{context}: {} calls", times.len());
     times.sort_unstable();
     let at = |percent: usize| *times.get((times.len() - 1) * percent / 100).unwrap();
     let line = format!(

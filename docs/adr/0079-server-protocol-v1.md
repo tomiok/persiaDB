@@ -688,6 +688,8 @@ critic that checked their claims against the sources) laid out the options; the 
       the body owns a share of the place, and the last share goes when the transport has written it or drops it.
       The body itself lets its share go before the trailers leave, so a client that has read the end of a
       response is never refused for it, at a limit of one. A response with no message holds nothing.
+      What the connection has copied into its own buffers holds nothing either: a last frame of under 256 bytes, and
+      over TLS up to 64 KiB.
     - **`http-body` is a dependency of `persia-server`** (owner, 2026-12-31): a wrapper of the body implements the
       trait, whose frame type tonic does not re-export. It was in the graph through tonic; `cargo xtask check-deps`
       allows it in the two crates.

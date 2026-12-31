@@ -4798,8 +4798,8 @@ last duplicate. A request whose `BlobRef` is absent is an invalid argument.
     and `user_meta`, which are no part of a blob's identity, and the stored blob's `chunk_size`; both references
     read the blob. The second put writes nothing to the pack: the server knows the blob's id
     before it writes, and finds it bound (§9.2; ROADMAP 13.0.31). So a client that repeats a put does not make
-    `<db>.blobs` grow. Puts of one new blob at the same time can each write it, at most as many as the write gate
-    lets in (§14): what is left over stays until the next read-write open, or, when another blob was stored after it,
+    `<db>.blobs` grow. Puts of one new blob at the same time can each write it, at most once for each
+    thread that runs the database's jobs (§14, `async_threads`): what is left over stays until the next read-write open, or, when another blob was stored after it,
     until a pack rewrite (`persia gc`, §9.5).
   - **A blob no document names** stays until a garbage collection (§9.5), which only `persia gc` runs, on a
     database no server holds: the command takes the writer's lock. The server never collects, and gives a blob no
@@ -4878,8 +4878,8 @@ server queues none of it.
   still sends of a refused call is read and dropped after the answer ("Load", above). A call counts
   from its headers until its response is sent (ROADMAP 13.0.47): until the last byte of the
   response message has left for the connection's socket, or was dropped, because the client reset the stream or the
-  connection ended. A tail that fits the connection's own write buffers (some 16 KiB, and under TLS up to 64 KiB) has left
-  once it is in them, so it holds no place and is not timed. So a `Put` stream counts for as long as it is open, and a client that does not read a response holds the
+  connection ended. A tail that the connection has taken into buffers of its own has left too, so it holds no place and is not timed: a last
+  frame of under 256 bytes, and under TLS up to 64 KiB. So a `Put` stream counts for as long as it is open, and a client that does not read a response holds the
   call's place, for at most the request timeout, below. A response with no message (every refusal, and every failure of
   a call) holds no place while it is sent. A client that has read the end of a response finds its place free. The same
   number is the most streams one HTTP/2 connection may have open (`SETTINGS_MAX_CONCURRENT_STREAMS`): the transport

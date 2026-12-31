@@ -49,7 +49,7 @@ fn count(message: &[u8], field: u32) -> usize {
 }
 
 /// Calls `found` with the bytes of each length-delimited field `field` of `message`, until its end or until it does not
-/// parse. That is no earlier than the decoder stops, which also refuses a field of the wrong type.
+/// parse. That is no earlier than the decoder stops in the same bytes, which also refuses a field of the wrong type.
 fn each<'a>(mut message: &'a [u8], field: u32, mut found: impl FnMut(&'a [u8])) {
     while !message.is_empty() {
         let Ok((tag, wire_type)) = decode_key(&mut message) else {

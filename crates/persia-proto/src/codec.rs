@@ -284,15 +284,15 @@ mod tests {
     }
 
     /// Whatever the bytes, a message that decodes has as many entries as the walk counted, and one that does not had
-    /// filled at most one more when the decoder stopped (see `counts`).
+    /// filled no more when the decoder stopped, or one in a `blob_ref` (see `counts`).
     #[track_caller]
     fn assert_counts_agree(bytes: &[u8]) {
-        let agree = |counted: usize, held: usize, whole: bool| {
+        let agree = |counted: usize, held: usize, whole: bool, beyond: usize| {
             assert!(
                 if whole {
                     held == counted
                 } else {
-                    held <= counted + 1
+                    held <= counted + beyond
                 },
                 "{held}, {counted}, {whole}"
             );
@@ -303,6 +303,7 @@ mod tests {
             counts::put_documents(bytes),
             put.documents_json.len(),
             whole,
+            0,
         );
         let mut put = PutBlobRequest::default();
         let whole = put.merge(bytes).is_ok();
@@ -310,11 +311,12 @@ mod tests {
             counts::put_blob_user_meta(bytes),
             put.user_meta.len(),
             whole,
+            0,
         );
         let mut get = GetBlobRequest::default();
         let whole = get.merge(bytes).is_ok();
         let held = get.blob_ref.map_or(0, |blob_ref| blob_ref.user_meta.len());
-        agree(counts::get_blob_user_meta(bytes), held, whole);
+        agree(counts::get_blob_user_meta(bytes), held, whole, 1);
     }
 
     /// Found by the fuzz target: the decoder bounds a nested field by the whole message and only then by the field around
