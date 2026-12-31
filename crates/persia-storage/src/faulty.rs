@@ -669,6 +669,10 @@ impl<S: Storage> Storage for FaultyStorage<S> {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
     }
+
+    fn unsupported_reason(&self, op: Op) -> std::borrow::Cow<'static, str> {
+        self.inner.unsupported_reason(op)
+    }
 }
 
 impl<S: core::fmt::Debug> core::fmt::Debug for FaultyStorage<S> {

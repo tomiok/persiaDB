@@ -382,7 +382,7 @@ fn a_refused_request_shows_no_body_url_or_header() {
         .credentials(Credentials::aws_keys("FAKE-AKID", "FAKE-SECRET-0123456789"));
     let store = open("s3://bucket/apps", options).unwrap();
     let err = store.get(&key()).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Io);
+    assert_eq!(err.kind(), ErrorKind::Denied);
     let text = chain_text(&err);
     assert!(
         text.contains("HTTP 403") && text.contains("manifests/"),

@@ -1616,12 +1616,12 @@ fn signed_s3_errors_echoing_the_request_show_no_secret() {
         (
             "403",
             |head, _| Some(echo(403, head, "")),
-            Some(ErrorKind::Io),
+            Some(ErrorKind::Denied),
         ),
         (
             "401",
             |head, _| Some(echo(401, head, "WWW-Authenticate: FAKE-ECHO-CHALLENGE\r\n")),
-            Some(ErrorKind::Io),
+            Some(ErrorKind::Denied),
         ),
         (
             "500",
@@ -1801,7 +1801,7 @@ fn a_store_signed_by_keys_of_the_environment_shows_none_of_them() {
         .environment(environment);
     let store = CloudStorage::open(&url("s3://bucket/apps"), options).unwrap();
     let kinds = check_every_call("environment keys", &server, store, "env-keys");
-    assert_eq!(kind_of(&kinds, "get"), Some(ErrorKind::Io));
+    assert_eq!(kind_of(&kinds, "get"), Some(ErrorKind::Denied));
     assert!(
         server.seen().iter().any(|head| head
             .header("authorization")

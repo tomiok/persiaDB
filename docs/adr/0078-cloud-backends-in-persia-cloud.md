@@ -145,6 +145,19 @@ the "also decided" list; SPEC §10.1, §10.1.2, §10.2 and §10.3 have the rules
   (naming the provider and `CloudOptions::conditional_put`) moves into ROADMAP 12.1.7, which already breaks that
   crate; a `warn` event names them until then.
 
+## Amendment (2026-12-31, ROADMAP 12.1.7)
+
+The breaking change of `persia-storage` the amendment above put off, approved by the owner on 2026-12-31 (part 44):
+
+- **`Error::Denied`** (`ErrorKind::Denied`) for a 401 and a 403: a caller can tell credentials to fix from a disk to
+  look at, by kind alone. A local file's permission error stays `Io`. `persia` maps it to a code of its own (ADR-0063,
+  amended the same day).
+- **`Error::Unsupported` carries a reason**, in the backend's words, and `Storage::unsupported_reason` gives it to a
+  caller that sees the capability missing and makes no call, as persia-blob does. It is a provided method, so a backend
+  without anything to say compiles unchanged; every wrapper in the workspace forwards it. The `warn` event stays.
+- **`ErrorKind` is `#[non_exhaustive]`**, so the next kind breaks no one. What that costs, the compile error a mapping
+  got for a kind it does not know, a test over `ErrorKind::ALL` gives back.
+
 ## Consequences
 
 - No embedded crate gains a runtime, and `persia`'s build, MSRV job and release binaries are unchanged in 12.1.

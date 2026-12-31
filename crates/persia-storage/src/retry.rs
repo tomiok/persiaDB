@@ -557,6 +557,7 @@ mod tests {
                     if max_attempts == 5 {
                         Err(Error::Unsupported {
                             op: Op::PutIfAbsent,
+                            reason: "not here".into(),
                         })
                     } else {
                         Err(transient())

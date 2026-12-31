@@ -39,7 +39,7 @@ use bytes::Bytes;
 use persia_format::BlobId;
 use persia_format::checksum::crc32c;
 use persia_format::widen::{u64_from_usize, usize_from_u32};
-use persia_storage::{ErrorKind, Key, PutOutcome, Storage};
+use persia_storage::{Key, Op, PutOutcome, Storage};
 
 use crate::error::{Error, Result};
 use crate::manifest::{BlobManifest, UploadId};
@@ -156,8 +156,8 @@ impl<S: Storage> RemoteBlobStore<S> {
                     Err(e) => return Err(storage(e)),
                 },
                 // Nothing was written: the backend refuses conditional writes outright.
-                Err(e) if e.kind() == ErrorKind::Unsupported => {
-                    return Err(Error::ConditionalPutUnsupported);
+                Err(persia_storage::Error::Unsupported { reason, .. }) => {
+                    return Err(Error::ConditionalPutUnsupported { reason });
                 }
                 // SPEC §9.4: the write may still land; the caller binds again and keeps the chunks.
                 Err(e) => return Err(Error::BindOutcomeUnknown(Box::new(e))),
@@ -169,7 +169,9 @@ impl<S: Storage> RemoteBlobStore<S> {
         if self.storage.capabilities().conditional_put {
             Ok(())
         } else {
-            Err(Error::ConditionalPutUnsupported)
+            Err(Error::ConditionalPutUnsupported {
+                reason: self.storage.unsupported_reason(Op::PutIfAbsent),
+            })
         }
     }
 
@@ -205,7 +207,9 @@ impl<S: Storage> BlobStore for RemoteBlobStore<S> {
         {
             Ok(PutOutcome::Created) => Ok(()),
             Ok(PutOutcome::AlreadyExists) => Err(Error::StagedChunkConflict { upload_id, index }),
-            Err(e) if e.kind() == ErrorKind::Unsupported => Err(Error::ConditionalPutUnsupported),
+            Err(persia_storage::Error::Unsupported { reason, .. }) => {
+                Err(Error::ConditionalPutUnsupported { reason })
+            }
             Err(e) => Err(storage(e)),
         }
     }

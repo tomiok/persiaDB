@@ -112,13 +112,16 @@ pub(crate) fn map(err: object_store::Error, op: Op, target: &str, key: Option<&K
         // A 409 outside a conditional create: a write conflicting with one in flight (SPEC §10.1.2), retryable.
         object_store::Error::AlreadyExists { .. } => transient(op, target, cause),
         object_store::Error::PermissionDenied { .. }
-        | object_store::Error::Unauthenticated { .. } => Error::Io {
+        | object_store::Error::Unauthenticated { .. } => Error::Denied {
             op,
             target: target.to_owned(),
-            source: io::Error::new(io::ErrorKind::PermissionDenied, cause),
+            source: Box::new(cause),
         },
         object_store::Error::NotSupported { .. } | object_store::Error::NotImplemented { .. } => {
-            Error::Unsupported { op }
+            Error::Unsupported {
+                op,
+                reason: "the provider's library does not implement it".into(),
+            }
         }
         other if is_transient(&other) => transient(op, target, cause),
         _ => io_error(op, target, cause),
@@ -254,14 +257,14 @@ mod tests {
                     path: "p".into(),
                     source: boxed("403"),
                 },
-                ErrorKind::Io,
+                ErrorKind::Denied,
             ),
             (
                 object_store::Error::Unauthenticated {
                     path: "p".into(),
                     source: boxed("401"),
                 },
-                ErrorKind::Io,
+                ErrorKind::Denied,
             ),
             (
                 object_store::Error::NotSupported {
@@ -302,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn a_denial_says_so_through_its_io_kind() {
+    fn a_denial_is_denied_and_never_retried() {
         let err = map(
             object_store::Error::PermissionDenied {
                 path: "p".into(),
@@ -312,10 +315,11 @@ mod tests {
             "k",
             Some(&key()),
         );
-        let Error::Io { source, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!err.is_retryable());
+        assert!(
+            matches!(&err, Error::Denied { op: Op::Put, target, .. } if target == "k"),
+            "{err:?}"
+        );
     }
 
     #[test]

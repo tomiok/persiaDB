@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 use persia_format::ByteSource;
-use persia_storage::{Capabilities, Key, KeyPrefix, ObjectMeta, PutOutcome, Result, Storage};
+use persia_storage::{Capabilities, Key, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage};
 
 /// A [`Storage`] whose [`Storage::get`] of `bad` reports corruption (`ShortRead`, which is corruption).
 /// Everything else is `inner`. A resume treats that chunk as missing (SPEC §9.4).
@@ -52,6 +52,10 @@ impl<S: Storage> Storage for CorruptGet<S> {
 
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
+    }
+
+    fn unsupported_reason(&self, op: Op) -> std::borrow::Cow<'static, str> {
+        self.inner.unsupported_reason(op)
     }
 }
 
@@ -109,6 +113,10 @@ impl<S: Storage> Storage for MisorderedList<S> {
 
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
+    }
+
+    fn unsupported_reason(&self, op: Op) -> std::borrow::Cow<'static, str> {
+        self.inner.unsupported_reason(op)
     }
 }
 

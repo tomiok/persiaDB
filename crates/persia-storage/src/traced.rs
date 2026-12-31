@@ -231,6 +231,10 @@ impl<S: Storage> Storage for TracedStorage<S> {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
     }
+
+    fn unsupported_reason(&self, op: Op) -> std::borrow::Cow<'static, str> {
+        self.inner.unsupported_reason(op)
+    }
 }
 
 // By hand: the clock is not `Debug`, and is no part of what the wrapper is.

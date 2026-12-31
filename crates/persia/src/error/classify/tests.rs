@@ -41,8 +41,8 @@ use persia_storage::{Error as StorageError, ErrorKind, Key, Op};
 use super::*;
 use crate::Error;
 use ErrorCode::{
-    AlreadyExists, Cancelled, Conflict, Corrupt, InvalidArgument, Io, Limit, NotFound, Poisoned,
-    ReadOnly, Transient, Unsupported,
+    AlreadyExists, Cancelled, Conflict, Corrupt, Denied, InvalidArgument, Io, Limit, NotFound,
+    Poisoned, ReadOnly, Transient, Unsupported,
 };
 
 fn schema() -> CollectionSchema {
@@ -228,6 +228,9 @@ fn storage_kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Io => "Io",
         ErrorKind::InvalidInput => "InvalidInput",
         ErrorKind::Unsupported => "Unsupported",
+        ErrorKind::Denied => "Denied",
+        // `#[non_exhaustive]`: `StorageErrorKind::ALL` has it, so `every_kind_is_listed` fails too.
+        other => panic!("a storage kind without a row: {other:?}"),
     }
 }
 
@@ -296,7 +299,19 @@ fn storage_cases() -> Vec<(ErrorCode, ErrorKind, StorageError)> {
         (
             Unsupported,
             ErrorKind::Unsupported,
-            StorageError::Unsupported { op: Op::Put },
+            StorageError::Unsupported {
+                op: Op::Put,
+                reason: "read-only".into(),
+            },
+        ),
+        (
+            Denied,
+            ErrorKind::Denied,
+            StorageError::Denied {
+                op: Op::Get,
+                target: "k".into(),
+                source: "403".into(),
+            },
         ),
     ]
 }
@@ -311,7 +326,11 @@ fn storage_errors_by_kind() {
         assert_eq!(storage_kind(kind), expected, "{name}");
         assert_eq!(DatabaseError::Storage(error).code(), expected, "{name}");
     }
-    assert_eq!(kinds.len(), 7, "every storage kind has a row");
+    assert_eq!(
+        kinds.len(),
+        ErrorKind::ALL.len(),
+        "every storage kind has a row"
+    );
     for (expected, _, error) in storage_cases() {
         let shown = crate::error::causes(&error);
         assert_eq!(
@@ -326,7 +345,7 @@ fn storage_errors_by_kind() {
 type KindTables = (
     [(FormatErrorKind, ErrorCode); 4],
     [(ContainerErrorKind, ErrorCode); 13],
-    [(StorageErrorKind, ErrorCode); 7],
+    [(StorageErrorKind, ErrorCode); 8],
 );
 
 fn kind_tables() -> KindTables {
@@ -362,6 +381,7 @@ fn kind_tables() -> KindTables {
         (S::Io, FALLBACK),
         (S::InvalidInput, Io),
         (S::Unsupported, Unsupported),
+        (S::Denied, Denied),
     ];
     (formats, containers, storages)
 }
@@ -406,7 +426,7 @@ fn no_storage_kind_gets_a_callers_code() {
     for (kind, _) in storages {
         codes.push((format!("storage {kind:?}"), storage_kind(kind)));
     }
-    assert_eq!(codes.len(), 4 + 13 + 7);
+    assert_eq!(codes.len(), 4 + 13 + StorageErrorKind::ALL.len());
     for (class, code) in &codes {
         assert!(
             !matches!(code, NotFound | InvalidArgument | Limit | Cancelled),
@@ -562,15 +582,6 @@ fn every_kind_is_listed(
         | C::InvalidInput
         | C::Encode => 13,
     };
-    let storage_count = |k: S| match k {
-        S::NotFound
-        | S::Conflict
-        | S::Transient
-        | S::Corrupt
-        | S::Io
-        | S::InvalidInput
-        | S::Unsupported => 7,
-    };
     let distinct = |n: usize, count: usize| assert_eq!(n, count, "a class without a row");
     distinct(
         formats
@@ -591,7 +602,8 @@ fn every_kind_is_listed(
             .iter()
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        storage_count(S::Io),
+        // `#[non_exhaustive]`, so counted from its list and not by a match.
+        S::ALL.len(),
     );
 }
 
@@ -1421,7 +1433,12 @@ fn blob_rows() -> Vec<(ErrorCode, persia_blob::Error)> {
                 index: 0,
             },
         ),
-        (Unsupported, B::ConditionalPutUnsupported),
+        (
+            Unsupported,
+            B::ConditionalPutUnsupported {
+                reason: "none".into(),
+            },
+        ),
         (InvalidArgument, B::InvalidResume { what: "short" }),
         (
             InvalidArgument,

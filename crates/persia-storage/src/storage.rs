@@ -1,11 +1,12 @@
 //! The `Storage` trait every backend implements (SPEC §10.1).
 
 use core::ops::Range;
+use std::borrow::Cow;
 
 use bytes::Bytes;
 use persia_format::ByteSource;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Op, Result};
 use crate::key::{Key, KeyPrefix};
 use crate::meta::{Capabilities, ObjectMeta, PutOutcome};
 
@@ -75,6 +76,14 @@ pub trait Storage: Send + Sync {
 
     /// What this backend guarantees beyond the base contract.
     fn capabilities(&self) -> Capabilities;
+
+    /// Why this backend refuses `op`, for a caller that found the capability missing in [`Storage::capabilities`] and
+    /// makes no request: the reason of the [`Error::Unsupported`](crate::Error::Unsupported) `op` would return. A
+    /// wrapper forwards it.
+    fn unsupported_reason(&self, op: Op) -> Cow<'static, str> {
+        let _ = op;
+        Cow::Borrowed("the backend does not have the capability")
+    }
 }
 
 // Shared and boxed backends are backends: a test keeps an `Arc` clone of the store a wrapper faults, to reopen on
@@ -102,6 +111,9 @@ macro_rules! forward_storage {
             }
             fn capabilities(&self) -> Capabilities {
                 (**self).capabilities()
+            }
+            fn unsupported_reason(&self, op: Op) -> Cow<'static, str> {
+                (**self).unsupported_reason(op)
             }
         }
     };
@@ -179,6 +191,62 @@ mod tests {
     fn storage_is_object_safe() {
         fn takes(_: Option<&dyn Storage>) {}
         takes(None);
+    }
+
+    /// A backend with a reason of its own, and nothing else.
+    struct Refuses;
+
+    impl Storage for Refuses {
+        fn get_range(&self, key: &Key, _: Range<u64>) -> Result<ByteSource> {
+            Err(Error::NotFound { key: key.clone() })
+        }
+        fn get(&self, key: &Key) -> Result<Bytes> {
+            Err(Error::NotFound { key: key.clone() })
+        }
+        fn put(&self, _: &Key, _: Bytes) -> Result<()> {
+            Ok(())
+        }
+        fn put_if_absent(&self, _: &Key, _: Bytes) -> Result<PutOutcome> {
+            Err(Error::Unsupported {
+                op: Op::PutIfAbsent,
+                reason: self.unsupported_reason(Op::PutIfAbsent),
+            })
+        }
+        fn list(&self, _: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
+            Ok(Vec::new())
+        }
+        fn delete(&self, _: &Key) -> Result<()> {
+            Ok(())
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn unsupported_reason(&self, op: Op) -> Cow<'static, str> {
+            Cow::Owned(format!("no {op} here"))
+        }
+    }
+
+    // SPEC §10.1: a caller behind any wrapper gets the backend's words, not the default's.
+    #[test]
+    fn every_wrapper_forwards_the_reason() {
+        let wrapped: [(&str, Box<dyn Storage>); 4] = [
+            ("Arc", Box::new(std::sync::Arc::new(Refuses))),
+            ("Box", Box::new(Box::new(Refuses))),
+            ("traced", Box::new(crate::TracedStorage::new(Refuses))),
+            (
+                "faulty",
+                Box::new(crate::faulty::FaultyStorage::new(Refuses, 1)),
+            ),
+        ];
+        for (name, storage) in wrapped {
+            for op in [Op::PutIfAbsent, Op::Delete] {
+                assert_eq!(
+                    storage.unsupported_reason(op),
+                    format!("no {op} here"),
+                    "{name}"
+                );
+            }
+        }
     }
 
     #[test]

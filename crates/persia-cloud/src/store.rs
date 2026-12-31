@@ -1,5 +1,6 @@
 //! [`CloudStorage`]: the `Storage` of SPEC §10.1 over `object_store`, on the store's own I/O thread (SPEC §10.1.2).
 
+use std::borrow::Cow;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -306,18 +307,20 @@ impl CloudStorage {
         }
     }
 
-    /// `put_if_absent` refused (SPEC §10.1.2): the error carries no reason until ROADMAP 12.1.7, so a warning names
-    /// the provider and the option, once per store (a writer's loop would repeat it on every call).
-    fn unsupported_create(&self, why: &str) -> Error {
+    /// `put_if_absent` refused (SPEC §10.1.2): the error says which provider and which option, and so does a warning,
+    /// once per store (a writer's loop would repeat it on every call).
+    fn unsupported_create(&self) -> Error {
+        let reason = self.unsupported_reason(Op::PutIfAbsent);
         if !self.warned.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 target: "persia_cloud",
                 provider = %self.provider,
-                "put_if_absent is not supported: {why} (CloudOptions::conditional_put)"
+                "put_if_absent is not supported: {reason}"
             );
         }
         Error::Unsupported {
             op: Op::PutIfAbsent,
+            reason,
         }
     }
 
@@ -359,10 +362,7 @@ impl CloudStorage {
                 // The endpoint does not implement it: the capability is withdrawn for the store's life, so a caller
                 // that checks `capabilities()` picks another protocol (SPEC §10.1.2, Capabilities).
                 self.conditional_put.store(false, Ordering::Relaxed);
-                Err(self.unsupported_create(&format!(
-                    "the {} endpoint answered 501 (not implemented) to a conditional create",
-                    self.provider
-                )))
+                Err(self.unsupported_create())
             }
             Ok(Err(err)) => Err(errors::map(err, Op::PutIfAbsent, key.as_str(), Some(key))),
             Err(stopped) => Err(errors::stopped(Op::PutIfAbsent, key.as_str(), stopped)),
@@ -622,10 +622,7 @@ impl Storage for CloudStorage {
 
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
         if !self.conditional_put.load(Ordering::Relaxed) {
-            let why = self
-                .unclaimed
-                .unwrap_or("the endpoint answered 501 (not implemented) to a conditional create");
-            return Err(self.unsupported_create(why));
+            return Err(self.unsupported_create());
         }
         let path = self.path(key, Op::PutIfAbsent)?;
         self.retry
@@ -715,6 +712,19 @@ impl Storage for CloudStorage {
             strong_list: true,
             append: false,
         }
+    }
+
+    fn unsupported_reason(&self, op: Op) -> Cow<'static, str> {
+        if op != Op::PutIfAbsent {
+            return Cow::Borrowed("the provider's library does not implement it");
+        }
+        let why = self
+            .unclaimed
+            .unwrap_or("the endpoint answered 501 (not implemented) to a conditional create");
+        Cow::Owned(format!(
+            "{}: {why} (CloudOptions::conditional_put)",
+            self.provider
+        ))
     }
 }
 

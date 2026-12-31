@@ -885,3 +885,17 @@ owner on 2026-12-31 (part 43):
 5. `max_bytes` bounds the text, not the documents: `get_json_within` reads its one document whole (16 MiB of encoding at
    most), and explanations, cursors and facets of a page are held to the bound only as text.
 6. Additive: two lines of `crates/persia/public-api.txt` for `Collection` and two for `AsyncCollection`.
+
+## Amendment (2026-12-31): `17 PERSIA_DENIED` (ROADMAP 12.1.7)
+
+`persia-storage` tells a refused credential (`ErrorKind::Denied`: a 401 or a 403 of an object store) from an I/O
+failure. Approved by the owner on 2026-12-31 (part 44):
+
+1. **`ErrorCode::Denied`, number 17, `PERSIA_DENIED`**: the object store refused the database's credentials. `Io` would
+   hide the one storage failure whose remedy the message can name, and `Unauthenticated` is the server's word for its
+   own caller.
+2. **The server answers `INTERNAL`** (SPEC §12.2): the credentials are the node's, not the caller's, so
+   `PERMISSION_DENIED` or `UNAUTHENTICATED` would send the caller after a key that is not wrong.
+3. A storage kind added later maps to `Io` until it has a row: `ErrorKind` is `#[non_exhaustive]`, and a test over its
+   `ALL` fails until then.
+4. Additive: `ErrorCode` is `#[non_exhaustive]`; one line of `crates/persia/public-api.txt`.

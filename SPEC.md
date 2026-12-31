@@ -3978,6 +3978,7 @@ pub trait Storage: Send + Sync {
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>>;
     fn delete(&self, key: &Key) -> Result<()>;
     fn capabilities(&self) -> Capabilities; // conditional_put, strong_list, append
+    fn unsupported_reason(&self, op: Op) -> Cow<'static, str>; // provided: why `op` would be `Unsupported`
 }
 ```
 A **container adapter** implements the local single-file layout (SPEC §4) on top of the filesystem and
@@ -4039,9 +4040,12 @@ names, and no case folding).
 the writer lease, SPEC §11.3; no `Storage` operation returns it yet, and `put_if_absent` reports `AlreadyExists`
 instead), `Transient` (throttling, timeouts, 5xx, and a conditional write that conflicts with one still in flight,
 e.g. S3's 409 `ConditionalRequestConflict`: the operation may succeed if repeated), `Corrupt` (stored bytes violate
-the format, incl. `ShortRead`), `Io` (a local I/O failure), `InvalidInput` (bad key or range) and `Unsupported`
-(missing capability). Only `Transient` is retryable; backends classify their native errors into it, so callers
-never inspect backend-specific errors.
+the format, incl. `ShortRead`), `Io` (an I/O failure), `InvalidInput` (bad key or range), `Unsupported`
+(missing capability; the error carries a reason in the backend's words, which `unsupported_reason` gives without a
+request) and `Denied` (an object store refused the credentials, ROADMAP 12.1.7; a local file's permission error stays
+`Io`). The kinds are `#[non_exhaustive]`: a layer that maps them has a wildcard arm, and a test over `ErrorKind::ALL`.
+Only `Transient` is retryable; backends classify their native errors into it, so callers never inspect
+backend-specific errors.
 
 **Retries.** Backends retry `Transient` errors with a shared policy: at most `max_attempts` attempts (default 5),
 waiting before retry `n` (from 0) a uniformly random duration in `0..=min(max_delay, base_delay·2ⁿ)` ("full
@@ -4198,8 +4202,7 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   412 or a 409, and a 304, which GCS and Azure send, from any provider: the read-back decides) is `AlreadyExists`
   (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with a write in
   flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
-  `Io` (an error of kind `PermissionDenied`, not retried) until ROADMAP 12.1.7 gives them a kind of their own
-  (`Denied`, with `ErrorKind` made `#[non_exhaustive]`); anything else is `Io`. An error's text and causes never
+  `Denied`, not retried (ROADMAP 12.1.7); anything else is `Io`. An error's text and causes never
   hold a response body, a request URL, a header or a credential: a cloud error is described by its operation, its
   key, the HTTP status and, for a request that got no response, the transport cause (connect, timeout, interrupted,
   with the operating system's error kind); the library's error is read to classify it, then dropped. The provider's
@@ -4211,9 +4214,9 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   store can let two writers both see `Created` (§10.4). Without the capability `put_if_absent` is `Unsupported` before
   any request, and so is one the endpoint answers with a 501, which also withdraws the capability for the store's
   life: `capabilities()` says what a caller can count on from then on. A `warn` event (target `persia_cloud`), once per
-  store, names the provider and the option, and the error says only that `put_if_absent` is not supported (a reason
-  on `Unsupported` comes with ROADMAP 12.1.7). Decided, not yet built (ROADMAP 12.1.29): with the option unset on an
-  overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
+  store, names the provider and the option, and so does the reason of the error (`unsupported_reason`, §10.1; ROADMAP
+  12.1.7), which persia-blob's `ConditionalPutUnsupported` carries on. Decided, not yet built (ROADMAP 12.1.29): with
+  the option unset on an overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
   different bytes, then its delete; the capability is claimed when the second create is refused); a read-only open
   never probes, and an explicit setting is never probed. `strong_list`: yes (S3, GCS and Azure list read-after-write).
   `append`: no.
@@ -5122,7 +5125,7 @@ follows the embedded `ErrorCode` (`docs/sdk/c-abi.md`):
 | `InvalidArgument` | `INVALID_ARGUMENT` |
 | `Corrupt` | `DATA_LOSS` |
 | `Unsupported`, `ReadOnly` | `FAILED_PRECONDITION` |
-| `Io` (and `Busy`, `Panic`, which Rust never returns) | `INTERNAL` |
+| `Io`, `Denied` (the node's credentials at its object store, never the caller's) (and `Busy`, `Panic`, which Rust never returns) | `INTERNAL` |
 | `Transient`, `Closed`, `Poisoned` | `UNAVAILABLE` |
 | `Limit` | `RESOURCE_EXHAUSTED` |
 | `Cancelled` | `DEADLINE_EXCEEDED` |
