@@ -154,7 +154,8 @@ The breaking change of `persia-storage` the amendment above put off, approved by
   amended the same day).
 - **`Error::Unsupported` carries a reason**, in the backend's words, and `Storage::unsupported_reason` gives it to a
   caller that sees the capability missing and makes no call, as persia-blob does. It is a provided method, so a backend
-  without anything to say compiles unchanged; every wrapper in the workspace forwards it. The `warn` event stays.
+  without anything to say compiles unchanged; the wrappers of the published crates forward it (some
+  test-only ones do not). The `warn` event stays.
 - **`ErrorKind` is `#[non_exhaustive]`**, so the next kind breaks no one. What that costs, the compile error a mapping
   got for a kind it does not know, a test over `ErrorKind::ALL` gives back.
 

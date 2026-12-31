@@ -9,11 +9,12 @@ use libfuzzer_sys::fuzz_target;
 #[path = "../../crates/persia-cloud/src/error_body.rs"]
 mod error_body;
 
-use error_body::{KNOWN, Missing, code, missing};
+use error_body::{KNOWN, Missing, code, missing, names_an_unknown_code};
 
 fuzz_target!(|text: &str| {
     if let Some(found) = code(text) {
         assert!(KNOWN.contains(&found));
+        assert!(!names_an_unknown_code(text));
         let before = &text[..text.find("<Code>").expect("an element")];
         assert!(text[before.len()..].contains(found));
         // What it says is missing is nothing a caller could take for the object when it is the bucket.
@@ -28,6 +29,10 @@ fuzz_target!(|text: &str| {
         assert_eq!(
             code(&format!("<Error><Code>{text}</Code><Message/></Error>")),
             known
+        );
+        assert_eq!(
+            names_an_unknown_code(&format!("<Error><Code>{text}</Code></Error>")),
+            known.is_none() && !text.trim().is_empty()
         );
     }
 });

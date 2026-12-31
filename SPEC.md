@@ -4149,11 +4149,12 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   provider's answer before the library parses it (ROADMAP 12.1.18): the library fails a whole listing for a name it
   refuses (an empty or `.` segment, a control character) and drops a `/` at a name's end (a console's folder marker).
   Azure's percent-encoded names (`Encoded="true"`, for a character XML cannot hold) are decoded there too. An answer
-  that is not a listing's XML is left as it is, and fails the call. `get_range` checks that the
+  that is not a listing's XML is left as it is, and fails the call; one with a comment or a CDATA section, which no
+  provider writes, is left to the library too. `get_range` checks that the
   store returned exactly the bytes asked for (`ShortRead` otherwise, §10.1; a response that ignores the range is
   `Io`); `delete` of a missing object succeeds. S3 and GCS delete with one request per key, never their bulk calls;
   Azure's library deletes through Blob Batch, which reports a failed key inside a successful response, so a busy
-  provider's failure there is `Io`, not retried (ROADMAP 12.1.17).
+  provider's failure there is `Io`, not retried, and so is a refusal of that one key (ROADMAP 12.1.17).
 - **Threads.** Each store owns one runtime, built, driven and dropped only on its own thread (`persia-cloud-io`, its
   name resolution, and the EKS token file's read (§10.3), on at most 2 threads named `persia-cloud-blocking`). A name
   resolution or a file read blocked in the operating system can outlive a drop on its `persia-cloud-blocking` thread,
@@ -4204,7 +4205,9 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   412 or a 409, and a 304, which GCS and Azure send, from any provider: the read-back decides) is `AlreadyExists`
   (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with a write in
   flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
-  `Denied`, not retried (ROADMAP 12.1.7); anything else is `Io`. An error's text and causes never
+  `Denied`, not retried (ROADMAP 12.1.7), from the endpoints credentials come from too. The status decides, so S3's 403
+  for a missing object, which it gives a caller without `s3:ListBucket`, and for an archived one are `Denied`, and its
+  400 `ExpiredToken` is `Io` (ROADMAP 12.1.37); anything else is `Io`. An error's text and causes never
   hold a response body, a request URL, a header or a credential: a cloud error is described by its operation, its
   key, the HTTP status and, for a request that got no response, the transport cause (connect, timeout, interrupted,
   with the operating system's error kind); the library's error is read to classify it, then dropped. The provider's
@@ -4214,11 +4217,17 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   `NotFound`, an empty listing or a delete's success, as a missing root is locally (§10.1.1). A 404 with the code
   `NoSuchBucket` (S3, GCS) or `ContainerNotFound` (Azure) is one. A 404 to a write or a listing is one too when it has
   no code Persia knows, since neither needs an object; the error then says the bucket may not exist. A read or a delete
-  answered so is a missing object: an endpoint that names no code there (fake-gcs-server) cannot be told apart. A
+  answered without a code is a missing object: an endpoint that names none there (fake-gcs-server) cannot be told apart.
+  Answered with a code Persia does not know, it is `Io`: the server gave a reason, and not that the object is missing. A
   404 with a code about something else (Azure's `ResourceNotFound`, for a request without credentials) is `Io` for
   every call. Two answers have no body to read: a HEAD's (an empty range asks the object's size), and Azure's Blob
   Batch, whose library keeps no code; after a 404 from either, one read of the object's first byte asks for the code. A
   read refused there is `Denied`, so deleting a missing blob on Azure needs the read permission too.
+- **A request given up on** (a timeout, a lost connection) can still reach the provider and be applied later, after its
+  call was retried and returned, and after calls made since. A key that is only ever created conditionally and never
+  deleted is safe: the late create is refused. A key that is overwritten or deleted is not: a late `put` can undo a newer
+  one, and a late create can bring back a deleted object. Seen on the three emulators with a relay that held a request;
+  what the lease and garbage collection need against it is not decided (ROADMAP 12.1.39).
 - **Capabilities.** `conditional_put` for the providers' own endpoints (unless `CloudOptions::conditional_put(false)`).
   With an overridden endpoint a store that ignores `If-None-Match` would let two writers both see `Created`, so it is
   claimed only when `CloudOptions::conditional_put(true)` says the endpoint honours it. That claim is trusted: nothing

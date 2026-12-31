@@ -1,6 +1,6 @@
 //! Listings of a bucket Persia shares with others (ROADMAP 12.1.18; SPEC §10.1, §10.1.2, Objects), against a scripted
 //! server that writes each provider's XML. Invariants: a name that is no key is skipped, whatever it is, and never
-//! fails, hides or repeats a key's; a listing always ends; a page cut off or not XML is still an error.
+//! fails, hides or repeats a key's; no name makes a listing go round for ever; a page cut off or not XML is still an error.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 

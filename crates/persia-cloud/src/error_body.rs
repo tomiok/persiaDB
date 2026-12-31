@@ -84,6 +84,16 @@ pub(crate) fn code(body: &str) -> Option<&'static str> {
     KNOWN.iter().copied().find(|known| *known == text)
 }
 
+/// Whether the body names a code that is not one of [`KNOWN`]: the server gave a reason, and this crate cannot tell
+/// which. Not the same as no code, where a 404 to a read says nothing but that the object is not there.
+pub(crate) fn names_an_unknown_code(body: &str) -> bool {
+    let text = body
+        .split_once("<Code>")
+        .and_then(|(_, rest)| rest.split_once("</Code>"))
+        .map_or("", |(text, _)| text.trim());
+    !text.is_empty() && code(body).is_none()
+}
+
 /// What a 404 with this `code` says does not exist.
 pub(crate) fn missing(code: &str) -> Missing {
     match code {
@@ -138,6 +148,26 @@ mod tests {
             "<Error><Code>Other</Code><Detail><Code>NoSuchBucket</Code></Detail></Error>",
         ] {
             assert_eq!(code(body), None, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_code_that_is_not_known_is_told_from_no_code() {
+        for body in [
+            "<Error><Code>NoSuchAccessPoint</Code></Error>",
+            "<Code> x </Code>",
+        ] {
+            assert!(names_an_unknown_code(body), "{body:?}");
+        }
+        for body in [
+            "",
+            "Not Found\n",
+            "<Error><Code></Code></Error>",
+            "<Error><Code> \n </Code></Error>",
+            "<Error><Code>NoSuchAccessPoint",
+            "<Error><Code> NoSuchKey </Code></Error>",
+        ] {
+            assert!(!names_an_unknown_code(body), "{body:?}");
         }
     }
 

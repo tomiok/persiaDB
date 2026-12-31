@@ -6,6 +6,8 @@
 #   scripts/emulators.sh          start them, make the bucket and the container, run the tests, stop them
 #   scripts/emulators.sh --keep   the same, and leave them running (`just dev-down` stops them)
 #
+# Emulators that ran before (`just dev-up`) are used as they are and left running: stopping them deletes their data.
+#
 # What an emulator cannot show is said in SPEC §10.1.2, "What the emulators show": no real provider is reached here.
 # The credentials are the fixed development values of docker-compose.dev.yml and Azurite's published key, no secrets.
 #
@@ -25,6 +27,11 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+
+if [ -n "$(compose ps --quiet)" ]; then
+    echo "emulators: some run already: they are left running at the end" >&2
+    keep=true
+fi
 
 finish() {
     local status=$?

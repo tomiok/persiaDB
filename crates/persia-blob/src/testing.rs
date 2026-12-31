@@ -191,4 +191,8 @@ impl<S: Storage> Storage for LaggingList<S> {
             ..self.inner.capabilities()
         }
     }
+
+    fn unsupported_reason(&self, op: Op) -> std::borrow::Cow<'static, str> {
+        self.inner.unsupported_reason(op)
+    }
 }

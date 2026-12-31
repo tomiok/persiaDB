@@ -24,6 +24,8 @@ pub(crate) struct Cause {
     status: Option<u16>,
     /// The provider's error code, one of Persia's list ([`error_body::KNOWN`]).
     code: Option<&'static str>,
+    /// Whether the provider gave a code that is not on that list; its text is not kept.
+    unknown_code: bool,
     http: Option<HttpErrorKind>,
     /// The transport's failure in Persia's words, when it came from Persia's HTTP service.
     what: Option<&'static str>,
@@ -37,6 +39,9 @@ impl Cause {
             class: class(err),
             status: status(err),
             code: code(err),
+            unknown_code: retry_error(err)
+                .and_then(RetryError::body)
+                .is_some_and(error_body::names_an_unknown_code),
             http: None,
             what: None,
             io: None,
@@ -160,16 +165,17 @@ pub(crate) fn map(
     if cause.status == Some(404) && cause.code.map(error_body::missing) == Some(Missing::Bucket) {
         return missing_bucket(op, target, cause, bucket, true);
     }
+    // By its status too: the library has a refusal's variant for some requests only, not for an Azure delete nor for
+    // the endpoints credentials come from.
+    if matches!(cause.status, Some(401 | 403)) {
+        return denied(op, target, cause);
+    }
     match err {
         object_store::Error::NotFound { .. } => not_found(op, target, key, cause, bucket),
         // A 409 outside a conditional create: a write conflicting with one in flight (SPEC §10.1.2), retryable.
         object_store::Error::AlreadyExists { .. } => transient(op, target, cause),
         object_store::Error::PermissionDenied { .. }
-        | object_store::Error::Unauthenticated { .. } => Error::Denied {
-            op,
-            target: target.to_owned(),
-            source: Box::new(cause),
-        },
+        | object_store::Error::Unauthenticated { .. } => denied(op, target, cause),
         object_store::Error::NotSupported { .. } | object_store::Error::NotImplemented { .. } => {
             Error::Unsupported {
                 op,
@@ -186,7 +192,10 @@ pub(crate) fn map(
 /// object's absence and a delete for its success.
 fn not_found(op: Op, target: &str, key: Option<&Key>, cause: Cause, bucket: &Bucket) -> Error {
     match (key, cause.code.map(error_body::missing)) {
-        // No code, or one this crate does not know (a HEAD has no body, an emulator another one).
+        // The server named a reason, and not that the object is missing (S3's `NoSuchAccessPoint`): taken for the
+        // object's absence it would make a delete succeed and a database look empty.
+        (Some(_), None) if cause.unknown_code => io_error(op, target, cause),
+        // No code: a HEAD has no body, and an emulator another one.
         (Some(key), None | Some(Missing::Object)) => Error::NotFound { key: key.clone() },
         // A listing of a missing prefix is empty, and a write needs no object: what is missing is the bucket.
         (None, None) => missing_bucket(op, target, cause, bucket, false),
@@ -254,6 +263,14 @@ pub(crate) fn transient(op: Op, target: &str, err: impl StdError + Send + Sync +
         op,
         target: target.to_owned(),
         source: Box::new(err),
+    }
+}
+
+fn denied(op: Op, target: &str, cause: Cause) -> Error {
+    Error::Denied {
+        op,
+        target: target.to_owned(),
+        source: Box::new(cause),
     }
 }
 

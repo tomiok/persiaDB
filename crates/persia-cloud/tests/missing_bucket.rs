@@ -225,13 +225,11 @@ fn the_read_that_asks_for_the_code_can_find_the_object_or_fail_itself() {
 #[test]
 fn a_missing_object_stays_not_found_and_its_delete_succeeds() {
     for provider in &PROVIDERS {
-        // With the provider's code, without a body, with a body that is not the provider's, and with a code Persia
-        // does not know: only a code that says otherwise makes it something else.
+        // With the provider's code, without a body, and with a body that is not the provider's.
         for reply in [
             error(404, provider.no_object),
             bare(404),
             Response::new(404).body("Not Found\n"),
-            error(404, "SomethingNew"),
         ] {
             let (server, store) = scripted(provider.url, vec![reply.clone(); 3]);
             for read in [
@@ -348,6 +346,64 @@ fn a_404_about_something_else_is_io_with_its_code() {
     let err = store.put(&key(), "m".into()).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Io, "{err:?}");
     assert_eq!(cause(&err), "HTTP 404 NoSuchKey [NotFound]");
+}
+
+#[test]
+fn a_404_with_a_code_persia_does_not_know_is_no_missing_object() {
+    // The server gave a reason, such as S3's `NoSuchAccessPoint`. `NotFound` would make the delete succeed and the
+    // read say there is no database.
+    for (i, provider) in PROVIDERS.iter().enumerate() {
+        for (name, call) in [CALLS[0], CALLS[1], CALLS[5]] {
+            // A ranged read that fails asks for the object's size too (a HEAD, then a read for its code), and that
+            // says no more.
+            let unknown = || error(404, "SomethingNew");
+            let script = if name == "get_range" {
+                vec![unknown(), bare(404), unknown()]
+            } else {
+                vec![unknown()]
+            };
+            let requests = script.len();
+            let (server, store) = scripted(provider.url, script);
+            let err = call(&store).unwrap_err();
+            let at = format!("{name} on {}", provider.url);
+            assert_eq!(err.kind(), ErrorKind::Io, "{at}: {err:?}");
+            let class = if (name, i) == ("delete", 2) {
+                "Generic"
+            } else {
+                "NotFound"
+            };
+            assert_eq!(cause(&err), format!("HTTP 404 [{class}]"), "{at}");
+            assert!(!chain(&err).contains("SomethingNew"), "{at}");
+            assert_eq!(server.seen().len(), requests, "{at}: {:?}", server.seen());
+        }
+    }
+    // The same from the read that asks for the code after an Azure batch's 404.
+    let (_server, store) = scripted(
+        "az://acct/cont/apps",
+        vec![batch("404 Not here."), error(404, "SomethingNew")],
+    );
+    let err = store.delete(&key()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Io, "{err:?}");
+}
+
+#[test]
+fn a_refusal_is_denied_for_every_call_and_provider() {
+    for provider in &PROVIDERS {
+        for (name, call) in CALLS {
+            for (status, code) in [
+                (403, "AccessDenied"),
+                (401, "NoAuthenticationInformation"),
+                (403, "SomethingNew"),
+            ] {
+                let (server, store) = scripted(provider.url, vec![error(status, code); 5]);
+                let err = call(&store).unwrap_err();
+                let at = format!("{name} on {}: {status}", provider.url);
+                assert_eq!(err.kind(), ErrorKind::Denied, "{at}: {err:?}");
+                assert!(!chain(&err).contains(LEAK), "{at}: {}", chain(&err));
+                assert_eq!(server.seen().len(), 1, "{at}: not retried");
+            }
+        }
+    }
 }
 
 #[test]

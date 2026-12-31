@@ -136,7 +136,7 @@ fn judged(entry: &Entry, whole: &str) -> Judged {
     Judged::Kept
 }
 
-/// The first element of an entry that holds its name: what is before it, its attributes, its text as written, and what
+/// The one element of an entry that holds its name: what is before it, its attributes, its text as written, and what
 /// is after it.
 struct NameElement<'a> {
     before: &'a str,
@@ -176,6 +176,10 @@ fn name_element<'a>(entry: &Entry, whole: &'a str) -> Option<NameElement<'a>> {
             .strip_prefix("</")?
             .strip_prefix(entry.name)?
             .strip_prefix('>')?;
+        // A second name: which of the two the library takes is not this module's to say.
+        if after.contains(&format!("<{}", entry.name)) {
+            return None;
+        }
         return Some(NameElement {
             before: whole.get(..at)?,
             attributes,
@@ -402,6 +406,18 @@ mod tests {
             "uploads",
         ] {
             assert!(!is_listing(query), "{query}");
+        }
+    }
+
+    #[test]
+    fn an_entry_with_two_names_is_left_as_it_is() {
+        // Judged by the first alone, the second, which is a key, would vanish without an error.
+        for entry in [
+            "<CommonPrefixes><Prefix>a//</Prefix><Prefix>b/</Prefix></CommonPrefixes>",
+            "<Contents><Key>/</Key><Size>1</Size><Key>b</Key></Contents>",
+            "<Blob><Name>/</Name><Name Encoded=\"true\">b</Name></Blob>",
+        ] {
+            assert_eq!(without_foreign_names(entry.as_bytes()), None, "{entry}");
         }
     }
 

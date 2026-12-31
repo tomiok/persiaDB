@@ -14,8 +14,12 @@
 mod conformance;
 
 mod common;
+#[path = "emulators/failures.rs"]
+mod failures;
 #[path = "emulators/gcs_shim.rs"]
 mod gcs_shim;
+#[path = "emulators/relay.rs"]
+mod relay;
 
 use std::error::Error as StdError;
 use std::sync::LazyLock;
@@ -74,10 +78,15 @@ fn gcs_on(endpoint: &str, place: &str) -> CloudStorage {
     open(&format!("gs://{place}"), options)
 }
 
-/// Through the test's own translation of an upload (`gcs_shim`).
-fn gcs_at(place: &str) -> CloudStorage {
+/// The test's own translation of an upload (`gcs_shim`), one for every test.
+fn gcs_shim_endpoint() -> &'static str {
     static SHIM: LazyLock<Server> = LazyLock::new(gcs_shim::start);
-    gcs_on(&SHIM.endpoint, place)
+    &SHIM.endpoint
+}
+
+/// Through `gcs_shim`.
+fn gcs_at(place: &str) -> CloudStorage {
+    gcs_on(gcs_shim_endpoint(), place)
 }
 
 /// A store on each server at `place`.
