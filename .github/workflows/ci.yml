@@ -105,9 +105,10 @@ jobs:
 
   test-windows:
     # ROADMAP 2.3.9: the `cfg(windows)` code of persia-storage (positioned I/O, reserved names, the writer lock,
-    # directory sync) is compiled and tested nowhere else. Only the crates below it, to keep the job short, the
-    # engine's read-only mapping tests (ADR-0017 amended: on Windows `MappedReads` defaults to `Never`), and the
-    # embedded API's process tests.
+    # directory sync) and of persia-server (Ctrl-C; ROADMAP 13.0.21) is compiled and tested nowhere else. Only those
+    # crates and what Windows decides of the others, to keep the job short: the engine's read-only mapping tests
+    # (ADR-0017 amended: on Windows `MappedReads` defaults to `Never`), the embedded API's process tests, the checks
+    # that a database's files were changed from outside, and the blob pack's lock and leases.
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -119,7 +120,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy -p persia-format -p persia-storage --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p persia-format -p persia-storage -p persia-server --all-targets --all-features -- -D warnings
       - run: cargo test -p persia-format -p persia-storage --no-fail-fast
       # The embedded API's real-process tests (ROADMAP 10.1.9, 10.2.3): the Windows writer lock, kills and shutdown.
       - run: cargo test -p persia --test db_process --no-fail-fast
@@ -128,6 +129,13 @@ jobs:
       # maps its pack like its container, not by default on Windows (ROADMAP 10.1.23).
       - run: "cargo test -p persia --lib --no-fail-fast -- internal::documents::tests::"
       - run: cargo test -p persia --test read_paths --no-fail-fast
+      # A file or pack moved, removed, replaced, cut or grown under an open Db (SPEC §4.5.3, §9.3; ROADMAP 13.0.26).
+      - run: cargo test -p persia-engine --test database_changed_outside --no-fail-fast
+      - run: cargo test -p persia --features test-hooks --test changed_outside --no-fail-fast
+      # The pack's writer lock and the reader leases (ROADMAP 13.7.5).
+      - run: cargo test -p persia-blob --test lease_format --test lease_scan --test pack_writer --test pack_store --no-fail-fast
+      # The server (ROADMAP 13.0.21) but its system tests, which need Linux.
+      - run: cargo test -p persia-server --lib --test cli --test grpc --no-fail-fast
 
   msrv:
     # ROADMAP 10.5.10, ADR-0075: the workspace builds with its declared MSRV (`rust-version` in Cargo.toml, stated in

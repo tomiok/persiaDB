@@ -106,14 +106,14 @@ fn the_close_reports_a_file_that_is_away() {
     }
 }
 
-/// Removed, replaced by another database, and with the directory renamed. Unix only: Windows may refuse to remove or
-/// rename what is open.
-#[cfg(unix)]
+/// Removed, replaced by another database, and with the directory renamed. The directory on Unix only: Windows does not
+/// rename a directory while a file in it is open.
 #[test]
 fn a_file_removed_or_replaced_or_in_a_renamed_directory() {
     type Change = fn(&Path);
-    let changes: [Change; 4] = [
+    let changes: &[Change] = &[
         // The path's directory is a file now: the path names nothing, though no "no such file" says so.
+        #[cfg(unix)]
         |path| {
             let dir = path.parent().unwrap();
             std::fs::rename(dir, dir.with_file_name("renamed")).unwrap();
@@ -125,6 +125,7 @@ fn a_file_removed_or_replaced_or_in_a_renamed_directory() {
             Db::open(&other).unwrap().close().unwrap();
             std::fs::rename(&other, path).unwrap();
         },
+        #[cfg(unix)]
         |path| {
             let dir = path.parent().unwrap();
             std::fs::rename(dir, dir.with_file_name("renamed")).unwrap();
@@ -148,8 +149,8 @@ fn a_file_removed_or_replaced_or_in_a_renamed_directory() {
     }
 }
 
-/// Cut by its last byte. Unix only: whether Windows lets a file be cut under an open database is not known.
-#[cfg(unix)]
+/// Cut by its last byte. On Windows too: a database that writes does not map its file, and Windows refuses to cut a
+/// mapped one.
 #[test]
 fn a_cut_file_is_corrupt_and_not_written() {
     let dir = tempfile::tempdir().unwrap();
@@ -165,8 +166,7 @@ fn a_cut_file_is_corrupt_and_not_written() {
 }
 
 /// The close answers for the file as it is: when the file, back since, is then cut, it says that and not the refusal that is
-/// over, whether or not a round ran between. Unix only, as above.
-#[cfg(unix)]
+/// over, whether or not a round ran between.
 #[test]
 fn the_close_reports_the_change_that_is_there() {
     for round_between in [true, false] {
@@ -190,8 +190,7 @@ fn the_close_reports_the_change_that_is_there() {
 }
 
 /// A file that grew by a byte and lost it again: the refused round is over like one of a moved file, though its code is
-/// `Corrupt`, and the close is clean. Unix only, as above.
-#[cfg(unix)]
+/// `Corrupt`, and the close is clean.
 #[test]
 fn a_length_that_is_right_again_is_forgotten() {
     for round_between in [true, false] {
@@ -219,7 +218,7 @@ fn a_length_that_is_right_again_is_forgotten() {
 
 /// The database never stored a blob, so the first one would create the pack: not beside a file that is not the
 /// database's any more, where it would keep the next open from its own. Nothing is created, the refusal poisons
-/// nothing, and the blob is taken once the file is back. Unix only, as above.
+/// nothing, and the blob is taken once the file is back. Unix only: each change renames the directory.
 #[cfg(unix)]
 #[test]
 fn the_first_blob_creates_no_pack_beside_another_file() {
@@ -289,11 +288,13 @@ fn the_first_blob_creates_no_pack_beside_another_file() {
 }
 
 /// The bytes of a blob, during which the test does something to the files.
+#[cfg(unix)]
 struct Meanwhile<'a> {
     then: Option<Box<dyn FnOnce() + 'a>>,
     bytes: &'static [u8],
 }
 
+#[cfg(unix)]
 impl std::io::Read for Meanwhile<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if let Some(then) = self.then.take() {
@@ -304,7 +305,7 @@ impl std::io::Read for Meanwhile<'_> {
 }
 
 /// The directory of the database is replaced while the first blob is read, however long that takes: the blob is
-/// refused, and there is no pack beside the database that took the place. Unix only, as above.
+/// refused, and there is no pack beside the database that took the place. Unix only: it renames the directory.
 #[cfg(unix)]
 #[test]
 fn a_file_replaced_while_the_first_blob_is_read() {
