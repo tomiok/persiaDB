@@ -651,7 +651,7 @@ mod tests {
         let config = ProptestConfig {
             rng_seed: RngSeed::Fixed(0x1300_3500_0001),
             failure_persistence: None,
-            cases: if cfg!(miri) { 4 } else { 2_000 },
+            cases: 2_000,
             ..ProptestConfig::default()
         };
         let schema = schema();
