@@ -34,6 +34,10 @@ macro_rules! storage_conformance {
         $crate::storage_conformance!($make, cases = $crate::conformance::MODEL_CASES);
     };
     ($make:expr, cases = $cases:expr) => {
+        $crate::storage_conformance!($make, cases = $cases, keys = $crate::conformance::model_ops());
+    };
+    // `keys = model_ops_of_one_depth()`: a backend that cannot list `a/b` once `a` exists (MinIO, SPEC §10.1.2).
+    ($make:expr, cases = $cases:expr, keys = $ops:expr) => {
         $crate::storage_conformance!(@tests $make;
             missing_objects_are_not_found,
             put_then_get_round_trips,
@@ -52,7 +56,7 @@ macro_rules! storage_conformance {
         proptest::proptest! {
             #![proptest_config(proptest::prelude::ProptestConfig::with_cases($cases))]
             #[test]
-            fn operations_match_a_model(ops in $crate::conformance::model_ops()) {
+            fn operations_match_a_model(ops in $ops) {
                 $crate::conformance::check_against_model(&$make, &ops)?;
             }
         }
@@ -509,4 +513,17 @@ pub fn check_against_model(s: &dyn Storage, ops: &[ModelOp]) -> Result<(), TestC
 /// Random operation sequences for [`check_against_model`].
 pub fn model_ops() -> impl Strategy<Value = Vec<ModelOp>> {
     prop::collection::vec(model_op(), 0..40)
+}
+
+/// [`model_ops`] on keys of two segments only, so no key is the directory part of another.
+pub fn model_ops_of_one_depth() -> impl Strategy<Value = Vec<ModelOp>> {
+    let two_segments = |op: &ModelOp| match op {
+        ModelOp::Put(k, _)
+        | ModelOp::PutIfAbsent(k, _)
+        | ModelOp::Delete(k)
+        | ModelOp::Get(k)
+        | ModelOp::GetRange(k, _, _) => k.as_str().contains('/'),
+        ModelOp::List(_) => true,
+    };
+    prop::collection::vec(model_op().prop_filter("two segments", two_segments), 0..40)
 }

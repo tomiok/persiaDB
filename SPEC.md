@@ -4239,6 +4239,19 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   metadata endpoint from the environment) with user information, a query or a fragment fails the open. Credentials are
   not wiped from memory: the provider library keeps its own copies.
 - **What a store reads from its machine** is §10.3's.
+- **What the emulators show** (ROADMAP 12.2.4). CI runs the conformance suite of §10.1 against MinIO, Azurite and
+  fake-gcs-server on every pull request, with listings over their real continuation tokens, their missing buckets and
+  names that are no keys. MinIO and Azurite honour the conditional create Persia sends (`If-None-Match: *`): of the
+  writers of one key, one wins. Three limits are the servers' own:
+  - MinIO does not list a key under another key's name (`a/b` while `a` exists), against §10.1's flat namespace,
+    though it reads it. No key of the remote layout (§10.4) is under another, so nothing Persia writes is hidden.
+  - fake-gcs-server takes no upload of GCS's XML API, which Persia sends. The tests translate an upload to its JSON
+    API, so they show what Persia makes of the answers, not that GCS honours `x-goog-if-generation-match: 0`.
+  - It names no code for a missing bucket.
+
+  **Unverified, since only a real provider shows it** (ROADMAP 12.2.5): GCS honouring that header; S3's 409
+  `ConditionalRequestConflict`; the providers' own answers for a missing bucket, Azure's batch included; when they close
+  an idle connection; workload and managed identity.
 - **Decided, not yet built**: the AWS shared config and credentials files (ROADMAP 12.1.8).
 
 ### 10.2 URL schemes

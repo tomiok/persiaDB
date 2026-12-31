@@ -564,6 +564,23 @@ jobs:
     #  - run: cargo clippy --manifest-path benches/compare/Cargo.toml --workspace --all-targets -- -D warnings
     #  - run: cargo test --manifest-path benches/compare/Cargo.toml --workspace
 
+  emulators:
+    # persia-cloud against real servers (ROADMAP 12.2.4): the Storage conformance suite and the missing-bucket and
+    # listing tests on MinIO, fake-gcs-server and Azurite, the images of docker-compose.dev.yml by digest. Linux only:
+    # the runners' Docker runs Linux images. No credential and no real provider. `just integration` runs the same line.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash scripts/emulators.sh
+
   miri:
     # ROADMAP 0.2.5, 0.6.6: UB detection for persia-format and the pure parsers of persia-engine (`just miri` lists
     # them and why the rest is left out).

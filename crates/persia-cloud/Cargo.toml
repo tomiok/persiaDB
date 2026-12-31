@@ -24,6 +24,9 @@ tracing.workspace = true
 [features]
 # Extended property tests: gate them with #[cfg(feature = "slow")]; nightly CI runs them.
 slow = []
+# The tests against the emulators of docker-compose.dev.yml (tests/emulators.rs, ROADMAP 12.2.4): `just integration` and
+# CI's `emulators` job start them and turn this on. A feature, not `#[ignore]`: without it the target holds no test.
+emulators = []
 
 [dev-dependencies]
 proptest.workspace = true

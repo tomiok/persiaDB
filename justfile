@@ -323,9 +323,9 @@ bench package="persia-engine":
 coverage:
     cargo llvm-cov --workspace --html
 
-# Cloud-emulator integration tests: MinIO, fake-gcs-server, Azurite (ROADMAP 12.2.4)
+# The cloud backends against MinIO, fake-gcs-server and Azurite (ROADMAP 12.2.4; needs Docker; not in `check`)
 integration:
-    @echo "not implemented yet: emulator integration tests land with M12 (ROADMAP 12.2.4)"; exit 1
+    bash scripts/emulators.sh
 
 # Build the image of persia-server from the Dockerfile and test it: non-root on a read-only root filesystem, a
 # probe, a call with a key and one without, SIGTERM (scripts/image.sh; needs Docker and the network; not in `check`;
