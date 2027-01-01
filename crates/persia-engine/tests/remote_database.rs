@@ -642,22 +642,31 @@ fn an_idle_refresh_only_lists_and_a_replaced_manifest_is_seen() {
     m.publish(1);
     let store = Hooked::over(&m);
     let reader = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap();
-    store.on("", || panic!("an idle refresh read an object"));
-    assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
-    store.hooks.lock().unwrap().clear();
+    let idle = || {
+        store.on("", || panic!("an idle refresh read an object"));
+        assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
+        store.hooks.lock().unwrap().clear();
+    };
+    idle();
+    // Also after a refresh that took a commit.
+    m.put("b", "two");
+    m.flush(1);
+    reader.refresh().unwrap();
+    idle();
 
     clock.advance(Duration::from_secs(1));
     let newest = manifest_key(m.remote.seq());
     // The same bytes again: read, and nothing new.
     m.store.put(&newest, m.store.get(&newest).unwrap()).unwrap();
     assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
-    let empty = Manifest::empty()
-        .apply(&ManifestDiff {
+    let mut empty = Manifest::empty();
+    while empty.seq() < m.remote.seq() {
+        let diff = ManifestDiff {
             fence_token: Some(1),
             ..ManifestDiff::default()
-        })
-        .unwrap();
-    assert_eq!(empty.seq(), m.remote.seq());
+        };
+        empty = empty.apply(&diff).unwrap();
+    }
     m.store
         .put(&newest, empty.encode().unwrap().into())
         .unwrap();
