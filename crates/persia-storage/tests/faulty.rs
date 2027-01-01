@@ -415,3 +415,32 @@ fn scripted_faults_take_precedence_over_random_ones() {
     }));
     assert_eq!(s.get(&key("k")).unwrap_err().kind(), ErrorKind::NotFound);
 }
+
+/// SPEC §10.1: a compare-and-swap whose answer was lost was made, and its repeat finds the caller's own bytes.
+#[test]
+fn a_swap_whose_answer_is_lost_was_made_and_is_recognized() {
+    let s = faulty(1);
+    let k = key("LEASE");
+    s.put(&k, Bytes::from_static(b"one")).unwrap();
+    let (_, first) = s.get_versioned(&k).unwrap();
+    s.inject(Trigger::Nth(Op::PutIfVersion, 1), Fault::ResponseLost);
+    s.inject(Trigger::Nth(Op::GetVersioned, 2), Fault::Io);
+    let swap = |data: &'static [u8]| s.put_if_version(&k, Bytes::from_static(data), &first);
+    assert_eq!(swap(b"two").unwrap_err().kind(), ErrorKind::Transient);
+    assert_eq!(s.get(&k).unwrap(), "two");
+    let second = swap(b"two").unwrap();
+    assert_eq!(swap(b"three").unwrap_err().kind(), ErrorKind::Conflict);
+    assert_eq!(s.get_versioned(&k).unwrap_err().kind(), ErrorKind::Io);
+    assert_eq!(s.get_versioned(&k).unwrap().1, second);
+    // It is atomic: never torn, and never acknowledged without a version.
+    assert!(!Fault::TornPut.applies_to(Op::PutIfVersion));
+    assert!(!Fault::DroppedPut.applies_to(Op::PutIfVersion));
+    s.inject(Trigger::Nth(Op::PutIfVersion, 4), Fault::CrashAfter);
+    assert!(
+        s.put_if_version(&k, Bytes::from_static(b"four"), &second)
+            .is_err()
+    );
+    assert!(s.is_crashed());
+    assert_eq!(s.inner().get(&k).unwrap(), "four");
+    assert_eq!(s.pending(), []);
+}

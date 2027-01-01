@@ -5,6 +5,7 @@
 
 use core::ops::Range;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::SystemTime;
 
@@ -13,7 +14,7 @@ use persia_format::ByteSource;
 
 use crate::error::{Error, Result};
 use crate::key::{Key, KeyPrefix};
-use crate::meta::{Capabilities, ObjectMeta, PutOutcome};
+use crate::meta::{Capabilities, ObjectMeta, ObjectVersion, PutOutcome};
 use crate::retry::{Clock, SystemClock};
 use crate::storage::{Storage, check_range, range_source};
 
@@ -39,6 +40,8 @@ use crate::storage::{Storage, check_range, range_source};
 pub struct MemoryStorage {
     objects: RwLock<BTreeMap<Key, Object>>,
     clock: Arc<dyn Clock>,
+    /// The version of the next object written: every write has one of its own.
+    next_version: AtomicU64,
 }
 
 /// An object's bytes and when they were written.
@@ -46,6 +49,13 @@ pub struct MemoryStorage {
 struct Object {
     data: Bytes,
     written: SystemTime,
+    version: u64,
+}
+
+impl Object {
+    fn version(&self) -> ObjectVersion {
+        ObjectVersion::new(self.version.to_string())
+    }
 }
 
 impl Default for MemoryStorage {
@@ -73,6 +83,7 @@ impl MemoryStorage {
         Self {
             objects: RwLock::default(),
             clock,
+            next_version: AtomicU64::new(1),
         }
     }
 
@@ -80,6 +91,7 @@ impl MemoryStorage {
         Object {
             data,
             written: self.clock.now(),
+            version: self.next_version.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -142,6 +154,34 @@ impl Storage for MemoryStorage {
         }
     }
 
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.read()
+            .get(key)
+            .map(|object| (object.data.clone(), object.version()))
+            .ok_or_else(|| Error::NotFound { key: key.clone() })
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        let mut objects = self.write();
+        match objects.get(key) {
+            None => Err(Error::NotFound { key: key.clone() }),
+            Some(existing) if existing.version() == *expected => {
+                let object = self.object(data);
+                let version = object.version();
+                objects.insert(key.clone(), object);
+                Ok(version)
+            }
+            // SPEC §10.1: this caller's own earlier attempt.
+            Some(existing) if existing.data == data => Ok(existing.version()),
+            Some(_) => Err(Error::Conflict { key: key.clone() }),
+        }
+    }
+
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
         // `Key`'s order is its string's byte order, so the map iterates sorted by key bytes.
         Ok(self
@@ -167,6 +207,7 @@ impl Storage for MemoryStorage {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_put: true,
+            compare_and_swap: true,
             strong_list: true,
             append: false,
         }

@@ -51,7 +51,12 @@ fn answer(request: &Request) -> std::io::Result<Response> {
         encoded(bucket),
         encoded(name)
     );
-    send("POST", &target, &[], &request.body)
+    let answer = send("POST", &target, &[], &request.body)?;
+    // GCS's XML API names the new object's generation in a header; the JSON API does in the body.
+    Ok(match generation(&answer.body) {
+        Some(generation) => answer.header("x-goog-generation", &generation),
+        None => answer,
+    })
 }
 
 /// `text` percent-encoded, every byte that is not a letter or a digit.
@@ -65,6 +70,15 @@ fn encoded(text: &str) -> String {
         }
     }
     out
+}
+
+/// The `"generation": "<digits>"` of an object resource.
+fn generation(body: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(body).ok()?;
+    let (_, rest) = text.split_once("\"generation\"")?;
+    let digits = rest.trim_start_matches([':', ' ', '"']);
+    let (digits, _) = digits.split_once(|c: char| !c.is_ascii_digit())?;
+    (!digits.is_empty()).then(|| digits.to_owned())
 }
 
 /// One request on a connection of its own, and its answer.

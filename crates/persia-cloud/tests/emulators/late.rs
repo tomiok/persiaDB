@@ -1,6 +1,6 @@
 //! Requests a client gave up on that reach the server later (ADR-0081; ROADMAP 12.1.39; SPEC §10.1.2, "A request given
 //! up on"). The first four tests show what each server does with one, and so why the remote protocol may not rely on a
-//! call's answer alone: they pin the hazard, not a behaviour Persia wants. The last one shows what stops it.
+//! call's answer alone: they pin the hazard, not a behaviour Persia wants. The last two show what stops it.
 
 use std::time::Duration;
 
@@ -119,5 +119,25 @@ fn a_late_create_is_refused_once_its_key_is_taken() {
             assert!([409, 412].contains(&status), "{name}: {status}");
             assert_eq!(late.server.get(&key("k")).unwrap(), kept, "{name}");
         }
+    });
+}
+
+#[test]
+fn a_late_swap_is_refused() {
+    // ADR-0081, rule 1: why the lease changes only by a compare-and-swap. A plain put would undo the newer one (the
+    // first test).
+    on_each_server(|name| {
+        let late = late(name, RetryPolicy::NONE);
+        late.server.put(&key("LEASE"), "one".into()).unwrap();
+        let (_, first) = late.server.get_versioned(&key("LEASE")).unwrap();
+        let mine = late
+            .through
+            .put_if_version(&key("LEASE"), "two".into(), &first);
+        assert_eq!(mine.unwrap_err().kind(), ErrorKind::Transient, "{name}");
+        late.server
+            .put_if_version(&key("LEASE"), "theirs".into(), &first)
+            .unwrap();
+        assert_eq!(late.held.deliver(name), 412, "{name}");
+        assert_eq!(late.server.get(&key("LEASE")).unwrap(), "theirs", "{name}");
     });
 }

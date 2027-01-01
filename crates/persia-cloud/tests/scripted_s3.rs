@@ -17,7 +17,7 @@ mod common;
 use bytes::Bytes;
 use persia_cloud::{CloudOptions, CloudStorage, Environment, Proxy};
 use persia_storage::retry::{ManualClock, RetryPolicy};
-use persia_storage::{CloudUrl, Error, ErrorKind, Key, Op, PutOutcome, Storage};
+use persia_storage::{CloudUrl, Error, ErrorKind, Key, ObjectVersion, Op, PutOutcome, Storage};
 
 /// A request as the server read it.
 #[derive(Debug, Clone)]
@@ -801,4 +801,144 @@ fn a_providers_own_endpoint_with_conditional_put_off_refuses_put_if_absent_witho
             "{url}: the proxy saw nothing"
         );
     }
+}
+
+/// A store on `server` that claims conditional writes, and the version its first read names.
+fn read_version(server: &Server, url: &str) -> (CloudStorage, ObjectVersion) {
+    let store = server.store_at(url, CloudOptions::new().conditional_put(true));
+    let (data, version) = store.get_versioned(&key()).unwrap();
+    assert_eq!(data, "one");
+    (store, version)
+}
+
+const GENERATION: &str = "x-goog-generation: 41\r\n";
+
+#[test]
+fn the_conditional_update_names_the_version_each_provider_compares() {
+    // SPEC §11.3: `If-Match` with the ETag, and GCS's generation.
+    for (url, header, value) in [
+        ("s3://bucket/apps", "if-match", "\"e1\""),
+        ("az://acct/cont/apps", "if-match", "\"e1\""),
+        ("gs://bucket/apps", "x-goog-if-generation-match", "41"),
+    ] {
+        let server = Server::start(vec![
+            response_with(200, GENERATION, "one"),
+            response_with(200, "x-goog-generation: 42\r\n", ""),
+        ]);
+        let (store, version) = read_version(&server, url);
+        let next = store
+            .put_if_version(&key(), "two".into(), &version)
+            .unwrap();
+        let wanted = if url.starts_with("gs") {
+            "42"
+        } else {
+            "\"e1\""
+        };
+        assert_eq!(next.as_str(), wanted, "{url}");
+        let seen = server.seen();
+        assert_eq!(seen.len(), 2, "{url}: {seen:?}");
+        assert_eq!(seen[1].method, "PUT", "{url}");
+        assert_eq!(seen[1].header(header), Some(value), "{url}: {seen:?}");
+    }
+}
+
+#[test]
+fn a_gcs_update_whose_answer_names_no_generation_is_read_back() {
+    // Its ETag is no version there: an update naming it would lose every time, and the lease with it.
+    let server = Server::start(vec![
+        response_with(200, GENERATION, "one"),
+        response(200, ""),
+        response_with(200, "x-goog-generation: 42\r\n", "two"),
+    ]);
+    let (store, version) = read_version(&server, "gs://bucket/apps");
+    let next = store
+        .put_if_version(&key(), "two".into(), &version)
+        .unwrap();
+    assert_eq!(next.as_str(), "42");
+    // A read that names none either has no version to give.
+    let server = Server::start(vec![response(200, "one")]);
+    let store = server.store_at(
+        "gs://bucket/apps",
+        CloudOptions::new().conditional_put(true),
+    );
+    let err = store.get_versioned(&key()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Io, "{err:?}");
+}
+
+#[test]
+fn a_lost_answer_to_an_update_is_resolved_by_the_bytes_found() {
+    // SPEC §10.1: the first attempt was applied and its answer lost; the retry finds another version.
+    for (found, wins) in [("two", true), ("theirs", false)] {
+        let server = Server::start(vec![
+            response(200, "one"),
+            response(503, ""),
+            response(412, ""),
+            response(200, found).replace("\"e1\"", "\"e2\""),
+        ]);
+        let (store, version) = read_version(&server, "s3://bucket/apps");
+        let swapped = store.put_if_version(&key(), "two".into(), &version);
+        if wins {
+            assert_eq!(swapped.unwrap().as_str(), "\"e2\"");
+        } else {
+            assert_eq!(swapped.unwrap_err().kind(), ErrorKind::Conflict);
+        }
+        assert_eq!(server.seen().len(), 4);
+    }
+}
+
+#[test]
+fn an_update_refused_while_the_version_stands_is_repeated() {
+    // S3's 409 ConditionalRequestConflict: a write in flight, which then failed. Nobody won, so nobody lost.
+    for status in [409, 412] {
+        let server = Server::start(vec![
+            response(200, "one"),
+            response(status, ""),
+            response(200, "one"),
+            response(200, "").replace("\"e1\"", "\"e2\""),
+        ]);
+        let (store, version) = read_version(&server, "s3://bucket/apps");
+        let next = store
+            .put_if_version(&key(), "two".into(), &version)
+            .unwrap();
+        assert_eq!(next.as_str(), "\"e2\"", "{status}");
+        assert_eq!(server.seen().len(), 4, "{status}");
+    }
+}
+
+#[test]
+fn a_501_to_a_conditional_update_withdraws_that_capability_alone() {
+    let server = Server::start(vec![response(200, "one"), response(501, "")]);
+    let (store, version) = read_version(&server, "s3://bucket/apps");
+    let err = store
+        .put_if_version(&key(), "two".into(), &version)
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
+    assert_eq!(
+        store.unsupported_reason(Op::PutIfVersion),
+        "S3: the endpoint answered 501 (not implemented) to a conditional update (CloudOptions::conditional_put)"
+    );
+    let capabilities = store.capabilities();
+    assert!(capabilities.conditional_put && !capabilities.compare_and_swap);
+    assert_eq!(
+        store.get_versioned(&key()).unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(server.seen().len(), 2, "refused before any request");
+}
+
+#[test]
+fn an_overridden_endpoint_claims_no_compare_and_swap_by_default() {
+    let server = Server::start(vec![]);
+    let store = server.store(CloudOptions::new());
+    assert!(!store.capabilities().compare_and_swap);
+    let version = ObjectVersion::new("\"e1\"");
+    for err in [
+        store.get_versioned(&key()).unwrap_err(),
+        store
+            .put_if_version(&key(), "two".into(), &version)
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
+    }
+    assert!(server.seen().is_empty());
 }

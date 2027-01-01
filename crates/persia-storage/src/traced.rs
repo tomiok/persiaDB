@@ -17,15 +17,15 @@ use persia_format::ByteSource;
 
 use crate::error::{Error, Op, Result};
 use crate::key::{Key, KeyPrefix};
-use crate::meta::{Capabilities, ObjectMeta, PutOutcome};
+use crate::meta::{Capabilities, ObjectMeta, ObjectVersion, PutOutcome};
 use crate::retry::{Clock, SystemClock, millis};
 use crate::storage::Storage;
 
 /// A [`Storage`] that forwards every call, and the capabilities, unchanged to `inner` and states each call as one
 /// `debug` event (target `persia_storage::traced`, message `storage request`; SPEC §10.1 "Tracing").
 ///
-/// The event's fields: `op` (`get`, `get_range`, `put`, `put_if_absent`, `list`, `delete`); `key`, or `prefix` for a
-/// `list`; `range_start` and `range_end` for a `get_range`; on success `bytes` (read or written) or `objects` (listed);
+/// The event's fields: `op` (`get`, `get_range`, `put`, `put_if_absent`, `get_versioned`, `put_if_version`, `list`,
+/// `delete`); `key`, or `prefix` for a `list`; `range_start` and `range_end` for a `get_range`; on success `bytes` (read or written) or `objects` (listed);
 /// `outcome`, which is `ok` (`created` or `already_exists` for a `put_if_absent`) or the error's
 /// [`ErrorKind`](crate::ErrorKind); on failure `error`, the error's top-level message without its causes; and
 /// `elapsed_ms`, the time the call took on the wrapper's clock, read only while something listens to `debug`
@@ -207,6 +207,30 @@ impl<S: Storage> Storage for TracedStorage<S> {
             Ok(PutOutcome::AlreadyExists) => call.outcome = Outcome::Ok("already_exists"),
             Err(_) => {}
         }
+        self.report(start, &call);
+        result
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        let start = self.start();
+        let result = self.inner.get_versioned(key);
+        let mut call = Call::new(Op::GetVersioned, Subject::Key(key), &result);
+        call.bytes = result.as_ref().ok().and_then(|(data, _)| len(data.len()));
+        self.report(start, &call);
+        result
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        let size = len(data.len());
+        let start = self.start();
+        let result = self.inner.put_if_version(key, data, expected);
+        let mut call = Call::new(Op::PutIfVersion, Subject::Key(key), &result);
+        call.bytes = result.is_ok().then_some(size).flatten();
         self.report(start, &call);
         result
     }
@@ -402,8 +426,8 @@ mod tests {
     use crate::faulty::{Fault, FaultyStorage, Trigger};
     use crate::retry::{Clock, ManualClock};
     use crate::{
-        ByteSource, Capabilities, Error, Key, KeyPrefix, MemoryStorage, ObjectMeta, Op, PutOutcome,
-        Result, Storage,
+        ByteSource, Capabilities, Error, Key, KeyPrefix, MemoryStorage, ObjectMeta, ObjectVersion,
+        Op, PutOutcome, Result, Storage,
     };
 
     fn key(s: &str) -> Key {
@@ -452,6 +476,21 @@ mod tests {
         let (out, events) = capture(|| traced.put_if_absent(&other, Bytes::from_static(b"xyz")));
         assert_eq!(out.unwrap(), PutOutcome::AlreadyExists);
         one(events, "put_if_absent", "already_exists", &["key"]);
+
+        let lease = key("LEASE");
+        traced.put(&lease, "abc".into()).unwrap();
+        let (out, events) = capture(|| traced.get_versioned(&lease));
+        let (found, version) = out.unwrap();
+        assert_eq!(found, "abc");
+        let e = one(events, "get_versioned", "ok", &["key", "bytes"]);
+        assert_eq!(e.field("bytes"), Some("3"));
+        let (out, events) = capture(|| traced.put_if_version(&lease, "abcd".into(), &version));
+        out.unwrap();
+        let e = one(events, "put_if_version", "ok", &["key", "bytes"]);
+        assert_eq!(e.field("bytes"), Some("4"));
+        let (out, events) = capture(|| traced.put_if_version(&lease, "late".into(), &version));
+        out.unwrap_err();
+        one(events, "put_if_version", "Conflict", &["key", "error"]);
 
         let (out, events) = capture(|| traced.get(&k));
         assert_eq!(out.unwrap(), data);
@@ -602,6 +641,12 @@ mod tests {
         fn put_if_absent(&self, _: &Key, _: Bytes) -> Result<PutOutcome> {
             Err(leak(Op::PutIfAbsent))
         }
+        fn get_versioned(&self, _: &Key) -> Result<(Bytes, ObjectVersion)> {
+            Err(leak(Op::GetVersioned))
+        }
+        fn put_if_version(&self, _: &Key, _: Bytes, _: &ObjectVersion) -> Result<ObjectVersion> {
+            Err(leak(Op::PutIfVersion))
+        }
         fn list(&self, _: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
             Err(leak(Op::List))
         }
@@ -611,6 +656,7 @@ mod tests {
         fn capabilities(&self) -> Capabilities {
             Capabilities {
                 conditional_put: true,
+                compare_and_swap: false,
                 strong_list: false,
                 append: true,
             }
@@ -628,11 +674,15 @@ mod tests {
                 traced.get(&k).unwrap_err(),
                 traced.put(&k, Bytes::new()).unwrap_err(),
                 traced.put_if_absent(&k, Bytes::new()).unwrap_err(),
+                traced.get_versioned(&k).unwrap_err(),
+                traced
+                    .put_if_version(&k, Bytes::new(), &ObjectVersion::new("1"))
+                    .unwrap_err(),
                 traced.list(&prefix).unwrap_err(),
                 traced.delete(&k).unwrap_err(),
             ]
         });
-        assert_eq!(events.len(), 6, "{events:?}");
+        assert_eq!(events.len(), 8, "{events:?}");
         for (event, err) in events.iter().zip(&errors) {
             assert_eq!(event.field("outcome"), Some("Transient"));
             assert_eq!(event.field("error"), Some(err.to_string().as_str()));

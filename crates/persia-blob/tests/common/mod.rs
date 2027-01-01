@@ -125,6 +125,7 @@ impl<S: Storage> Storage for NoConditionalPut<S> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_put: false,
+            compare_and_swap: false,
             ..self.0.capabilities()
         }
     }
@@ -348,6 +349,7 @@ impl<S: Storage> Storage for Scripted<S> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_put: true,
+            compare_and_swap: false,
             ..self.inner.capabilities()
         }
     }

@@ -17,13 +17,14 @@ use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::{
     ClientOptions, ObjectStore, ObjectStoreExt, PutMode, PutOptions, PutPayload, RetryConfig,
-    StaticCredentialProvider,
+    StaticCredentialProvider, UpdateVersion,
 };
 
 use persia_storage::retry::{Clock, Jitter, RetryPolicy};
 use persia_storage::{
     ByteSource, Capabilities, CloudProvider, CloudUrl, Error, ErrorKind, InvalidKey, Key,
-    KeyDefect, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage, check_range, range_source,
+    KeyDefect, KeyPrefix, ObjectMeta, ObjectVersion, Op, PutOutcome, Result, Storage, check_range,
+    range_source,
 };
 
 use crate::chain::{AzurePlan, GCS_BASE_URL, GcsPlan, METADATA_HOSTS, Refusal, S3Plan};
@@ -98,11 +99,19 @@ pub struct CloudStorage {
     /// The `conditional_put` capability: what the options claim, until the endpoint answers a conditional create
     /// with a 501 (SPEC §10.1.2, Capabilities).
     conditional_put: AtomicBool,
+    /// The `compare_and_swap` capability: claimed with `conditional_put`, and withdrawn by a 501 to a conditional
+    /// update.
+    compare_and_swap: AtomicBool,
     /// Why the options claim no conditional create, for the warning; `None` when they claim it, so a capability
     /// found withdrawn was withdrawn by a 501 (one flag, so no thread can see a reason that disagrees with it).
     unclaimed: Option<&'static str>,
+    /// Whether a conditional update names a generation (GCS) and not an `ETag` (S3, Azure, and the in-memory stand-in
+    /// for any provider).
+    generations: bool,
     /// Whether the refusal's warning was given: once per store, not once per call.
     warned: AtomicBool,
+    /// The same for a compare-and-swap.
+    warned_swap: AtomicBool,
     retry: RetryPolicy,
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
@@ -166,7 +175,9 @@ impl CloudStorage {
             proxy: proxy.clone(),
         };
         let store = build(url, &options, &plan, Connector::new(&options, proxy))?;
-        Self::with_store(url, options, store, shown)
+        let mut store = Self::with_store(url, options, store, shown)?;
+        store.generations = url.provider() == CloudProvider::Gcs;
+        Ok(store)
     }
 
     /// The same store over an in-memory stand-in for the provider: every path of this crate but the HTTP requests
@@ -203,6 +214,7 @@ impl CloudStorage {
                 },
             },
             conditional_put: AtomicBool::new(options.claims_conditional_put()),
+            compare_and_swap: AtomicBool::new(options.claims_conditional_put()),
             unclaimed: if options.claims_conditional_put() {
                 None
             } else if options.conditional_put == Some(false) {
@@ -212,7 +224,9 @@ impl CloudStorage {
                     "an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so",
                 )
             },
+            generations: false,
             warned: AtomicBool::new(false),
+            warned_swap: AtomicBool::new(false),
             retry: options.retry,
             budget: options.request_budget,
             clock: options.clock,
@@ -318,21 +332,112 @@ impl CloudStorage {
         }
     }
 
-    /// `put_if_absent` refused (SPEC §10.1.2): the error says which provider and which option, and so does a warning,
-    /// once per store (a writer's loop would repeat it on every call).
-    fn unsupported_create(&self) -> Error {
-        let reason = self.unsupported_reason(Op::PutIfAbsent);
-        if !self.warned.swap(true, Ordering::Relaxed) {
+    /// A conditional write, `op`, refused (SPEC §10.1.2): the error says which provider and which option, and so does a
+    /// warning, once per store and condition (a writer's loop would repeat it on every call).
+    fn unsupported(&self, op: Op) -> Error {
+        let reason = self.unsupported_reason(op);
+        let warned = if op == Op::PutIfAbsent {
+            &self.warned
+        } else {
+            &self.warned_swap
+        };
+        if !warned.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 target: "persia_cloud",
                 provider = %self.bucket.provider,
-                "put_if_absent is not supported: {reason}"
+                "{op} is not supported: {reason}"
             );
         }
-        Error::Unsupported {
-            op: Op::PutIfAbsent,
-            reason,
+        Error::Unsupported { op, reason }
+    }
+
+    /// What the store's conditional update compares: GCS the generation, the others the `ETag`. `None` when the answer
+    /// named none: GCS's `ETag` is no substitute, since an update naming it would lose every time.
+    fn version(&self, e_tag: Option<String>, generation: Option<String>) -> Option<ObjectVersion> {
+        let text = if self.generations { generation } else { e_tag };
+        text.map(ObjectVersion::new)
+    }
+
+    /// One read of the object and its version, for `op`.
+    fn versioned_once(&self, key: &Key, path: &Path, op: Op) -> Result<(Bytes, ObjectVersion)> {
+        let (store, path) = (Arc::clone(&self.store), path.clone());
+        let (data, e_tag, generation) = self.once(op, key.as_str(), Some(key), async move {
+            let found = store.get(&path).await?;
+            let (e_tag, generation) = (found.meta.e_tag.clone(), found.meta.version.clone());
+            Ok((found.bytes().await?, e_tag, generation))
+        })?;
+        let version = self.version(e_tag, generation).ok_or_else(|| Error::Io {
+            op,
+            target: key.as_str().to_owned(),
+            source: io::Error::other("the answer names no version of the object"),
+        })?;
+        Ok((data, version))
+    }
+
+    /// One conditional update and, when another version is there, the read-back of SPEC §10.1.
+    fn swap_once(
+        &self,
+        key: &Key,
+        data: &Bytes,
+        expected: &ObjectVersion,
+        path: &Path,
+    ) -> Result<ObjectVersion> {
+        let (store, to, payload) = (
+            Arc::clone(&self.store),
+            path.clone(),
+            PutPayload::from(data.clone()),
+        );
+        // Each provider's client takes the one it compares.
+        let options = PutOptions::from(PutMode::Update(UpdateVersion {
+            e_tag: Some(expected.as_str().to_owned()),
+            version: Some(expected.as_str().to_owned()),
+        }));
+        let swapped = self
+            .driver
+            .run(async move { store.put_opts(&to, payload, options).await });
+        match swapped {
+            Ok(Ok(put)) => {
+                if let Some(version) = self.version(put.e_tag, put.version) {
+                    return Ok(version);
+                }
+                // Done, but the answer does not say which version it made: read it.
+            }
+            // 412, and a 409 of a write still in flight: the object has another version, or had none.
+            Ok(Err(
+                object_store::Error::AlreadyExists { .. }
+                | object_store::Error::Precondition { .. }
+                | object_store::Error::NotModified { .. },
+            )) => {}
+            Ok(Err(err)) if errors::status(&err) == Some(501) => {
+                self.compare_and_swap.store(false, Ordering::Relaxed);
+                return Err(self.unsupported(Op::PutIfVersion));
+            }
+            Ok(Err(err)) => {
+                return Err(errors::map(
+                    err,
+                    Op::PutIfVersion,
+                    key.as_str(),
+                    Some(key),
+                    &self.bucket,
+                ));
+            }
+            Err(stopped) => return Err(errors::stopped(Op::PutIfVersion, key.as_str(), stopped)),
         }
+        let (found, version) = self.versioned_once(key, path, Op::PutIfVersion)?;
+        if found == *data {
+            return Ok(version);
+        }
+        if version == *expected {
+            // Refused for a write in flight that left the object as it was (S3's 409): nothing to lose to yet.
+            return Err(errors::transient(
+                Op::PutIfVersion,
+                key.as_str(),
+                io::Error::other(
+                    "the conditional update was refused, and the version is unchanged",
+                ),
+            ));
+        }
+        Err(Error::Conflict { key: key.clone() })
     }
 
     /// One conditional create and, on `AlreadyExists`, the read-back of SPEC §10.1.
@@ -373,7 +478,7 @@ impl CloudStorage {
                 // The endpoint does not implement it: the capability is withdrawn for the store's life, so a caller
                 // that checks `capabilities()` picks another protocol (SPEC §10.1.2, Capabilities).
                 self.conditional_put.store(false, Ordering::Relaxed);
-                Err(self.unsupported_create())
+                Err(self.unsupported(Op::PutIfAbsent))
             }
             Ok(Err(err)) => Err(errors::map(
                 err,
@@ -661,12 +766,39 @@ impl Storage for CloudStorage {
 
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
         if !self.conditional_put.load(Ordering::Relaxed) {
-            return Err(self.unsupported_create());
+            return Err(self.unsupported(Op::PutIfAbsent));
         }
         let path = self.path(key, Op::PutIfAbsent)?;
         self.retry
             .run_within(&*self.clock, &self.jitter, self.deadline(), || {
                 self.create_once(key, &data, &path)
+            })
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        if !self.compare_and_swap.load(Ordering::Relaxed) {
+            return Err(self.unsupported(Op::GetVersioned));
+        }
+        let path = self.path(key, Op::GetVersioned)?;
+        self.retry
+            .run_within(&*self.clock, &self.jitter, self.deadline(), || {
+                self.versioned_once(key, &path, Op::GetVersioned)
+            })
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        if !self.compare_and_swap.load(Ordering::Relaxed) {
+            return Err(self.unsupported(Op::PutIfVersion));
+        }
+        let path = self.path(key, Op::PutIfVersion)?;
+        self.retry
+            .run_within(&*self.clock, &self.jitter, self.deadline(), || {
+                self.swap_once(key, &data, expected, &path)
             })
     }
 
@@ -757,6 +889,7 @@ impl Storage for CloudStorage {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_put: self.conditional_put.load(Ordering::Relaxed),
+            compare_and_swap: self.compare_and_swap.load(Ordering::Relaxed),
             // S3, GCS and Azure list read-after-write (SPEC §10.1.2).
             strong_list: true,
             append: false,
@@ -764,12 +897,16 @@ impl Storage for CloudStorage {
     }
 
     fn unsupported_reason(&self, op: Op) -> Cow<'static, str> {
-        if op != Op::PutIfAbsent {
-            return Cow::Borrowed("the provider's library does not implement it");
-        }
-        let why = self
-            .unclaimed
-            .unwrap_or("the endpoint answered 501 (not implemented) to a conditional create");
+        let refused = match op {
+            Op::PutIfAbsent => {
+                "the endpoint answered 501 (not implemented) to a conditional create"
+            }
+            Op::GetVersioned | Op::PutIfVersion => {
+                "the endpoint answered 501 (not implemented) to a conditional update"
+            }
+            _ => return Cow::Borrowed("the provider's library does not implement it"),
+        };
+        let why = self.unclaimed.unwrap_or(refused);
         Cow::Owned(format!(
             "{}: {why} (CloudOptions::conditional_put)",
             self.bucket.provider
@@ -791,6 +928,10 @@ impl fmt::Debug for CloudStorage {
             .field(
                 "conditional_put",
                 &self.conditional_put.load(Ordering::Relaxed),
+            )
+            .field(
+                "compare_and_swap",
+                &self.compare_and_swap.load(Ordering::Relaxed),
             )
             .field("retry", &self.retry)
             .field("request_budget", &self.budget)

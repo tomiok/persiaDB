@@ -151,8 +151,9 @@ impl CloudOptions {
     /// claimed for them unless this says `false`. An overridden endpoint claims it only when this says `true`, and
     /// that claim is trusted: a store that ignores the condition would let two writers both see `Created` (SPEC
     /// §10.1.2; a probe is ROADMAP 12.1.29).
+    /// The same claim covers the conditional update of the writer lease (`If-Match`, GCS's generation; SPEC §11.3).
     /// Without it, or when the endpoint answers a conditional create with 501, `put_if_absent` is `Unsupported`, and a
-    /// warning names the provider and this option.
+    /// warning names the provider and this option; likewise `get_versioned` and `put_if_version`.
     #[must_use]
     pub fn conditional_put(mut self, honoured: bool) -> Self {
         self.conditional_put = Some(honoured);
