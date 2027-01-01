@@ -547,7 +547,7 @@ override for the development emulators (MinIO, fake-gcs-server, Azurite). All of
 
 A remote commit will upload new segments, then create `manifests/<seq+1>.mf` (the seq zero-padded to 20
 digits) with put-if-absent (SPEC §10.4). Conflict means another writer won. Readers will discover the newest
-manifest by listing, with an optional `CURRENT` hint. Remote reads will go through a block cache (memory plus a
+manifest by listing. Remote reads will go through a block cache (memory plus a
 local NVMe tier) keyed by object and block (SPEC §10.6, ROADMAP 12.4).
 
 A planned replicated mode (ROADMAP 12.5) will keep the local file as the primary and upload committed segments and

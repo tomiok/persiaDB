@@ -3811,6 +3811,9 @@ the same process that runs `put_blob`, and keeps a **pin set** with it:
   A read pins too: a `get_blob` stream pins its `blob_id` before it looks the manifest up and the upload the manifest
   names right after, until the stream is dropped, and `get_blob_range` pins the `blob_id` for the call, so a sweep
   never takes a blob mid-read (§18.10 (c)).
+- Remotely (ADR-0081; not built yet, ROADMAP 12.3.8) every deletion is recorded, fenced and then done, and what it names
+  is in quarantine for a while, since a `delete` given up on can land after the same bytes were stored again under the
+  same id, and since another writer may have taken over: §10.4, "Deletion".
 - Mark (ADR-0052): the `blob_id`s of the documents the writer's view can still show: those live in the current state
   (segments only as their committed tombstones leave them, memtables whole, replaced and deleted documents included);
   those in every older collection snapshot, memtable view or sidecar a reader of this process holds; every document of
@@ -3855,12 +3858,6 @@ the same process that runs `put_blob`, and keeps a **pin set** with it:
   chunk added, gone, or of another size or age, an unknown one included) keeps the upload that round, with no retry;
   the next sweep decides again (`SweepReport::changed`, ROADMAP 9.5.10). A backend whose two listings both miss a
   just-written chunk is not covered.
-- Remotely, a blob manifest's deletion is written down first (ADR-0081; not built yet, ROADMAP 12.3.8), since a `delete`
-  that was given up on can land after the same bytes were stored again under the same id (§10.1.2). The sweep creates
-  `blobs/gc/<sweep_id>`, which names the ids it is about to delete, then deletes them. When every delete was answered at
-  its first attempt the record is removed. Otherwise it stays for the grace period, and its ids are in **quarantine**:
-  a `put_blob` of one, a duplicate included, fails with an error that says until when. A writer reads the records when
-  it opens.
   Readers in other processes are not in the writer's view. `PackStore::refresh` keeps the pack file it opened, and
   the bytes it mapped, until it is dropped; after `PackReplaced` it needs no reopen or remap of its own (ROADMAP 9.2.13).
   `ReadOnlyBlobDatabase::refresh` reopens a read-only pack at the same path on that error, and on any other pack
@@ -4234,8 +4231,8 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   late `put` can undo a newer one, a late create can bring back a deleted object, and a create that failed for its
   caller can succeed after the caller read the key and found nothing: that read does not settle a commit (§10.4, step 2).
   And a late `delete` removes an object created again under its key. Each was seen on the three emulators with a relay
-  that holds a request (`tests/emulators/late.rs`). The rules against it are ADR-0081's: §9.5 (garbage collection),
-  §10.4 (the commit) and §11.3 (the lease).
+  that holds a request (`tests/emulators/late.rs`). The rules against it are ADR-0081's: §10.4 (the
+  commit and deletion) and §11.3 (the lease).
 - **Capabilities.** `conditional_put` for the providers' own endpoints (unless `CloudOptions::conditional_put(false)`).
   With an overridden endpoint a store that ignores `If-None-Match` would let two writers both see `Created`, so it is
   claimed only when `CloudOptions::conditional_put(true)` says the endpoint honours it. That claim is trusted: nothing
@@ -4420,21 +4417,44 @@ Remote layout:
   tombstones/<collection>/<segment_id>.<ver>.tomb
   wal/<seq:020>.wal
   blobs/...
+  gc/<token:010>-<n:010>         what one garbage collection deletes (see Deletion)
   LEASE                          writer lease (SPEC §11.3)
 ```
-1. Upload new segments/WAL objects (any order, immutable, content-named).
-2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**. `Created` ⇒ committed. `AlreadyExists` ⇒ another writer won ⇒ fence/abort (resolved against the writer's own bytes first, §10.1). An error ⇒ outcome unknown: the writer keeps its uploads (the manifest may refer to them) and repeats the same create with the same bytes until it is answered, for at most a time budget. Once the key is taken, by whichever writer, every late copy of the create is refused. A read that finds nothing resolves nothing: the create can still land (§10.1.2, "A request given up on"; ADR-0081). When the budget ends first, the writer is poisoned: it commits no more, deletes nothing, and reports the outcome as unknown.
-3. **A new writer commits first** (ADR-0081): after taking the lease (§11.3), and before any other write or deletion, it
-   commits the latest state again at the next seq under its own fence token. A manifest with a lower token found there is
-   the earlier writer's late commit: it is valid, and the new writer loads it and takes the next seq. One with a higher
-   token means the new writer is itself fenced. Once its manifest is there no create of an earlier writer can succeed.
-4. Readers find the latest manifest by `list` (or a best-effort `CURRENT` hint) and may tail for newer ones. The hint is
-   written by a plain `put`, which can land late, so it is a lower bound, never the answer.
-5. Deletion starts only after step 3. A manifest is deleted only once older than the grace period of §9.5, and never the
-   newest. Segments, sidecars and staged chunks have random ids, never used again: one that lands late is garbage for the
-   next sweep. Blobs are §9.5's.
+1. Upload new segments, sidecars and WAL objects, each by a conditional create (ADR-0081: no key is used twice, and a plain
+   `put` can land late). A segment's id is random (§8.7.1). A sidecar's version is `fence_token * 2^32 + n`, `n` rising over
+   the writer's life: remotely a version has to rise, where locally it is the next one (§8.7.2).
+2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**, resolved against the writer's own bytes (§10.1). `AlreadyExists` ⇒
+   another writer's commit ⇒ this one is fenced. `Created` ⇒ the writer lists `manifests/`: with no higher seq the commit
+   is done. With one, another writer took over, either after this commit or long before it (the key was then free only
+   because an old manifest had been deleted): the writer is fenced and reports the outcome as unknown. An error
+   ⇒ outcome unknown: the writer keeps its uploads (the manifest may refer to them) and repeats the same create with the
+   same bytes until it is answered, for at most a time budget (ROADMAP 12.3.6 sets its default and maximum). A read that
+   finds nothing resolves nothing: the create can still land (§10.1.2, "A request given up on"). When the budget ends
+   first, the writer is poisoned: it commits no more, deletes nothing, and reports the outcome as unknown.
+3. **A new writer commits first**: after taking the lease (§11.3), and before any other write or deletion (the probe of
+   §10.1.2 apart), it commits the latest state again at the next seq under its own fence token. A manifest with a lower
+   token found there is the earlier writer's late commit: it is valid, and the new writer loads it and takes the next
+   seq. One with a higher token means the new writer is itself fenced. From its `Created` on, no create of an earlier
+   writer can become part of the history.
+4. Readers find the newest manifest by `list`, never by asking for the next key, which a deletion can have freed and a
+   late create taken. They never go to a seq or a fence token below the one they have.
 
-Steps 2 to 5 are not built yet (ROADMAP 12.3).
+**Deletion.** Whatever a writer deletes (manifests, segments, sidecars, WAL objects, blobs, uploads), it
+1. fixes the list and creates `gc/<token>-<n>` with it;
+2. commits a manifest (step 2 above); fenced, it deletes nothing;
+3. deletes what is on the list and nothing else, for at most one hour from the record's `last_modified`;
+4. deletes the record when every request was answered at its first attempt; otherwise the record stays.
+
+A new writer lists `gc/` after its first commit, so it sees the record of every deletion that was not fenced. What a
+record names is in **quarantine** until the grace period (§9.5) after the record's `last_modified`, and for the deleting
+writer from before the request is sent: a `put_blob` of such a blob (a duplicate included) and a document given a
+`BlobRef` to it fail with an error that says until when, and a resume of such an upload starts a new one.
+A manifest may be deleted once the one after it is older than the grace period, oldest first and never the newest; a
+segment or sidecar once no manifest still there names it and it is older than the grace period; a blob as §9.5 says.
+
+A remote writer needs `strong_list`, conditional creates and a compare-and-swap. What still trusts time is listed in
+ADR-0081; commits and takeovers do not. The remote WAL has to be fenced too, or acknowledge at commits only (ROADMAP
+12.3.4), and replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). None of this is built yet (ROADMAP 12.3).
 
 ### 10.5 Local-first replication ("replicated" mode)
 `db.replicate("s3://…")`: local file is the primary; a background replicator uploads committed segments
@@ -4568,12 +4588,14 @@ creation in v1; resharding (split) is a post-v1 operation designed around segmen
   process serves, §12): scatter-gather queries across shards; merges top-k and facets.
 
 ### 11.3 Writer lease and fencing
-Lease object `LEASE` = `{holder_id, fence_token, expires_at, renewal}` renewed periodically via conditional update: a
-compare-and-swap on the version last read (`If-Match`, or GCS's generation), never a plain `put`, which can land late
-(§10.1.2). `renewal` counts up, so no two versions have equal bytes, and so an equal S3 `ETag`. The lease only keeps
-writers from fighting: what makes two of them safe is the commit (§10.4, steps 2 and 3), which trusts no clock.
-Every manifest embeds `fence_token`. A writer whose lease lapsed MUST stop writing; a stale writer's manifests
-are rejected by readers (token regression) and cannot win `put_if_absent` once a newer seq exists.
+Lease object `LEASE` = `{holder_id, fence_token, expires_at, renewal}` (ADR-0081), changed only by a compare-and-swap on
+the version last read (`If-Match`, or GCS's generation), never by a plain `put`, which can land late (§10.1.2), and never
+deleted: a release writes an expired one. `renewal` counts up, so no two versions have equal bytes, and so an equal S3
+`ETag`; a holder whose swap had an unknown outcome reads the lease, and has won if its own version is there.
+`holder_id` is random for each open. Every acquisition, of one's own earlier lease too, takes a fence token above both the
+lease's and the newest manifest's, below 2^32. Every manifest embeds it. A writer whose lease lapsed MUST stop writing.
+The lease only keeps writers from fighting: what makes two of them safe is the commit (§10.4), which trusts no clock: a
+stale writer's create is refused, or found out by the listing after it, and readers reject a lower token.
 
 ### 11.4 Replica refresh
 Readers poll for the next manifest seq (default 1 s, with jitter) and swap snapshots atomically.

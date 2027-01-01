@@ -24,7 +24,7 @@ fn late(name: &str, policy: RetryPolicy) -> Late {
     let held = Held::start(address(name).parse().unwrap());
     let options = CloudOptions::new()
         .retry(policy)
-        .idle_timeout(Duration::from_millis(400));
+        .idle_timeout(Duration::from_secs(2));
     Late {
         through: store(name, &held.endpoint, &place, options),
         server: direct(name, &place),

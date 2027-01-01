@@ -90,7 +90,7 @@ The rest of this section is the remote design of M12 (SPEC §10.3–§10.6). Non
 
 Cloud credentials will use each provider's normal chain (environment, config files, instance metadata). Persia-specific configuration will be an override, not a requirement. SPEC also specifies an endpoint override (ROADMAP 12.1.3) for the development emulators: MinIO, fake-gcs-server, and Azurite.
 
-A remote commit will upload new segments, then create `manifests/<seq+1>.mf` (the seq zero-padded to 20 digits) with put-if-absent (SPEC §10.4). Conflict means another writer won. Readers will discover the newest manifest by listing, with an optional `CURRENT` hint. Remote reads will go through a block cache (memory plus a local NVMe tier) keyed by object and block (SPEC §10.6, ROADMAP 12.4).
+A remote commit will upload new segments, then create `manifests/<seq+1>.mf` (the seq zero-padded to 20 digits) with put-if-absent (SPEC §10.4). Conflict means another writer won. Readers will discover the newest manifest by listing. Remote reads will go through a block cache (memory plus a local NVMe tier) keyed by object and block (SPEC §10.6, ROADMAP 12.4).
 
 A planned replicated mode, `db.replicate(url)` (ROADMAP 12.5), will keep the local file as the primary and upload committed segments and then manifests in order, without blocking local writes on the network (SPEC §10.5). Remote readers will open the replica read-only and be eventually consistent; lag will be a metric.
 
