@@ -10,21 +10,26 @@
 #![allow(clippy::result_large_err)] // Tests: `DatabaseError` is returned as the engine returns it.
 
 use core::ops::Range;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use persia_engine::db::{
     Database, DatabaseError, DatabaseOptions, ReadOnlyOptions, Refreshed, RemoteDatabase, Snapshot,
 };
 use persia_engine::document::{Document, Value};
-use persia_engine::manifest::{CollectionDiff, Location, Manifest, SegmentEntry};
+use persia_engine::manifest::{CollectionDiff, Location, Manifest, ManifestDiff, SegmentEntry};
 use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder, TextOptions};
+use persia_engine::segment::ReadError;
 use persia_engine::wal::Durability;
 use persia_format::ByteSource;
 use persia_storage::container::sim::SimFile;
 use persia_storage::memory::MemoryStorage;
+use persia_storage::retry::ManualClock;
 use persia_storage::{
-    Capabilities, Key, KeyPrefix, ObjectMeta, PutOutcome, Result as StorageResult, Storage,
+    Capabilities, Error as StorageError, ErrorKind, Key, KeyPrefix, ObjectMeta, Op, PutOutcome,
+    Result as StorageResult, Storage,
 };
 
 const IDS: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
@@ -331,7 +336,7 @@ fn a_reader_never_goes_back() {
     let (local, remote) = (m.local.clone(), m.remote.clone());
     let mut stale = Manifest::empty();
     while stale.seq() <= remote.seq() {
-        let diff = persia_engine::manifest::ManifestDiff {
+        let diff = ManifestDiff {
             fence_token: Some(2),
             ..Default::default()
         };
@@ -417,34 +422,53 @@ fn a_lost_object_is_corruption() {
     assert_same(&m, &m.open().unwrap());
 }
 
-type Hook = Box<dyn FnOnce() + Send>;
+type Hook = Box<dyn FnOnce() -> StorageResult<()> + Send>;
 
-/// A store that runs a hook before the first read of a key with some prefix.
+/// A store that runs each hook in turn, before the next read of a key with its prefix; a hook's error is the read's.
 struct Hooked {
     store: Arc<MemoryStorage>,
-    hook: Mutex<Option<(&'static str, Hook)>>,
+    hooks: Mutex<VecDeque<(&'static str, Hook)>>,
 }
 
 impl Hooked {
-    fn reading(&self, key: &Key) {
-        let mut hook = self.hook.lock().unwrap();
-        if hook
-            .as_ref()
-            .is_some_and(|(prefix, _)| key.as_str().starts_with(prefix))
-        {
-            let (_, run) = hook.take().unwrap();
-            run();
-        }
+    fn over(m: &Mirror) -> Arc<Self> {
+        Arc::new(Self {
+            store: m.store.clone(),
+            hooks: Mutex::default(),
+        })
+    }
+
+    fn on(&self, prefix: &'static str, hook: impl FnOnce() -> StorageResult<()> + Send + 'static) {
+        self.hooks
+            .lock()
+            .unwrap()
+            .push_back((prefix, Box::new(hook)));
+    }
+
+    /// Whether every hook ran.
+    fn done(&self) -> bool {
+        self.hooks.lock().unwrap().is_empty()
+    }
+
+    fn reading(&self, key: &Key) -> StorageResult<()> {
+        let hook = {
+            let mut hooks = self.hooks.lock().unwrap();
+            match hooks.front() {
+                Some((prefix, _)) if key.as_str().starts_with(prefix) => hooks.pop_front(),
+                _ => None,
+            }
+        };
+        hook.map_or(Ok(()), |(_, run)| run())
     }
 }
 
 impl Storage for Hooked {
     fn get_range(&self, key: &Key, range: Range<u64>) -> StorageResult<ByteSource> {
-        self.reading(key);
+        self.reading(key)?;
         self.store.get_range(key, range)
     }
     fn get(&self, key: &Key) -> StorageResult<Bytes> {
-        self.reading(key);
+        self.reading(key)?;
         self.store.get(key)
     }
     fn put(&self, _: &Key, _: Bytes) -> StorageResult<()> {
@@ -464,45 +488,185 @@ impl Storage for Hooked {
     }
 }
 
-/// The reader lists, a writer then commits and deletes what the listed manifest named: the reader takes the new one.
+/// A commit that replaces every document, then the deletion of all that only older manifests name.
+fn overtake(m: &mut Mirror, text: &str) {
+    let old: Vec<Key> = ["manifests/", "segments/", "tombstones/"]
+        .iter()
+        .flat_map(|p| m.store.list(&KeyPrefix::new(*p).unwrap()).unwrap())
+        .map(|meta| meta.key)
+        .collect();
+    m.put("a", text);
+    m.flush(1);
+    for key in old {
+        m.store.delete(&key).unwrap();
+    }
+}
+
+/// The reader lists, then a writer commits and deletes what the listed manifest named: the reader takes the newer one,
+/// whichever read finds it out, and again if that one is overtaken too.
 #[test]
 fn a_reader_overtaken_by_a_deletion_takes_the_newer_manifest() {
-    for prefix in ["manifests/", "segments/"] {
+    for prefixes in [
+        &["manifests/"][..],
+        &["segments/"],
+        &["tombstones/"],
+        &["segments/", "manifests/", "segments/"],
+    ] {
         for refresh in [false, true] {
             let mut m = Mirror::with_collection();
-            let store = Arc::new(Hooked {
-                store: m.store.clone(),
-                hook: Mutex::new(None),
-            });
+            let store = Hooked::over(&m);
             let early = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap();
             m.put("a", "one");
+            m.put("b", "two");
             m.flush(1);
-            let (old, segment) = (manifest_key(m.remote.seq()), m.only_key("segments/"));
-            // The next commit replaces the only document, so its segment leaves the manifest.
-            m.put("a", "uno");
-            m.db.commit().unwrap();
-            m.upload();
+            m.db.delete("c", "b", Durability::Buffered).unwrap();
+            m.flush(1);
             let shared = Arc::new(Mutex::new(m));
-            let writer = shared.clone();
-            *store.hook.lock().unwrap() = Some((
-                prefix,
-                Box::new(move || {
-                    let mut m = writer.lock().unwrap();
-                    m.commit(1);
-                    m.store.delete(&old).unwrap();
-                    m.store.delete(&segment).unwrap();
-                }),
-            ));
+            for (i, prefix) in prefixes.iter().enumerate() {
+                let writer = shared.clone();
+                store.on(prefix, move || {
+                    overtake(&mut writer.lock().unwrap(), &format!("text {i}"));
+                    Ok(())
+                });
+            }
             let reader = if refresh {
                 early.refresh().unwrap();
                 early
             } else {
                 RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap()
             };
-            assert!(store.hook.lock().unwrap().is_none(), "the hook ran");
+            assert!(store.done(), "{prefixes:?}");
             assert_same(&shared.lock().unwrap(), &reader);
         }
     }
+}
+
+/// A store that fails is not a damaged database, and the class of its error survives wherever it struck.
+#[test]
+fn a_failing_store_keeps_its_error_class() {
+    let mut m = Mirror::with_collection();
+    let store = Hooked::over(&m);
+    let early = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap();
+    m.put("a", "one");
+    m.put("b", "two");
+    m.flush(1);
+    m.db.delete("c", "b", Durability::Buffered).unwrap();
+    m.flush(1);
+    for prefix in ["manifests/", "segments/", "tombstones/"] {
+        let fail = || {
+            store.on(prefix, || {
+                Err(StorageError::Transient {
+                    op: Op::GetRange,
+                    target: "x".into(),
+                    source: "503".into(),
+                })
+            });
+        };
+        fail();
+        let opened = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap_err();
+        fail();
+        for error in [opened, early.refresh().unwrap_err()] {
+            let kind = match &error {
+                DatabaseError::Storage(e) => e.kind(),
+                DatabaseError::OpenSegment {
+                    source: ReadError::Store { kind, .. },
+                    ..
+                } => *kind,
+                error => panic!("{prefix}: {error:?}"),
+            };
+            assert_eq!(kind, ErrorKind::Transient);
+            assert!(!error.is_corruption());
+        }
+    }
+    early.refresh().unwrap();
+    assert_same(&m, &early);
+}
+
+/// A refresh that stops part-way, by an error or a panic, changes nothing readers see, and the next one is right.
+#[test]
+fn a_refresh_that_stops_part_way_shows_nothing_of_it() {
+    for panics in [false, true] {
+        let mut m = Mirror::with_collection();
+        m.put("a", "one");
+        m.flush(1);
+        let store = Hooked::over(&m);
+        let reader = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap();
+        let (seq, before) = (reader.seq(), contents(&reader.snapshot()));
+        // Two new segments; the last one fails, after the other was opened.
+        for (id, text) in [("a", "uno"), ("b", "two")] {
+            m.put(id, text);
+            m.flush(1);
+        }
+        let last = m.remote.collection("c").unwrap().segments().last().copied();
+        let last = m
+            .store
+            .list(&KeyPrefix::new("segments/c/").unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|meta| meta.key.as_str().contains(&last.unwrap().id.to_string()))
+            .unwrap()
+            .key;
+        let bytes = m.store.get(&last).unwrap();
+        if panics {
+            let name: &'static str = Box::leak(last.as_str().to_owned().into_boxed_str());
+            store.on(name, || panic!("injected"));
+            let refresh = std::panic::AssertUnwindSafe(|| reader.refresh());
+            assert!(std::panic::catch_unwind(refresh).is_err());
+        } else {
+            m.store.put(&last, bytes.slice(..8)).unwrap();
+            assert!(reader.refresh().unwrap_err().is_corruption());
+            m.store.put(&last, bytes).unwrap();
+        }
+        assert_eq!(reader.seq(), seq);
+        assert_eq!(contents(&reader.snapshot()), before);
+        let seq = m.remote.seq();
+        let expected = if panics {
+            Refreshed::Reloaded { seq }
+        } else {
+            Refreshed::Incremental { seq, records: 0 }
+        };
+        assert_eq!(reader.refresh().unwrap(), expected);
+        assert_same(&m, &reader);
+    }
+}
+
+/// An idle refresh reads no object; another manifest put under the `seq` shown is taken.
+#[test]
+fn an_idle_refresh_only_lists_and_a_replaced_manifest_is_seen() {
+    let clock = Arc::new(ManualClock::new(std::time::SystemTime::UNIX_EPOCH));
+    let mut m = Mirror::with_collection();
+    m.store = Arc::new(MemoryStorage::with_clock(clock.clone()));
+    (m.local, m.remote) = (Manifest::empty(), Manifest::empty());
+    m.put("a", "one");
+    m.db.commit().unwrap();
+    m.publish(1);
+    let store = Hooked::over(&m);
+    let reader = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap();
+    store.on("", || panic!("an idle refresh read an object"));
+    assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
+    store.hooks.lock().unwrap().clear();
+
+    clock.advance(Duration::from_secs(1));
+    let newest = manifest_key(m.remote.seq());
+    // The same bytes again: read, and nothing new.
+    m.store.put(&newest, m.store.get(&newest).unwrap()).unwrap();
+    assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
+    let empty = Manifest::empty()
+        .apply(&ManifestDiff {
+            fence_token: Some(1),
+            ..ManifestDiff::default()
+        })
+        .unwrap();
+    assert_eq!(empty.seq(), m.remote.seq());
+    m.store
+        .put(&newest, empty.encode().unwrap().into())
+        .unwrap();
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        reader.refresh().unwrap(),
+        Refreshed::Reloaded { seq: empty.seq() }
+    );
+    assert_eq!(*reader.manifest(), empty);
 }
 
 /// A manifest over the size limit is refused from its listed size: it is never downloaded.
@@ -511,11 +675,8 @@ fn an_oversized_manifest_is_not_downloaded() {
     let m = Mirror::with_collection();
     let huge = manifest_key(m.remote.seq() + 1);
     m.store.put(&huge, vec![0; (64 << 20) + 1].into()).unwrap();
-    let hook: Hook = Box::new(|| panic!("the manifest was read"));
-    let store = Arc::new(Hooked {
-        store: m.store.clone(),
-        hook: Mutex::new(Some(("manifests/", hook))),
-    });
+    let store = Hooked::over(&m);
+    store.on("manifests/", || panic!("the manifest was read"));
     let error = RemoteDatabase::open(store, &ReadOnlyOptions::new()).unwrap_err();
     assert!(error.is_corruption(), "{error:?}");
 }

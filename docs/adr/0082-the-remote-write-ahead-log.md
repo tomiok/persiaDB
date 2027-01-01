@@ -1,6 +1,6 @@
 # ADR-0082: The write-ahead log on object storage
 
-- Status: proposed (ROADMAP 12.3.4). Nothing of it is built
+- Status: accepted (owner, 2026-12-31). Not built yet (ROADMAP 12.3.4)
 - Date: 2026-12-31
 - Related: SPEC §8.2.1, §8.6, §8.7, §10.4, §11.3; ADR-0028, ADR-0081 (rules 3, 4 and 6)
 
@@ -17,34 +17,56 @@ A conditional create of the next key is not enough by itself:
 - **Equal bytes.** `put_if_absent` resolves an unclear answer by comparing the object with the caller's bytes (§10.1).
   Two writers that log the same document write equal chunks, so A would take B's object for its own.
 
-## Proposal: a fence object in the log, which is never deleted
+## Decision: a fence object in the log, which is never deleted
 
 1. **One sequence of keys.** WAL objects are `wal/<n:020>.wal`, `n` rising by one, each made by a conditional create.
    A writer has one create in flight and sends `n + 1` only after `n` is answered. Records that arrive meanwhile go
-   into the next object (group commit).
+   into the next object (group commit). A writer that could not renew its lease in time sends no new object.
 2. **Each object says whose it is**: a header with the writer's fence token, `n` and a kind (records or fence), under a
    checksum, before the chunk of §8.2.1. Objects of two writers never have equal bytes.
 3. **Opening**, after the new writer's first commit (ADR-0081, rule 4):
-   a. list `wal/`, and create a fence object at the key after the highest;
-   b. if the key is taken, or a second listing shows a higher one, go back to a. A higher token found in the log means
-      this writer is itself fenced;
-   c. replay from `wal_start` up to the fence.
+   a. list `wal/` and read the header of the highest object. A token above its own means this writer is itself fenced:
+      it stops, and writes nothing to the log;
+   b. create a fence object at the next key. If the key is taken, read its header: a higher token stops this writer, a
+      lower one is the earlier writer's, and the next key is tried;
+   c. list again: if there is an object above the fence, go back to a;
+   d. replay from `wal_start` up to the fence. No write is acknowledged before the replay has finished.
 4. **Acknowledging.** A document is acknowledged when the create of its object answered `Created`, or found its own
    bytes there. Another's object means the writer is fenced. An unclear answer is repeated as a commit's is (rule 3).
-5. **What is kept.** A fence object is never deleted, nor is the newest object of the log. The others go once they are
-   below the `wal_start` of a committed manifest, by the recorded deletion of rule 6.
+5. **`wal_start`** in a remote manifest is the `n` of the first object still needed. A commit takes it only after the
+   create of every object before it was answered, so it is at most one past the last answered object (§8.2.1 gives the
+   same order locally).
+6. **What is kept.** A fence object is never deleted, nor is the newest object of the log. The others go once they are
+   below the `wal_start` of a committed manifest, by the recorded deletion of ADR-0081 (rule 6).
 
-**Why it holds.** A has one create in flight, so its next key is at most one past the last object it wrote. If that
-object lands before B's fence, B finds its key taken, lists again and replays it. Otherwise the first key A can want
-is the one B's fence holds, and that key is never free again. So A's create is refused however late it comes, with no
-clock and no listing per write. Keeping the newest object makes sure that B's listing sees how far A had come.
+**Why it holds.** Let A be the earlier writer and B the new one. A has one create in flight, for key `k`, and every
+object below `k` is answered.
+
+- The object at `k` landed before B's fence. B finds the key taken, or lists it, and replays it. A may still be waiting
+  for the answer. If B has since flushed and deleted `k`, A's repeated create succeeds again and A acknowledges: that
+  is right, since the document is in a committed segment.
+- It did not. Then B's fence is at `k`, which is never free again, so A's create is refused however late it comes.
+
+In the first case the key after `k` is the one B's fence holds, so A stops there. No clock is trusted, and no write needs
+a listing. Keeping the newest object makes sure that B's listing sees how far A had come.
+
+**A writer that stalls while it opens** cannot fence out a later one. Once the later writer C has its fence, the highest
+object is C's or a later writer's, so step a stops B. If C's fence comes after B read that header, B's key is taken by C,
+or is a freed key below the end of the log, which step c finds.
+
+**Freed keys can be created again** by such a late or stale create, which ADR-0081's rule 5 otherwise excludes. It is
+harmless: they lie below `wal_start`, so no replay reads them, and below the kept newest object, so a late `delete` of
+one removes nothing that is needed.
 
 ## What it costs
 
-- A durable write waits for one create. Writes that arrive during it share the next one, so throughput comes from
-  batching, not from parallel uploads.
+- A durable write waits for one create, or for up to two when it arrives just after one was sent. Writes that arrive
+  meanwhile share the next one, so throughput comes from batching, not from parallel uploads.
 - One small object per writer open stays for the life of the database, and a listing of `wal/` passes over them.
-- One create and two listings more per writer open.
+- A writer open costs two listings, the read of a header, a create, and one read per object to replay. While an earlier
+  writer that still holds its lease in its own view keeps logging, step b can lose the race for a key several times: at
+  most until that writer's next commit, which is refused, or until its lease lapses.
+- Deleting old objects takes a `gc/` record and a commit, as every remote deletion does.
 - A new format for remote WAL objects: SPEC, golden file, fuzz target. The local file does not change.
 
 ## Alternatives
@@ -57,15 +79,16 @@ clock and no listing per write. Keeping the newest object makes sure that B's li
   loses an acknowledged write. It can be added later without a format change.
 - **Trust the lease's expiry**: a paused process does not notice that its lease lapsed. ADR-0081 rejects it.
 
-## To decide
+## Also decided
 
-1. The fenced log above, or acknowledging at commits only.
-2. Whether fence objects are kept forever (proposed) or for a fixed time.
-3. What `Durability::Async` means remotely. Proposed: the object's upload has started and the call does not wait for it,
-   so the write is lost if the process dies first. Locally it survives that.
+- Fence objects are kept for the life of the database, not for a fixed time.
+- `Durability::Async` remotely: the call returns once the upload of the record's object has started, without waiting for
+  its answer. The write is lost if the process dies first; locally it survives that. `Fsync` waits for the answer, and
+  `Buffered` stays in memory until the next object.
 
 ## Tests (with 12.3.4 and 12.3.5)
 
 In the model of ADR-0081: a writer that stalls at any step and resumes after a takeover, a flush and a deletion never
 acknowledges a record that a later open does not replay; two writers logging the same document; a fence create that
-lands late; a new writer that stalls between its listing and its fence.
+lands late; a new writer that stalls between its commit and its listing, or between its listing and its fence, while a
+later one opens; a flush during the replay.

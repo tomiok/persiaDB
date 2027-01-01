@@ -190,6 +190,8 @@ impl Classified for ReadError {
             Self::Interrupted(interrupt) => interrupt.code(),
             // Reading a segment's bytes from its file failed (a segment read by ranges, ADR-0073).
             Self::Io { .. } => ErrorCode::Io,
+            // From an object store: the code of the same failure outside a segment.
+            Self::Store { kind, .. } => storage_kind(*kind),
             // The engine asked a segment for something it does not have: a bug.
             Self::DocOutOfRange { .. }
             | Self::FieldType { .. }

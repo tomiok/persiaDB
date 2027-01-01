@@ -813,6 +813,24 @@ fn read_rows() -> Vec<(ErrorCode, ReadError)> {
             },
         ),
         (
+            Transient,
+            ReadError::Store {
+                offset: 0,
+                len: 4096,
+                kind: StorageErrorKind::Transient,
+                message: "503".into(),
+            },
+        ),
+        (
+            Denied,
+            ReadError::Store {
+                offset: 0,
+                len: 4096,
+                kind: StorageErrorKind::Denied,
+                message: "403".into(),
+            },
+        ),
+        (
             Corrupt,
             ReadError::Corrupt {
                 offset: 0,

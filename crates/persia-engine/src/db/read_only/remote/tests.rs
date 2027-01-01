@@ -50,16 +50,22 @@ fn a_store_error_keeps_what_it_says_about_the_bytes() {
         source: "403".into(),
     };
     for (error, expected) in [
+        (StorageError::NotFound { key: key() }, ErrorKind::NotFound),
+        (denied, ErrorKind::Denied),
         (
-            StorageError::NotFound { key: key() },
-            io::ErrorKind::NotFound,
+            // A store's own file is missing: no object is.
+            StorageError::Io {
+                op: persia_storage::Op::GetRange,
+                target: "segments/c/1.seg".into(),
+                source: std::io::ErrorKind::NotFound.into(),
+            },
+            ErrorKind::Io,
         ),
-        (denied, io::ErrorKind::PermissionDenied),
     ] {
         let read = read_error(&(10..30), error);
         assert!(!read.is_corruption());
         assert!(
-            matches!(&read, ReadError::Io { offset: 10, len: 20, kind, message }
+            matches!(&read, ReadError::Store { offset: 10, len: 20, kind, message }
                 if *kind == expected && message.contains("segments/c/1.seg")),
             "{read:?}"
         );

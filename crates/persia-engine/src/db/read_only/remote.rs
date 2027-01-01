@@ -4,20 +4,20 @@
 //! manifest by `list` only, since asking for the next key can meet one a deletion freed and a late create took
 //! (ADR-0081 rule 9), and a refresh never goes to a lower `seq` or fence token.
 //!
-//! It shows **commits only**: the remote WAL is not designed yet (ROADMAP 12.3.4), so its memtables stay empty.
+//! It shows **commits only**: the remote WAL is not built yet (ROADMAP 12.3.4, ADR-0082), so its memtables stay empty.
 
 use core::ops::Range;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use arc_swap::ArcSwap;
 use bytes::Bytes;
 use persia_analysis::AnalyzerRegistry;
 use persia_format::Corruption;
 use persia_format::source::ByteSource;
-use persia_storage::{Error as StorageError, Key, KeyPrefix, Storage};
+use persia_storage::{Error as StorageError, ErrorKind, Key, KeyPrefix, Storage};
 
 use super::super::objects::CommittedObjects;
 use super::super::recovery::load_collections;
@@ -62,6 +62,8 @@ pub struct RemoteDatabase {
 
 #[derive(Debug)]
 struct State {
+    /// How the manifest object shown was listed.
+    listed: Listed,
     snapshot: Arc<Snapshot>,
     skipped: Vec<SkippedAnalysis>,
 }
@@ -91,14 +93,10 @@ impl RemoteDatabase {
         let registry = options.registry.clone().with_builtins();
         let block_cache = options.cache();
         let (state, live) = objects.with_newest(|newest| {
-            let manifest = newest.ok_or(DatabaseError::NoDatabase)?;
-            opened(
-                &objects,
-                manifest,
-                &registry,
-                options.analysis,
-                &block_cache,
-            )
+            let found = newest.ok_or(DatabaseError::NoDatabase)?;
+            let manifest = objects.manifest(found)?;
+            let analysis = (&registry, options.analysis);
+            opened(&objects, manifest, found.listed, analysis, &block_cache)
         })?;
         Ok(Self {
             objects,
@@ -136,7 +134,8 @@ impl RemoteDatabase {
     }
 
     /// Goes to the newest manifest, if it is not the one shown. A [`Snapshot`] taken before keeps what it holds, as
-    /// long as the store keeps its objects (SPEC §9.5: the grace period).
+    /// long as the store keeps its objects (SPEC §9.5: the grace period). With nothing new this costs one `list`, where
+    /// the store reports times. Another manifest under the `seq` shown (another copy put in the store) is taken too.
     ///
     /// [`Refreshed::Incremental`] (with no records) opened only the segments whose manifest entry changed;
     /// [`Refreshed::Reloaded`] opened all of them, since a collection was dropped or its schema changed.
@@ -145,53 +144,50 @@ impl RemoteDatabase {
     /// Nothing readers see changes on an error. [`DatabaseError::WentBack`] for a newest manifest with a lower `seq` or
     /// fence token than the one shown; otherwise as [`RemoteDatabase::open`].
     pub fn refresh(&self) -> Result<Refreshed, DatabaseError> {
-        // A refresh that panicked changed nothing: `take_manifest` changes `live` last, and a state is stored after it.
-        // The one gap is between the two, so a poisoned lock reloads.
+        // A refresh that panicked may have stopped between its changes of `live` and of the state: reload.
         let mut live = self.live.lock().unwrap_or_else(|poisoned| {
             let mut live = poisoned.into_inner();
             live.broken = true;
             self.live.clear_poison();
             live
         });
-        let current = self.manifest();
+        let shown = self.state.load_full();
+        let current = &shown.snapshot.manifest;
+        let went_back = |found_seq, found_token| DatabaseError::WentBack {
+            current_seq: current.seq(),
+            current_token: current.fence_token(),
+            found_seq,
+            found_token,
+        };
         self.objects.with_newest(|newest| {
-            let (seq, token) = newest
-                .as_ref()
-                .map_or((0, 0), |m| (m.seq(), m.fence_token()));
-            let next = match newest {
-                Some(next) if seq >= current.seq() && token >= current.fence_token() => next,
-                _ => {
-                    return Err(DatabaseError::WentBack {
-                        current_seq: current.seq(),
-                        current_token: current.fence_token(),
-                        found_seq: seq,
-                        found_token: token,
-                    });
-                }
-            };
-            if seq == current.seq() {
+            let found = newest.ok_or_else(|| went_back(0, 0))?;
+            let (seq, listed) = (found.seq, found.listed);
+            if seq == current.seq() && listed.is_same(shown.listed) {
+                return Ok(Refreshed::Unchanged);
+            }
+            let next = self.objects.manifest(found)?;
+            if seq < current.seq() || next.fence_token() < current.fence_token() {
+                return Err(went_back(seq, next.fence_token()));
+            }
+            if next == **current {
                 return Ok(Refreshed::Unchanged);
             }
             let kept = live.manifest.collections().all(|old| {
                 next.collection(old.name())
                     .is_some_and(|c| c.schema() == old.schema())
             });
+            let analysis = (&self.registry, self.analysis);
             if live.broken || !kept {
-                let (state, reloaded) = opened(
-                    &self.objects,
-                    next,
-                    &self.registry,
-                    self.analysis,
-                    &self.block_cache,
-                )?;
+                let (state, reloaded) =
+                    opened(&self.objects, next, listed, analysis, &self.block_cache)?;
                 self.state.store(Arc::new(state));
                 *live = reloaded;
                 return Ok(Refreshed::Reloaded { seq });
             }
-            let analysis = (&self.registry, self.analysis);
             let skipped =
                 take_manifest(&mut live, &self.objects, next, analysis, &self.block_cache)?;
             self.state.store(Arc::new(State {
+                listed,
                 snapshot: Arc::new(snapshot_of(&live.manifest, &live.collections)),
                 skipped,
             }));
@@ -200,12 +196,12 @@ impl RemoteDatabase {
     }
 }
 
-/// Opens everything `manifest` names.
+/// Opens everything `manifest` names, whose object was listed as `listed`.
 fn opened(
     objects: &RemoteObjects,
     manifest: Manifest,
-    registry: &AnalyzerRegistry,
-    analysis: Analysis,
+    listed: Listed,
+    (registry, analysis): (&AnalyzerRegistry, Analysis),
     cache: &Arc<BlockCache>,
 ) -> Result<(State, Live), DatabaseError> {
     let mut registry = registry.clone();
@@ -220,6 +216,7 @@ fn opened(
     let collections: BTreeMap<_, _> = load_collections(&manifest, objects, cache, memtable, || {})?;
     let manifest = Arc::new(manifest);
     let state = State {
+        listed,
         snapshot: Arc::new(snapshot_of(&manifest, &collections)),
         skipped,
     };
@@ -241,15 +238,11 @@ impl RemoteObjects {
     /// Each turn needs a higher `seq`, so it ends once the writer pauses.
     fn with_newest<T>(
         &self,
-        mut take: impl FnMut(Option<Manifest>) -> Result<T, DatabaseError>,
+        mut take: impl FnMut(Option<&Found>) -> Result<T, DatabaseError>,
     ) -> Result<T, DatabaseError> {
         let mut newest = self.newest()?;
         loop {
-            let manifest = newest
-                .as_ref()
-                .map(|found| self.manifest(found))
-                .transpose();
-            let error = match manifest.and_then(&mut take) {
+            let error = match take(newest.as_ref()) {
                 Ok(taken) => return Ok(taken),
                 Err(error) => error,
             };
@@ -277,7 +270,10 @@ impl RemoteObjects {
                 Some(Found {
                     seq: manifest_seq(meta.key.as_str())?,
                     key: meta.key,
-                    size: meta.size,
+                    listed: Listed {
+                        size: meta.size,
+                        modified: meta.last_modified,
+                    },
                 })
             })
             .max_by_key(|found| found.seq))
@@ -285,7 +281,7 @@ impl RemoteObjects {
 
     /// Reads and checks the manifest `found`.
     fn manifest(&self, found: &Found) -> Result<Manifest, DatabaseError> {
-        let len = usize::try_from(found.size).unwrap_or(usize::MAX);
+        let len = usize::try_from(found.listed.size).unwrap_or(usize::MAX);
         if len > MAX_MANIFEST_LEN {
             // Before it is downloaded.
             return Err(ManifestError::Corrupt {
@@ -310,7 +306,21 @@ impl RemoteObjects {
 struct Found {
     seq: u64,
     key: Key,
+    listed: Listed,
+}
+
+/// What a listing says of a manifest object besides its key.
+#[derive(Debug, Clone, Copy)]
+struct Listed {
     size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Listed {
+    /// Whether both describe the same object under one key. Without a time nothing tells.
+    fn is_same(self, other: Self) -> bool {
+        self.size == other.size && self.modified.is_some() && self.modified == other.modified
+    }
 }
 
 /// The `seq` in `manifests/<seq:020>.mf`; `None` for any other key, and for `seq` 0, which no commit has.
@@ -328,8 +338,8 @@ fn missing(error: &DatabaseError) -> Option<String> {
         DatabaseError::Storage(StorageError::NotFound { key }) => Some(key.as_str().to_owned()),
         DatabaseError::OpenSegment {
             source:
-                ReadError::Io {
-                    kind: io::ErrorKind::NotFound,
+                ReadError::Store {
+                    kind: ErrorKind::NotFound,
                     message,
                     ..
                 },
@@ -405,34 +415,28 @@ impl SegmentRanges for RemoteSegment {
     }
 }
 
-/// A store's error while a segment reads `range`: a corruption stays one, anything else is a [`ReadError::Io`], which
-/// is not about the bytes and is not kept.
+/// A store's error while a segment reads `range`: a corruption stays one, anything else is a [`ReadError::Store`],
+/// which is not about the bytes and is not kept.
 fn read_error(range: &Range<u64>, error: StorageError) -> ReadError {
-    let kind = match error {
-        StorageError::Corrupt { source, .. } => return ReadError::Format(source),
+    match error {
+        StorageError::Corrupt { source, .. } => ReadError::Format(source),
         StorageError::ShortRead {
             requested,
             returned,
             ..
-        } => {
-            return ReadError::Format(persia_format::Error::Corrupt {
-                offset: requested.start,
-                reason: Corruption::UnexpectedEof {
-                    needed: requested.end.saturating_sub(requested.start),
-                    available: returned,
-                },
-            });
-        }
-        StorageError::NotFound { .. } => io::ErrorKind::NotFound,
-        StorageError::Denied { .. } => io::ErrorKind::PermissionDenied,
-        StorageError::Io { ref source, .. } => source.kind(),
-        _ => io::ErrorKind::Other,
-    };
-    ReadError::Io {
-        offset: range.start,
-        len: range.end.saturating_sub(range.start),
-        kind,
-        message: crate::causes::Causes(&error).to_string(),
+        } => ReadError::Format(persia_format::Error::Corrupt {
+            offset: requested.start,
+            reason: Corruption::UnexpectedEof {
+                needed: requested.end.saturating_sub(requested.start),
+                available: returned,
+            },
+        }),
+        error => ReadError::Store {
+            offset: range.start,
+            len: range.end.saturating_sub(range.start),
+            kind: error.kind(),
+            message: crate::causes::Causes(&error).to_string(),
+        },
     }
 }
 

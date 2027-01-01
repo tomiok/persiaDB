@@ -128,6 +128,19 @@ pub enum ReadError {
         /// The error as the storage layer reported it.
         message: String,
     },
+    /// A store failed to give the segment's bytes (a segment in an object store, ROADMAP 12.3.7): not about the bytes,
+    /// and not kept, as [`ReadError::Io`]. Its class says whether a later read may succeed.
+    #[error("reading {len} bytes of the segment at offset {offset} failed: {message}")]
+    Store {
+        /// Where the range starts.
+        offset: u64,
+        /// Its length.
+        len: u64,
+        /// The class of the store's error.
+        kind: persia_storage::ErrorKind,
+        /// The store's error with its causes.
+        message: String,
+    },
 }
 
 impl ReadError {
@@ -146,7 +159,8 @@ impl ReadError {
             | Self::ForeignTermInfo
             | Self::Tombstone { .. }
             | Self::Interrupted(_)
-            | Self::Io { .. } => false,
+            | Self::Io { .. }
+            | Self::Store { .. } => false,
         }
     }
 }

@@ -4453,8 +4453,8 @@ A manifest may be deleted once the one after it is older than the grace period, 
 segment or sidecar once no manifest still there names it and it is older than the grace period; a blob as §9.5 says.
 
 A remote writer needs `strong_list`, conditional creates and a compare-and-swap. What still trusts time is listed in
-ADR-0081; commits and takeovers do not. The remote WAL has to be fenced too, or acknowledge at commits only (ROADMAP
-12.3.4), and replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Only the reader (step 4) is built (ROADMAP 12.3).
+ADR-0081; commits and takeovers do not. The remote WAL is fenced by an object of its own (below), and
+replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Only the reader (step 4) is built (ROADMAP 12.3).
 
 **The reader** (`RemoteDatabase` in `persia-engine`, ROADMAP 12.3.3, 12.3.7) opens what the newest manifest names through any
 `Storage`, and writes nothing. Its rules:
@@ -4462,8 +4462,18 @@ ADR-0081; commits and takeovers do not. The remote WAL has to be fenced too, or 
   location (§8.7.1), is corruption. Without a manifest there is no database.
 - A refresh that finds a lower `seq` or fence token than it shows, or no manifest, fails and keeps what it shows.
 - When an object the manifest names is missing, the reader lists again. With a newer manifest it starts over from that
-  one: a deletion overtook it. Without one the object is lost, which is corruption.
-- It shows commits only, since the remote WAL is not designed yet (ROADMAP 12.3.4, ADR-0082 proposed).
+  one: a deletion overtook it. Without one the object is lost, which is corruption. This is for what an open or a refresh
+  reads. A block that a later search reads and the store lacks is a failed read of that search (ROADMAP 12.3.1).
+- It shows commits only, since the remote WAL is not built yet (ROADMAP 12.3.4, ADR-0082).
+
+**The log** (ADR-0082; not built yet, ROADMAP 12.3.4). `wal/<n:020>.wal` is one sequence, `n` rising by one, each object
+made by a conditional create with one in flight, and headed by its writer's fence token, `n` and its kind. A new writer,
+after its first commit, reads the newest object's token (a higher one stops it), creates a **fence object** at the next
+free key, lists again to see that nothing is above it, and replays from `wal_start` up to it before it acknowledges
+anything. A writer that meets another's object at its key is fenced. A document is acknowledged when its object is
+created. Fence objects and the newest object are never deleted; the others once they are below a committed `wal_start`,
+which is the `n` of the first object still needed. `Fsync` waits for the answer; `Async` returns once the upload has
+started, so the write is lost if the process dies first.
 
 ### 10.5 Local-first replication ("replicated" mode)
 `db.replicate("s3://…")`: local file is the primary; a background replicator uploads committed segments
