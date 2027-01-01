@@ -89,11 +89,15 @@ fn storage_kind(kind: StorageErrorKind) -> ErrorCode {
         StorageErrorKind::Transient => ErrorCode::Transient,
         StorageErrorKind::Corrupt => ErrorCode::Corrupt,
         StorageErrorKind::Unsupported => ErrorCode::Unsupported,
+        StorageErrorKind::Denied => ErrorCode::Denied,
         // The classifier does not decide what a missing object means, and a key or a range is one the layers above
         // the storage built: neither is the caller's input (ROADMAP 13.0.22; ADR-0063, amended).
         StorageErrorKind::NotFound | StorageErrorKind::InvalidInput | StorageErrorKind::Io => {
             FALLBACK
         }
+        // `#[non_exhaustive]`: a kind added below has this code until it has a row, and a test over
+        // `StorageErrorKind::ALL` fails until then.
+        _ => FALLBACK,
     }
 }
 
@@ -369,7 +373,7 @@ impl Classified for persia_blob::Error {
             Self::UnsupportedVersion { .. }
             | Self::UnsupportedFlags { .. }
             | Self::PackUnsupported(_)
-            | Self::ConditionalPutUnsupported
+            | Self::ConditionalPutUnsupported { .. }
             | Self::ResumeUnsupported => ErrorCode::Unsupported,
             Self::BlobNotFound { .. } => ErrorCode::NotFound,
             // Another writer's bytes or lock, or a pack that is not this database's any more.

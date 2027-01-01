@@ -774,10 +774,11 @@ create is part of the work (MinIO `If-None-Match`, GCS generation match, Azure `
 and a backend that cannot do it fails clearly (ROADMAP 12.1.4).
 
 Provider quickstarts and a note on request cost are ROADMAP 12.6, written when the backends exist.
-Since M2, a skeleton `docker-compose.dev.yml` starts the development emulators (MinIO,
-fake-gcs-server, Azurite) with `just dev-up` and stops them with `just dev-down` (ROADMAP 2.5.1).
-Their buckets and containers, and the integration tests that run against them, land with M12
-(ROADMAP 12.2.4).
+`docker-compose.dev.yml` starts the development emulators (MinIO, fake-gcs-server, Azurite) with
+`just dev-up` and stops them with `just dev-down` (ROADMAP 2.5.1). `just integration` runs the cloud
+backends against them, as CI does on every pull request (ROADMAP 12.2.4). No test reaches a real
+provider: what only one can show, such as Google Cloud Storage honoring its conditional create, is
+listed in SPEC §10.1.2.
 
 ### Kubernetes and sharding
 
@@ -851,7 +852,7 @@ not here.
 | **M9** Blobs | Pack file, remote blobs, GC | M1, M2 | Done, 44/44 |
 | **M10** Embedded API | `Db` / `Collection`, CLI, `v0.1.0-alpha` | M6, M7, M8, M9 | In progress, 117/126 |
 | **M11** Server | HTTP gateway, config, metrics, blob streaming (its gRPC core is 13.0) | M10 | In progress, 1/9 |
-| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 6/57 |
+| **M12** Cloud | S3, GCS, Azure, cache, replicate | M2, M6, M9 | In progress, 11/61 |
 | **M13** Kubernetes | Server (13.0), lease, shards, router, Helm | M10, M12 | In progress, 48/91 |
 | **M14** SDKs | Network clients after M13 (Rust and Go 14.2–14.3, compatibility 14.4, TypeScript 14.5 also after M11's gateway); embedded SDKs after M10 (14.6) | M13 for the network clients and M11 for 14.5; M10 for 14.6 | In progress, 1/31 |
 | **M15** v1.0 | Benchmarks, hardening, format freeze | M1–M14 (benchmarks may start after M7) | In progress, 40/85 |
@@ -997,7 +998,7 @@ with its protocol, collection admin calls, health checks, authentication, TLS, l
 
 ### M12 — Cloud storage backends
 
-In progress (6 of 57). S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
+In progress (11 of 61). S3, GCS, and Azure through one synchronous storage layer (the persia-cloud crate), the remote commit
 protocol, a block cache, replicated mode, and conformance tests against MinIO, fake-gcs-server,
 and Azurite. Documentation of IAM and request cost is part of the milestone.
 

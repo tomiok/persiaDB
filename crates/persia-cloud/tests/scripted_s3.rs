@@ -208,15 +208,14 @@ fn a_404_is_not_found_and_not_retried() {
 }
 
 #[test]
-fn a_403_is_a_permission_error_and_not_retried() {
-    let server = Server::start(vec![response(403, ""), response(200, "never")]);
-    let store = server.store(CloudOptions::new());
-    let err = store.get(&key()).unwrap_err();
-    let Error::Io { source, .. } = &err else {
-        panic!("{err:?}")
-    };
-    assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
-    assert_eq!(server.seen().len(), 1);
+fn a_401_and_a_403_are_denied_and_not_retried() {
+    for status in [401, 403] {
+        let server = Server::start(vec![response(status, ""), response(200, "never")]);
+        let store = server.store(CloudOptions::new());
+        let err = store.get(&key()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Denied, "{status}: {err:?}");
+        assert_eq!(server.seen().len(), 1, "{status}");
+    }
 }
 
 #[test]
@@ -544,14 +543,20 @@ fn a_redirect_is_not_followed() {
 
 #[test]
 fn a_refused_conditional_create_names_the_provider_and_the_option() {
-    // ROADMAP 12.1.4: until `Unsupported` carries a reason (12.1.7), a warning says why.
+    // ROADMAP 12.1.7: the error says which provider, why and which option; so does one warning (12.1.4).
     let server = Server::start(vec![response(200, "never")]);
     let store = server.store(CloudOptions::new());
     let capture = common::capture::Capture::default();
     let err = capture
         .during(|| store.put_if_absent(&key(), "m1".into()))
         .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err}");
+    let reason = "S3: an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so \
+                  (CloudOptions::conditional_put)";
+    assert_eq!(
+        err.to_string(),
+        format!("put_if_absent is not supported by this backend: {reason}")
+    );
+    assert_eq!(store.unsupported_reason(Op::PutIfAbsent), reason);
     let warnings: Vec<String> = capture
         .lines()
         .iter()
@@ -578,10 +583,15 @@ fn a_501_to_a_conditional_create_is_unsupported_and_not_retried() {
         matches!(
             err,
             Error::Unsupported {
-                op: Op::PutIfAbsent
+                op: Op::PutIfAbsent,
+                ..
             }
         ),
         "{err:?}"
+    );
+    assert_eq!(
+        store.unsupported_reason(Op::PutIfAbsent),
+        "S3: the endpoint answered 501 (not implemented) to a conditional create (CloudOptions::conditional_put)"
     );
     assert_eq!(server.seen().len(), 1);
     let warned = capture.lines().iter().any(|line| {
@@ -642,7 +652,8 @@ fn a_501_to_a_gcs_or_azure_conditional_create_is_unsupported_not_retried_and_wit
             matches!(
                 err,
                 Error::Unsupported {
-                    op: Op::PutIfAbsent
+                    op: Op::PutIfAbsent,
+                    ..
                 }
             ),
             "{url}: {err:?}"
@@ -749,7 +760,8 @@ fn a_providers_own_endpoint_with_conditional_put_off_refuses_put_if_absent_witho
             matches!(
                 err,
                 Error::Unsupported {
-                    op: Op::PutIfAbsent
+                    op: Op::PutIfAbsent,
+                    ..
                 }
             ),
             "{url}: {err:?}"

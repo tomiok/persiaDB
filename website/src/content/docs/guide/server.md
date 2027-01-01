@@ -156,10 +156,11 @@ create is part of the work (MinIO `If-None-Match`, GCS generation match, Azure `
 and a backend that cannot do it fails clearly (ROADMAP 12.1.4).
 
 Provider quickstarts and a note on request cost are ROADMAP 12.6, written when the backends exist.
-Since M2, a skeleton `docker-compose.dev.yml` starts the development emulators (MinIO,
-fake-gcs-server, Azurite) with `just dev-up` and stops them with `just dev-down` (ROADMAP 2.5.1).
-Their buckets and containers, and the integration tests that run against them, land with M12
-(ROADMAP 12.2.4).
+`docker-compose.dev.yml` starts the development emulators (MinIO, fake-gcs-server, Azurite) with
+`just dev-up` and stops them with `just dev-down` (ROADMAP 2.5.1). `just integration` runs the cloud
+backends against them, as CI does on every pull request (ROADMAP 12.2.4). No test reaches a real
+provider: what only one can show, such as Google Cloud Storage honoring its conditional create, is
+listed in SPEC §10.1.2.
 
 ## Kubernetes and sharding
 

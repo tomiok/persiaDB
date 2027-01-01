@@ -3978,6 +3978,7 @@ pub trait Storage: Send + Sync {
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>>;
     fn delete(&self, key: &Key) -> Result<()>;
     fn capabilities(&self) -> Capabilities; // conditional_put, strong_list, append
+    fn unsupported_reason(&self, op: Op) -> Cow<'static, str>; // provided: why `op` would be `Unsupported`
 }
 ```
 A **container adapter** implements the local single-file layout (SPEC §4) on top of the filesystem and
@@ -4039,9 +4040,12 @@ names, and no case folding).
 the writer lease, SPEC §11.3; no `Storage` operation returns it yet, and `put_if_absent` reports `AlreadyExists`
 instead), `Transient` (throttling, timeouts, 5xx, and a conditional write that conflicts with one still in flight,
 e.g. S3's 409 `ConditionalRequestConflict`: the operation may succeed if repeated), `Corrupt` (stored bytes violate
-the format, incl. `ShortRead`), `Io` (a local I/O failure), `InvalidInput` (bad key or range) and `Unsupported`
-(missing capability). Only `Transient` is retryable; backends classify their native errors into it, so callers
-never inspect backend-specific errors.
+the format, incl. `ShortRead`), `Io` (an I/O failure), `InvalidInput` (bad key or range), `Unsupported`
+(missing capability; the error carries a reason in the backend's words, which `unsupported_reason` gives without a
+request) and `Denied` (an object store refused the credentials, ROADMAP 12.1.7; a local file's permission error stays
+`Io`). The kinds are `#[non_exhaustive]`: a layer that maps them has a wildcard arm, and a test over `ErrorKind::ALL`.
+Only `Transient` is retryable; backends classify their native errors into it, so callers never inspect
+backend-specific errors.
 
 **Retries.** Backends retry `Transient` errors with a shared policy: at most `max_attempts` attempts (default 5),
 waiting before retry `n` (from 0) a uniformly random duration in `0..=min(max_delay, base_delay·2ⁿ)` ("full
@@ -4141,13 +4145,16 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   refused by the provider (`Io`).
   `list` lists the objects under the directory part of `<prefix>/<list prefix>` (up to its last `/`) and keeps the
   names that start with the whole of it, so a prefix matches by plain bytes as §10.1 says; a name outside the URL's
-  prefix, or not a valid key once the prefix is taken off, is skipped. A name the library cannot parse (an empty or
-  `.` segment, a control character) fails the whole listing (`Io`) instead, and a name ending in `/` (a console's
-  folder marker) is listed without it; Persia never writes either (ROADMAP 12.1.18). `get_range` checks that the
+  prefix, or not a valid key once the prefix is taken off, is skipped. Such a name's entry is cut out of the
+  provider's answer before the library parses it (ROADMAP 12.1.18): the library fails a whole listing for a name it
+  refuses (an empty or `.` segment, a control character) and drops a `/` at a name's end (a console's folder marker).
+  Azure's percent-encoded names (`Encoded="true"`, for a character XML cannot hold) are decoded there too. An answer
+  that is not a listing's XML is left as it is, and fails the call; one with a comment or a CDATA section, which no
+  provider writes, is left to the library too. `get_range` checks that the
   store returned exactly the bytes asked for (`ShortRead` otherwise, §10.1; a response that ignores the range is
   `Io`); `delete` of a missing object succeeds. S3 and GCS delete with one request per key, never their bulk calls;
   Azure's library deletes through Blob Batch, which reports a failed key inside a successful response, so a busy
-  provider's failure there is `Io`, not retried (ROADMAP 12.1.17).
+  provider's failure there is `Io`, not retried, and so is a refusal of that one key (ROADMAP 12.1.17).
 - **Threads.** Each store owns one runtime, built, driven and dropped only on its own thread (`persia-cloud-io`, its
   name resolution, and the EKS token file's read (§10.3), on at most 2 threads named `persia-cloud-blocking`). A name
   resolution or a file read blocked in the operating system can outlive a drop on its `persia-cloud-blocking` thread,
@@ -4190,7 +4197,7 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   unless the options allow them (an emulator), except the endpoints the libraries read credentials from: the instance
   metadata endpoints, ECS's `169.254.170.2`, a container full URI on a host §10.3 allows, and Azure's identity
   endpoint.
-- **Errors**, mapped from the library's: a missing object is `NotFound`; a 5xx other than 501, a 429, a 408, a
+- **Errors**, mapped from the library's: a missing object is `NotFound` (a 404 to a read or a delete); a 5xx other than 501, a 429, a 408, a
   timeout (connect or idle), a connection or transfer failure and a response the HTTP stack cannot parse are
   `Transient`; a 501 to a conditional create is `Unsupported` (the endpoint does not implement it; ROADMAP 12.1.4);
   any other 501, and a 3xx (redirects are not followed: S3's answer to a bucket in another region than the store's is
@@ -4198,12 +4205,30 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   412 or a 409, and a 304, which GCS and Azure send, from any provider: the read-back decides) is `AlreadyExists`
   (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with a write in
   flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
-  `Io` (an error of kind `PermissionDenied`, not retried) until ROADMAP 12.1.7 gives them a kind of their own
-  (`Denied`, with `ErrorKind` made `#[non_exhaustive]`); anything else is `Io`. An error's text and causes never
+  `Denied`, not retried (ROADMAP 12.1.7), from the endpoints credentials come from too. The status decides, so S3's 403
+  for a missing object, which it gives a caller without `s3:ListBucket`, and for an archived one are `Denied`, and its
+  400 `ExpiredToken` is `Io` (ROADMAP 12.1.37); anything else is `Io`. An error's text and causes never
   hold a response body, a request URL, a header or a credential: a cloud error is described by its operation, its
   key, the HTTP status and, for a request that got no response, the transport cause (connect, timeout, interrupted,
   with the operating system's error kind); the library's error is read to classify it, then dropped. The provider's
-  error code joins it with ROADMAP 12.1.6.
+  error code (the body's first `<Code>`) joins the status when it is one Persia lists (ROADMAP 12.1.6); of a code it
+  does not list the error says only that there was one.
+- **A missing bucket** or container (ROADMAP 12.1.6) is `Io` for every call, naming the bucket, not retried: never
+  `NotFound`, an empty listing or a delete's success, as a missing root is locally (§10.1.1). A 404 with the code
+  `NoSuchBucket` (S3, GCS) or `ContainerNotFound` (Azure) is one. A 404 to a write or a listing is one too when it has
+  no code Persia knows, since neither needs an object; the error then says the bucket may not exist. A read or a delete
+  answered without a code is a missing object: an endpoint that names none there (fake-gcs-server) cannot be told apart.
+  Answered with a code Persia does not know, it is `Io`: the server gave a reason, and not that the object is missing. A
+  404 with a code about something else (Azure's `ResourceNotFound`, for a request without credentials) is `Io` for
+  every call. Two answers have no body to read: a HEAD's (an empty range asks the object's size), and Azure's Blob
+  Batch, whose library keeps no code; after a 404 from either, one read of the object's first byte asks for the code. A
+  read refused there is `Denied`, so deleting a missing blob on Azure needs the read permission too.
+- **A request given up on** (a timeout, a lost connection) can still reach the provider and be applied later, after its
+  call was retried and returned, and after calls made since. A late create is refused only when its key exists by then. So a
+  late `put` can undo a newer one, a late create can bring back a deleted object, and a create that failed for its
+  caller can succeed after the caller read the key and found nothing: that read does not settle a commit (§10.4, step 2).
+  The first was seen on the three emulators in an experiment with a relay that held a request; no test keeps it. What
+  the commit, the lease and garbage collection need against it is not decided (ROADMAP 12.1.39).
 - **Capabilities.** `conditional_put` for the providers' own endpoints (unless `CloudOptions::conditional_put(false)`).
   With an overridden endpoint a store that ignores `If-None-Match` would let two writers both see `Created`, so it is
   claimed only when `CloudOptions::conditional_put(true)` says the endpoint honours it. That claim is trusted: nothing
@@ -4211,9 +4236,9 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   store can let two writers both see `Created` (§10.4). Without the capability `put_if_absent` is `Unsupported` before
   any request, and so is one the endpoint answers with a 501, which also withdraws the capability for the store's
   life: `capabilities()` says what a caller can count on from then on. A `warn` event (target `persia_cloud`), once per
-  store, names the provider and the option, and the error says only that `put_if_absent` is not supported (a reason
-  on `Unsupported` comes with ROADMAP 12.1.7). Decided, not yet built (ROADMAP 12.1.29): with the option unset on an
-  overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
+  store, names the provider and the option, and so does the reason of the error (`unsupported_reason`, §10.1; ROADMAP
+  12.1.7), which persia-blob's `ConditionalPutUnsupported` carries on. Decided, not yet built (ROADMAP 12.1.29): with
+  the option unset on an overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
   different bytes, then its delete; the capability is claimed when the second create is refused); a read-only open
   never probes, and an explicit setting is never probed. `strong_list`: yes (S3, GCS and Azure list read-after-write).
   `append`: no.
@@ -4224,9 +4249,20 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   metadata endpoint from the environment) with user information, a query or a fragment fails the open. Credentials are
   not wiped from memory: the provider library keeps its own copies.
 - **What a store reads from its machine** is §10.3's.
-- **Decided, not yet built**: a bucket or container that does not exist is never `NotFound` or an empty listing, the
-  cloud form of §10.1.1's "a missing root is `Io`" (ROADMAP 12.1.6); the AWS shared config and credentials files
-  (12.1.8).
+- **What the emulators show** (ROADMAP 12.2.4). CI runs the conformance suite of §10.1 against MinIO, Azurite and
+  fake-gcs-server on every pull request, with listings over their real continuation tokens, their missing buckets and
+  names that are no keys. MinIO and Azurite honour the conditional create Persia sends (`If-None-Match: *`): of the
+  writers of one key, one wins. Three limits are the servers' own:
+  - MinIO does not list a key under another key's name (`a/b` while `a` exists), against §10.1's flat namespace,
+    though it reads it. No key of the remote layout (§10.4) is under another, so nothing Persia writes is hidden.
+  - fake-gcs-server takes no upload of GCS's XML API, which Persia sends. The tests translate an upload to its JSON
+    API, so they show what Persia makes of the answers, not that GCS honours `x-goog-if-generation-match: 0`.
+  - It names no code for a missing bucket.
+
+  **Unverified, since only a real provider shows it** (ROADMAP 12.2.5): GCS honouring that header; S3's 409
+  `ConditionalRequestConflict`; the providers' own answers for a missing bucket, Azure's batch included; when they close
+  an idle connection; workload and managed identity.
+- **Decided, not yet built**: the AWS shared config and credentials files (ROADMAP 12.1.8).
 
 ### 10.2 URL schemes
 `persia::open("app.persia")`, `file:///…`, `s3://bucket/prefix`, `gs://bucket/prefix`, `az://account/container/prefix`,
@@ -4380,7 +4416,7 @@ Remote layout:
   LEASE                          writer lease (SPEC §11.3)
 ```
 1. Upload new segments/WAL objects (any order, immutable, content-named).
-2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**. `Created` ⇒ committed. `AlreadyExists` ⇒ another writer won ⇒ fence/abort (resolved against the writer's own bytes first, §10.1). An error ⇒ outcome unknown: the writer keeps its uploads (they may be referenced by the manifest) and reads `manifests/<seq+1>.mf` to resolve the outcome before retrying or aborting.
+2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**. `Created` ⇒ committed. `AlreadyExists` ⇒ another writer won ⇒ fence/abort (resolved against the writer's own bytes first, §10.1). An error ⇒ outcome unknown: the writer keeps its uploads (they may be referenced by the manifest) and reads `manifests/<seq+1>.mf` to resolve the outcome before retrying or aborting. A read that finds nothing does not resolve it: the create can still land (§10.1.2, "A request given up on"; what the writer does then is ROADMAP 12.1.39).
 3. Readers find the latest manifest by `list` (or a best-effort `CURRENT` hint) and may tail for newer ones.
 
 ### 10.5 Local-first replication ("replicated" mode)
@@ -5122,7 +5158,7 @@ follows the embedded `ErrorCode` (`docs/sdk/c-abi.md`):
 | `InvalidArgument` | `INVALID_ARGUMENT` |
 | `Corrupt` | `DATA_LOSS` |
 | `Unsupported`, `ReadOnly` | `FAILED_PRECONDITION` |
-| `Io` (and `Busy`, `Panic`, which Rust never returns) | `INTERNAL` |
+| `Io`, `Denied` (the node's credentials at its object store, never the caller's) (and `Busy`, `Panic`, which Rust never returns) | `INTERNAL` |
 | `Transient`, `Closed`, `Poisoned` | `UNAVAILABLE` |
 | `Limit` | `RESOURCE_EXHAUSTED` |
 | `Cancelled` | `DEADLINE_EXCEEDED` |

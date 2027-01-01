@@ -1040,6 +1040,7 @@ pub variant persia::ErrorCode::Cancelled
 pub variant persia::ErrorCode::Closed
 pub variant persia::ErrorCode::Conflict
 pub variant persia::ErrorCode::Corrupt
+pub variant persia::ErrorCode::Denied
 pub variant persia::ErrorCode::InvalidArgument
 pub variant persia::ErrorCode::Io
 pub variant persia::ErrorCode::Limit

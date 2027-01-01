@@ -426,8 +426,14 @@ const LAST_MODIFIED: &str = "Last-Modified: Wed, 23 Dec 2026 10:00:00 GMT\r\n";
 fn echo(status: u16, head: &Head, extra: &str) -> String {
     let authorization = head.header("authorization").unwrap_or("none");
     let proxy_authorization = head.header("proxy-authorization").unwrap_or("none");
+    // A 404's code says what is missing (ROADMAP 12.1.6).
+    let code = if status == 404 {
+        "NoSuchKey"
+    } else {
+        "AccessDenied"
+    };
     let body = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDenied</Code><Message>FAKE-ECHO-BODY \
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>FAKE-ECHO-BODY \
          {AKID} {AWS_SECRET} {SESSION} {SAS} {AZURE_KEY} {PROXY_PASSWORD} {GCS_PRIVATE_KEY}</Message>\
          <Request>{}</Request></Error>",
         head.dump()
@@ -1616,12 +1622,12 @@ fn signed_s3_errors_echoing_the_request_show_no_secret() {
         (
             "403",
             |head, _| Some(echo(403, head, "")),
-            Some(ErrorKind::Io),
+            Some(ErrorKind::Denied),
         ),
         (
             "401",
             |head, _| Some(echo(401, head, "WWW-Authenticate: FAKE-ECHO-CHALLENGE\r\n")),
-            Some(ErrorKind::Io),
+            Some(ErrorKind::Denied),
         ),
         (
             "500",
@@ -1801,7 +1807,7 @@ fn a_store_signed_by_keys_of_the_environment_shows_none_of_them() {
         .environment(environment);
     let store = CloudStorage::open(&url("s3://bucket/apps"), options).unwrap();
     let kinds = check_every_call("environment keys", &server, store, "env-keys");
-    assert_eq!(kind_of(&kinds, "get"), Some(ErrorKind::Io));
+    assert_eq!(kind_of(&kinds, "get"), Some(ErrorKind::Denied));
     assert!(
         server.seen().iter().any(|head| head
             .header("authorization")
@@ -2065,6 +2071,10 @@ fn credentials_fetched_from_metadata_and_container_endpoints_show_no_secret() {
             let err = bounded("a credential fetch", Duration::from_secs(30), move || {
                 traced.get(&key).unwrap_err()
             });
+            if status == 403 {
+                // Refused where the credentials come from, the call is refused (SPEC §10.1.2, Errors).
+                assert_eq!(err.kind(), ErrorKind::Denied, "{test}: {err:?}");
+            }
             let wire = wire_secrets(&failing.seen());
             assert_clean(&test, &chain_text(&err), &wire);
             assert_capture_clean(&wire);

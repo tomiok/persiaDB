@@ -470,6 +470,15 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   gRPC, an embedded single-file search database" from the next Release on (ROADMAP 13.0.4, 13.0.17): the formula of
   `v0.1.0-alpha` called its binary a placeholder, which that release's is. The server the query nodes run is ROADMAP
   13.0, renumbered from M11.
+- **Breaking** (`persia-storage`, `persia-blob`): a storage error says who refused and why (ROADMAP 12.1.7,
+  SPEC §10.1).
+  New `Error::Denied { op, target, source }` of the new `ErrorKind::Denied`: an object store refused the credentials (a
+  401 or a 403), which was `Error::Io`; a local file's permission error stays `Io`. `Error::Unsupported` has a `reason`,
+  and `Storage::unsupported_reason(op)`, a provided method, gives it without a request: a wrapper of a `Storage` should
+  forward it. `ErrorKind` is `#[non_exhaustive]`, with `ErrorKind::ALL` for a test over a mapping, so a `match` on it
+  needs a wildcard arm. `persia_blob::Error::ConditionalPutUnsupported` has the `reason` too, so a blob store on an
+  endpoint without conditional creates names the provider and `CloudOptions::conditional_put`. `persia` has a code for
+  the refusal, `ErrorCode::Denied` (`17 PERSIA_DENIED`); no database opens on an object store yet.
 - **Breaking** (`persia`): `RelaxOptions`, `FacetCounts` and `FacetValue` are `#[non_exhaustive]` (ROADMAP 10.5.35,
   ADR-0063 amendment of 2026-12-15), so a relaxation setting (SPEC §6.2.3) or a facet result can be added without
   another break once 1.0 is out. Their fields stay public to read and to assign, but a struct literal no longer

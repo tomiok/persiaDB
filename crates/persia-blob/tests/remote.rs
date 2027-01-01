@@ -200,17 +200,17 @@ fn a_backend_without_conditional_put_cannot_store_blobs_but_reads() {
     let store = RemoteBlobStore::new(NoConditionalPut(inner));
     assert!(matches!(
         store.stage_chunk(UploadId::new(9), 0, b"x"),
-        Err(Error::ConditionalPutUnsupported)
+        Err(Error::ConditionalPutUnsupported { reason }) if reason == "no conditional put here"
     ));
     assert!(matches!(
         store.bind(&m),
-        Err(Error::ConditionalPutUnsupported)
+        Err(Error::ConditionalPutUnsupported { reason }) if reason == "no conditional put here"
     ));
     let small =
         BlobManifest::new(blob_id_of(b""), 0, m.chunk_size(), UploadId::new(1), vec![]).unwrap();
     assert!(matches!(
         store.bind_small(&small, b""),
-        Err(Error::ConditionalPutUnsupported)
+        Err(Error::ConditionalPutUnsupported { reason }) if reason == "no conditional put here"
     ));
     assert_eq!(read_range(&store, &blob_ref(&m), 0..9).unwrap(), data);
 }
@@ -456,15 +456,15 @@ fn a_backend_that_claims_conditional_put_but_refuses_it_cannot_store_blobs() {
     });
     assert!(matches!(
         store.stage_chunk(UploadId::new(1), 0, b"x"),
-        Err(Error::ConditionalPutUnsupported)
+        Err(Error::ConditionalPutUnsupported { reason }) if reason == "it claimed too much"
     ));
     let m = common::manifest_of(b"", 4, 1);
     assert!(matches!(
         store.bind(&m),
-        Err(Error::ConditionalPutUnsupported)
+        Err(Error::ConditionalPutUnsupported { reason }) if reason == "it claimed too much"
     ));
     assert!(matches!(
         store.bind_small(&m, b""),
-        Err(Error::ConditionalPutUnsupported)
+        Err(Error::ConditionalPutUnsupported { reason }) if reason == "it claimed too much"
     ));
 }

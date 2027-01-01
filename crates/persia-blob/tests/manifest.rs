@@ -1256,10 +1256,16 @@ fn is_corruption_is_true_for_corrupt_only() {
         (
             Error::Storage(persia_storage::Error::Unsupported {
                 op: persia_storage::Op::Get,
+                reason: "no reads".into(),
             }),
             false,
         ),
-        (Error::ConditionalPutUnsupported, false),
+        (
+            Error::ConditionalPutUnsupported {
+                reason: "none".into(),
+            },
+            false,
+        ),
         (Error::InvalidResume { what: "x" }, false),
         //
         //
@@ -1367,9 +1373,9 @@ fn is_corruption_is_true_for_corrupt_only() {
             | Error::PackOfAnotherDatabase { .. }
             | Error::ChunkNotStaged { .. } => "pack",
             // -- remote (9.3) --
-            Error::Storage(_) | Error::ConditionalPutUnsupported | Error::InvalidResume { .. } => {
-                "remote"
-            }
+            Error::Storage(_)
+            | Error::ConditionalPutUnsupported { .. }
+            | Error::InvalidResume { .. } => "remote",
             //
             //
             // -- documents (9.4) --

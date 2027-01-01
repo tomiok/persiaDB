@@ -280,7 +280,7 @@ deny:
 # What CI runs on every pull request, in CI order, except its `miri`, `msrv`, `publish-dry-run` and `package-tests`
 # jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), which take longer, `test-windows`, and
 # the `install` and `binstall` jobs, which install the newest Release and the Release of the workspace's version, and
-# the `brew` job, which installs from the Homebrew tap.
+# the `brew` job, which installs from the Homebrew tap, and the `emulators` job (`just integration`), which needs Docker.
 # Needs the network (`semver` reads crates.io).
 check: lint test semver repo-checks deny
 
@@ -323,9 +323,9 @@ bench package="persia-engine":
 coverage:
     cargo llvm-cov --workspace --html
 
-# Cloud-emulator integration tests: MinIO, fake-gcs-server, Azurite (ROADMAP 12.2.4)
+# The cloud backends against MinIO, fake-gcs-server and Azurite (ROADMAP 12.2.4; needs Docker; not in `check`)
 integration:
-    @echo "not implemented yet: emulator integration tests land with M12 (ROADMAP 12.2.4)"; exit 1
+    bash scripts/emulators.sh
 
 # Build the image of persia-server from the Dockerfile and test it: non-root on a read-only root filesystem, a
 # probe, a call with a key and one without, SIGTERM (scripts/image.sh; needs Docker and the network; not in `check`;

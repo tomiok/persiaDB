@@ -364,6 +364,17 @@ fn container_error(key: &Key, op: Op, e: container::Error) -> Error {
     }
 }
 
+/// A write to the view of a container (SPEC §10.1): refused, since a commit is no `put` of one object.
+fn read_only(op: Op) -> Error {
+    Error::Unsupported {
+        op,
+        reason: READ_ONLY.into(),
+    }
+}
+
+/// Why the view of a container refuses a write.
+const READ_ONLY: &str = "a container's objects are read-only: a commit writes them";
+
 impl<F: ContainerFile + Sync> Storage for ContainerObjects<'_, F> {
     fn get_range(&self, key: &Key, range: Range<u64>) -> Result<ByteSource> {
         persia_storage::check_range(key, &range)?;
@@ -392,13 +403,11 @@ impl<F: ContainerFile + Sync> Storage for ContainerObjects<'_, F> {
     }
 
     fn put(&self, _: &Key, _: Bytes) -> Result<()> {
-        Err(Error::Unsupported { op: Op::Put })
+        Err(read_only(Op::Put))
     }
 
     fn put_if_absent(&self, _: &Key, _: Bytes) -> Result<PutOutcome> {
-        Err(Error::Unsupported {
-            op: Op::PutIfAbsent,
-        })
+        Err(read_only(Op::PutIfAbsent))
     }
 
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
@@ -425,10 +434,14 @@ impl<F: ContainerFile + Sync> Storage for ContainerObjects<'_, F> {
     }
 
     fn delete(&self, _: &Key) -> Result<()> {
-        Err(Error::Unsupported { op: Op::Delete })
+        Err(read_only(Op::Delete))
     }
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
+    }
+
+    fn unsupported_reason(&self, _: Op) -> std::borrow::Cow<'static, str> {
+        READ_ONLY.into()
     }
 }

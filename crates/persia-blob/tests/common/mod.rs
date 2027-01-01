@@ -113,6 +113,7 @@ impl<S: Storage> Storage for NoConditionalPut<S> {
     fn put_if_absent(&self, _: &Key, _: Bytes) -> Result<PutOutcome> {
         Err(persia_storage::Error::Unsupported {
             op: Op::PutIfAbsent,
+            reason: "the call was made anyway".into(),
         })
     }
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
@@ -126,6 +127,10 @@ impl<S: Storage> Storage for NoConditionalPut<S> {
             conditional_put: false,
             ..self.0.capabilities()
         }
+    }
+    fn unsupported_reason(&self, op: Op) -> std::borrow::Cow<'static, str> {
+        assert_eq!(op, Op::PutIfAbsent);
+        "no conditional put here".into()
     }
 }
 
@@ -326,6 +331,7 @@ impl<S: Storage> Storage for Scripted<S> {
         if self.unsupported {
             return Err(persia_storage::Error::Unsupported {
                 op: Op::PutIfAbsent,
+                reason: "it claimed too much".into(),
             });
         }
         if let Some(answer) = self.puts.lock().unwrap().pop_front() {

@@ -1,12 +1,13 @@
-# Cloud-storage emulators for local development and the M12 integration tests (ROADMAP 2.5.1, 12.2.4; SPEC §10, §15).
-# This is a skeleton: buckets, containers and the test harness that uses them land in M12.
+# Cloud-storage emulators for local development and the tests of persia-cloud (ROADMAP 2.5.1, 12.2.4; SPEC §10.1.2).
 #
+#   just integration  # start them, make their buckets, run crates/persia-cloud/tests/emulators.rs, stop them
 #   just dev-up     # start the emulators in the background
 #   just dev-down   # stop them and drop their data (`down --volumes`: the images declare anonymous volumes)
 #
 # Every image is pinned by the digest of its multi-arch index, so a pull is reproducible; the tag is only a readable
 # label. The `repo_checks` tests in xtask reject an unpinned image. To bump one, look up the new index digest
-# (`docker buildx imagetools inspect <image>:<tag>`) and change tag and digest together.
+# (`docker buildx imagetools inspect <image>:<tag>`) and change tag and digest together. Two tests pin a defect of an
+# image and fail when a bump mends it; each says what to do then.
 #
 # Ports bind to 127.0.0.1 only. The credentials below are fixed, well-known development values, not secrets.
 
@@ -25,7 +26,7 @@ services:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
 
-  # GCS JSON API over plain HTTP on :4443; data lives in memory.
+  # GCS JSON API, and the reads of its XML API, over plain HTTP on :4443; data lives in memory.
   fake-gcs:
     image: fsouza/fake-gcs-server:1.56.1@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef
     command: ["-scheme", "http", "-port", "4443", "-public-host", "localhost:4443", "-external-url", "http://localhost:4443", "-backend", "memory"]

@@ -41,7 +41,8 @@ pub(crate) const fn grpc_code(code: ErrorCode) -> Code {
         ErrorCode::Corrupt => Code::DataLoss,
         ErrorCode::Unsupported | ErrorCode::ReadOnly => Code::FailedPrecondition,
         // `Busy` and `Panic` are never returned from Rust (they are the C ABI's).
-        ErrorCode::Io | ErrorCode::Busy | ErrorCode::Panic => Code::Internal,
+        // `Denied` is the node's credentials at its object store, never the caller's.
+        ErrorCode::Io | ErrorCode::Denied | ErrorCode::Busy | ErrorCode::Panic => Code::Internal,
         ErrorCode::Transient | ErrorCode::Closed | ErrorCode::Poisoned => Code::Unavailable,
         ErrorCode::Limit => Code::ResourceExhausted,
         ErrorCode::Cancelled => Code::DeadlineExceeded,
@@ -264,6 +265,7 @@ mod tests {
             (ErrorCode::Poisoned, Code::Unavailable),
             (ErrorCode::Cancelled, Code::DeadlineExceeded),
             (ErrorCode::Unauthenticated, Code::Unauthenticated),
+            (ErrorCode::Denied, Code::Internal),
         ];
         let rows: Vec<ErrorCode> = table.iter().map(|row| row.0).collect();
         assert_eq!(rows, ErrorCode::ALL, "one row for each code, in its order");

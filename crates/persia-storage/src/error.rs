@@ -6,6 +6,7 @@
 
 use core::fmt;
 use core::ops::Range;
+use std::borrow::Cow;
 use std::io;
 
 use crate::key::{InvalidKey, Key};
@@ -111,6 +112,17 @@ pub enum Error {
         /// The OS error.
         source: io::Error,
     },
+    /// The backend refused the caller's credentials for this operation: a 401 or a 403 of an object store. Repeating it
+    /// cannot help. A local file's permission error stays [`Error::Io`].
+    #[error("access denied in {op} of {target:?}")]
+    Denied {
+        /// The refused operation.
+        op: Op,
+        /// The key or prefix.
+        target: String,
+        /// The backend's error.
+        source: BoxError,
+    },
     /// A string is not a valid key or prefix.
     #[error(transparent)]
     InvalidKey(#[from] InvalidKey),
@@ -124,15 +136,21 @@ pub enum Error {
     },
     /// The backend lacks the capability `op` needs (e.g. `put_if_absent` without
     /// [`Capabilities::conditional_put`](crate::Capabilities::conditional_put)).
-    #[error("{op} is not supported by this backend")]
+    #[error("{op} is not supported by this backend: {reason}")]
     Unsupported {
         /// The unsupported operation.
         op: Op,
+        /// Why, in the backend's words: what lacks the capability and, when one exists, the option that claims it.
+        reason: Cow<'static, str>,
     },
 }
 
 /// The class of an [`Error`], which is all a caller should branch on (SPEC §10.1).
+///
+/// `#[non_exhaustive]`: match with a wildcard arm. A layer that maps kinds checks its table against
+/// [`ErrorKind::ALL`] in a test, so a kind added here fails that test until it has a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ErrorKind {
     /// [`Error::NotFound`].
     NotFound,
@@ -148,6 +166,22 @@ pub enum ErrorKind {
     InvalidInput,
     /// [`Error::Unsupported`].
     Unsupported,
+    /// [`Error::Denied`].
+    Denied,
+}
+
+impl ErrorKind {
+    /// Every kind.
+    pub const ALL: &'static [Self] = &[
+        Self::NotFound,
+        Self::Conflict,
+        Self::Transient,
+        Self::Corrupt,
+        Self::Io,
+        Self::InvalidInput,
+        Self::Unsupported,
+        Self::Denied,
+    ];
 }
 
 impl Error {
@@ -161,6 +195,7 @@ impl Error {
             Self::Io { .. } => ErrorKind::Io,
             Self::InvalidKey(_) | Self::InvalidRange { .. } => ErrorKind::InvalidInput,
             Self::Unsupported { .. } => ErrorKind::Unsupported,
+            Self::Denied { .. } => ErrorKind::Denied,
         }
     }
 
@@ -233,10 +268,27 @@ mod tests {
             (
                 Error::Unsupported {
                     op: Op::PutIfAbsent,
+                    reason: "no conditional create".into(),
                 },
                 ErrorKind::Unsupported,
             ),
+            (
+                Error::Denied {
+                    op: Op::List,
+                    target: "segments/".into(),
+                    source: "403".into(),
+                },
+                ErrorKind::Denied,
+            ),
         ]
+    }
+
+    #[test]
+    fn every_kind_is_listed_once_and_has_a_variant() {
+        let listed: std::collections::HashSet<_> = ErrorKind::ALL.iter().copied().collect();
+        assert_eq!(listed.len(), ErrorKind::ALL.len(), "a kind twice");
+        let made: std::collections::HashSet<_> = all().iter().map(|(_, kind)| *kind).collect();
+        assert_eq!(made, listed);
     }
 
     #[test]
@@ -266,7 +318,8 @@ mod tests {
                 r#"I/O error in put of "k""#,
                 r#"invalid key "../x": '.' or '..' segment"#,
                 "invalid range 5..4 of segments/c/1.seg",
-                "put_if_absent is not supported by this backend",
+                "put_if_absent is not supported by this backend: no conditional create",
+                r#"access denied in list of "segments/""#,
             ]
         );
         // A cause is the source, and stays out of the message (ROADMAP 10.5.58): the chain joined holds it once.
@@ -281,6 +334,7 @@ mod tests {
                 r#"transient failure in get of "k": 503 slow down"#,
                 "corrupt object segments/c/1.seg: corrupt data at offset 7: overlong varint (non-canonical encoding)",
                 r#"I/O error in put of "k": disk full"#,
+                r#"access denied in list of "segments/": 403"#,
             ]
         );
     }
