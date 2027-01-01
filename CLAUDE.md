@@ -59,7 +59,7 @@ PROGRESS.md         # GENERATED status graph — never edit by hand
 
 ## Commands
 
-`just check` runs what CI runs on every PR except its slower `miri`, `msrv`, `publish-dry-run` and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), `test-windows`, the `install` and `binstall` jobs (they install the newest Release, and the Release of the workspace's version), and the `brew` job (it installs from the Homebrew tap); it needs the network (`scripts/semver.sh` reads crates.io's index); `just` lists all recipes. The underlying commands:
+`just check` runs what CI runs on every PR except its slower `miri`, `msrv`, `publish-dry-run` and `package-tests` jobs (`just miri`, `just msrv`, `just publish-dry-run`, `just package-tests`), `test-windows`, the `install` and `binstall` jobs (they install the newest Release, and the Release of the workspace's version), the `brew` job (it installs from the Homebrew tap), and the `emulators` job (`just integration`, it needs Docker); it needs the network (`scripts/semver.sh` reads crates.io's index); `just` lists all recipes. The underlying commands:
 
 ```bash
 cargo fmt --all -- --check
