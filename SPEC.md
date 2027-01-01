@@ -4195,7 +4195,10 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   - Once it has started, a request fails `Transient` when it makes no **progress** for the idle timeout, in either
     direction: progress is the HTTP stack taking the next piece (at most 64 KiB) of the request body, the response
     headers arriving, or a piece of the response body arriving. No limit applies to a whole request: a transfer that
-    keeps moving is never cut off, whatever its length or speed.
+    keeps moving is never cut off, whatever its length or speed. One exception: each request of `get_versioned` and
+    `put_if_version` fails `Transient` after 5 s as a whole, and the call is retried for 10 s at most (less with a
+    smaller request budget), so it returns within about 20 s: they carry the 52 bytes of the writer lease, whose holder
+    must hear of an unanswered renewal while there is time to repeat it (§11.3).
   - Progress is counted where the HTTP stack takes the body, so after the last piece is taken up to about 0.5 MiB
     (the HTTP and TLS buffers) plus the operating system's send buffer must reach the server, and its answer begin,
     within one idle timeout: at the default, an upload slower than about 16 KiB/s can fail at its end.
@@ -4210,12 +4213,15 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   endpoint.
 - **Errors**, mapped from the library's: a missing object is `NotFound` (a 404 to a read or a delete); a 5xx other than 501, a 429, a 408, a
   timeout (connect or idle), a connection or transfer failure and a response the HTTP stack cannot parse are
-  `Transient`; a 501 to a conditional create is `Unsupported` (the endpoint does not implement it; ROADMAP 12.1.4);
+  `Transient`; a 501 to a conditional create or update is `Unsupported` (the endpoint does not implement it; ROADMAP
+  12.1.4, 13.1.1);
   any other 501, and a 3xx (redirects are not followed: S3's answer to a bucket in another region than the store's is
   one), are `Io`, not retried; a 409 on a plain `put` is `Transient`; a conditional create that finds the object (a
   412 or a 409, and a 304, which GCS and Azure send, from any provider: the read-back decides) is `AlreadyExists`
   (then resolved, §10.1), and one whose read-back finds no object is `Transient` (it conflicted with a write in
-  flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; 401 and 403 are
+  flight, S3's 409 `ConditionalRequestConflict`), so no response body is parsed for it; the same answers to a
+  conditional update are resolved by its read-back: the caller's bytes mean it was made, the expected version still in
+  place is `Transient`, any other is `Conflict`, and no object is `NotFound`; 401 and 403 are
   `Denied`, not retried (ROADMAP 12.1.7), from the endpoints credentials come from too. The status decides, so S3's 403
   for a missing object, which it gives a caller without `s3:ListBucket`, and for an archived one are `Denied`, and its
   400 `ExpiredToken` is `Io` (ROADMAP 12.1.37); anything else is `Io`. An error's text and causes never
@@ -4253,8 +4259,10 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   the option unset on an overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
   different bytes, then its delete; the capability is claimed when the second create is refused); a read-only open
   never probes, and an explicit setting is never probed. `strong_list`: yes (S3, GCS and Azure list read-after-write).
-  `append`: no. `compare_and_swap` (ADR-0083) is claimed with `conditional_put` and under the same option: `If-Match` with
-  the `ETag` on S3 and Azure, the generation on GCS. A 501 to a conditional update withdraws it alone.
+  `append`: no. `compare_and_swap` (ADR-0083): `If-Match` with the `ETag` on S3 and Azure, the generation on GCS. It is
+  claimed by the same rule under an option of its own, `CloudOptions::compare_and_swap`, since an endpoint can honour
+  one condition and ignore the other; its warning, its reason and its 501 are its own too. A false claim lets two
+  writers take the same fence token, and then each can lose what the other commits (§11.3).
 - **Secrets** (SPEC §17). An explicit credential, a proxy's user information and every value of the store's
   environment (§10.3) are kept out of every `Debug`, `Display`, error and `tracing` event of `persia-cloud`:
   `CloudOptions`' and `CloudStorage`'s `Debug` show the credential's kind, the names of the environment's variables,
@@ -4626,7 +4634,10 @@ creation in v1; resharding (split) is a post-v1 operation designed around segmen
 Lease object `LEASE` = `{holder_id, fence_token, expires_at, renewal}` (ADR-0081), changed only by a compare-and-swap on
 the version last read (`put_if_version`, §10.1: `If-Match`, or GCS's generation), never by a plain `put`, which can land late (§10.1.2), and never
 deleted: a release writes an expired one. `renewal` counts up, so no two versions have equal bytes, and so an equal S3
-`ETag`; a holder whose swap had an unknown outcome reads the lease, and has won if its own version is there.
+`ETag`; a holder whose swap had an unknown outcome repeats it with the same bytes, and has won if the store finds them
+there (§10.1). Nobody else may delete it either: the writer that holds it may not have committed yet, so the next one,
+with only the manifests to go by, would take the same fence token. An open that finds manifests and no lease therefore
+fails and writes nothing.
 `holder_id` is random for each open. Every acquisition, of one's own earlier lease too, takes a fence token above both the
 lease's and the newest manifest's, below 2^32. Every manifest embeds it. A writer whose lease lapsed MUST stop writing.
 The lease only keeps writers from fighting: what makes two of them safe is the commit (§10.4), which trusts no clock: a
@@ -4648,9 +4659,11 @@ field outside its range is corruption. A lease that does not decode fails the op
 **Its time** (`WriterLease`, ROADMAP 13.1.1). It lasts 30 s from each renewal, and a thread of the writer renews it every
 10 s. While `expires_at` is ahead of the clock of another open, that open fails at once and says how long is left. The
 holder goes by its own monotonic clock, from before each request was sent; once that time is over the lease is lost for
-good, and the writer checks it before each request that writes. A renewal the store did not answer is repeated every
-2 s with the same bytes, before any other change. A close releases the lease; after a crash the next writer waits for its
-end. Built: the lease alone; no writer uses it yet (ROADMAP 12.3.2).
+good, and the writer checks it before each request that writes. A renewal the store did not answer is repeated with the
+same bytes, before any other change, 2 s after the store gave up on it (at most about 20 s on the cloud backends,
+§10.1.2). It lasts from when it was first sent, so once it is settled a renewal from now follows at once. A close
+releases the lease; after a crash the next writer waits for its end. Built: the lease alone; no writer uses it yet
+(ROADMAP 12.3.2).
 
 ### 11.4 Replica refresh
 Readers poll for the next manifest seq (default 1 s, with jitter) and swap snapshots atomically.

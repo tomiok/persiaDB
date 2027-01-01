@@ -17,8 +17,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 - `persia-engine`: `lease::WriterLease`, the writer lease of a database on an object store (ROADMAP 13.1.1; SPEC §11.3,
   ADR-0083): it keeps a second writer out and gives each open a fence token of its own. No writer uses it yet.
 - `persia-storage`, `persia-cloud`: a compare-and-swap, `Storage::get_versioned` and `Storage::put_if_version`, on the
-  memory and cloud backends (SPEC §10.1). Both are provided methods that answer `Unsupported`.
-
+  memory and cloud backends (SPEC §10.1). Both are provided methods that answer `Unsupported`. An overridden endpoint
+  has it only with `CloudOptions::compare_and_swap(true)`.
 - `persia-engine`: `RemoteDatabase` opens and refreshes a database read-only from any `Storage` holding the remote layout
   (ROADMAP 12.3.3, 12.3.7; SPEC §10.4). It shows committed documents only. Nothing writes that layout yet, and `persia`
   does not open cloud URLs yet. `DatabaseError` has four new variants for it: `NoDatabase`, `MissingObject`,

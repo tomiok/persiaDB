@@ -16,7 +16,7 @@ mod common;
 
 use bytes::Bytes;
 use persia_cloud::{CloudOptions, CloudStorage, Environment, Proxy};
-use persia_storage::retry::{ManualClock, RetryPolicy};
+use persia_storage::retry::{Clock, ManualClock, RetryPolicy};
 use persia_storage::{CloudUrl, Error, ErrorKind, Key, ObjectVersion, Op, PutOutcome, Storage};
 
 /// A request as the server read it.
@@ -803,9 +803,36 @@ fn a_providers_own_endpoint_with_conditional_put_off_refuses_put_if_absent_witho
     }
 }
 
+const PROVIDERS: [&str; 3] = [
+    "s3://bucket/apps",
+    "gs://bucket/apps",
+    "az://acct/cont/apps",
+];
+
+fn claiming() -> CloudOptions {
+    CloudOptions::new()
+        .conditional_put(true)
+        .compare_and_swap(true)
+}
+
+/// An answer about the object's `n`th version, in the header each provider names it in.
+fn nth_version(status: u16, n: u8, body: &str) -> String {
+    response_with(status, &format!("x-goog-generation: 4{n}\r\n"), body)
+        .replace("\"e1\"", &format!("\"e{n}\""))
+}
+
+/// How the store at `url` names it.
+fn name_of(url: &str, n: u8) -> String {
+    if url.starts_with("gs") {
+        format!("4{n}")
+    } else {
+        format!("\"e{n}\"")
+    }
+}
+
 /// A store on `server` that claims conditional writes, and the version its first read names.
 fn read_version(server: &Server, url: &str) -> (CloudStorage, ObjectVersion) {
-    let store = server.store_at(url, CloudOptions::new().conditional_put(true));
+    let store = server.store_at(url, claiming());
     let (data, version) = store.get_versioned(&key()).unwrap();
     assert_eq!(data, "one");
     (store, version)
@@ -857,10 +884,7 @@ fn a_gcs_update_whose_answer_names_no_generation_is_read_back() {
     assert_eq!(next.as_str(), "42");
     // A read that names none either has no version to give.
     let server = Server::start(vec![response(200, "one")]);
-    let store = server.store_at(
-        "gs://bucket/apps",
-        CloudOptions::new().conditional_put(true),
-    );
+    let store = server.store_at("gs://bucket/apps", claiming());
     let err = store.get_versioned(&key()).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Io, "{err:?}");
 }
@@ -868,69 +892,119 @@ fn a_gcs_update_whose_answer_names_no_generation_is_read_back() {
 #[test]
 fn a_lost_answer_to_an_update_is_resolved_by_the_bytes_found() {
     // SPEC §10.1: the first attempt was applied and its answer lost; the retry finds another version.
-    for (found, wins) in [("two", true), ("theirs", false)] {
-        let server = Server::start(vec![
-            response(200, "one"),
-            response(503, ""),
-            response(412, ""),
-            response(200, found).replace("\"e1\"", "\"e2\""),
-        ]);
-        let (store, version) = read_version(&server, "s3://bucket/apps");
-        let swapped = store.put_if_version(&key(), "two".into(), &version);
-        if wins {
-            assert_eq!(swapped.unwrap().as_str(), "\"e2\"");
-        } else {
-            assert_eq!(swapped.unwrap_err().kind(), ErrorKind::Conflict);
+    for url in PROVIDERS {
+        for (found, wins) in [("two", true), ("theirs", false)] {
+            let server = Server::start(vec![
+                nth_version(200, 1, "one"),
+                response(503, ""),
+                response(412, ""),
+                nth_version(200, 2, found),
+            ]);
+            let (store, version) = read_version(&server, url);
+            let swapped = store.put_if_version(&key(), "two".into(), &version);
+            if wins {
+                assert_eq!(swapped.unwrap().as_str(), name_of(url, 2));
+            } else {
+                assert_eq!(swapped.unwrap_err().kind(), ErrorKind::Conflict, "{url}");
+            }
+            assert_eq!(server.seen().len(), 4, "{url}");
         }
-        assert_eq!(server.seen().len(), 4);
     }
+}
+
+#[test]
+fn a_swap_is_retried_for_ten_seconds_at_most() {
+    // SPEC §10.1.2: without a request budget too, so who holds a lease hears of it in time.
+    let clock = Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH));
+    let server = Server::start(vec![response(503, ""); 50]);
+    let policy = RetryPolicy {
+        max_attempts: 50,
+        base_delay: Duration::from_secs(2),
+        max_delay: Duration::from_secs(5),
+    };
+    let options = claiming()
+        .environment(Environment::empty())
+        .endpoint(server.endpoint.clone())
+        .allow_http(true)
+        .skip_signature(true)
+        .retry(policy)
+        .clock(Arc::<ManualClock>::clone(&clock))
+        .jitter_seed(7);
+    let url = CloudUrl::parse("s3://bucket/apps").unwrap();
+    let store = CloudStorage::open(&url, options).unwrap();
+    let version = ObjectVersion::new("\"e1\"");
+    for call in [
+        store.get_versioned(&key()).map(drop),
+        store
+            .put_if_version(&key(), "two".into(), &version)
+            .map(drop),
+    ] {
+        assert_eq!(call.unwrap_err().kind(), ErrorKind::Transient);
+    }
+    let took = clock.monotonic();
+    assert!(took <= Duration::from_secs(20), "{took:?} for the two");
+    assert!(server.seen().len() > 2, "it was retried");
 }
 
 #[test]
 fn an_update_refused_while_the_version_stands_is_repeated() {
     // S3's 409 ConditionalRequestConflict: a write in flight, which then failed. Nobody won, so nobody lost.
-    for status in [409, 412] {
+    for (url, status) in PROVIDERS.iter().flat_map(|url| [(url, 409), (url, 412)]) {
         let server = Server::start(vec![
-            response(200, "one"),
+            nth_version(200, 1, "one"),
             response(status, ""),
-            response(200, "one"),
-            response(200, "").replace("\"e1\"", "\"e2\""),
+            nth_version(200, 1, "one"),
+            nth_version(200, 2, ""),
         ]);
-        let (store, version) = read_version(&server, "s3://bucket/apps");
+        let (store, version) = read_version(&server, url);
         let next = store
             .put_if_version(&key(), "two".into(), &version)
             .unwrap();
-        assert_eq!(next.as_str(), "\"e2\"", "{status}");
-        assert_eq!(server.seen().len(), 4, "{status}");
+        assert_eq!(next.as_str(), name_of(url, 2), "{url} {status}");
+        assert_eq!(server.seen().len(), 4, "{url} {status}");
     }
 }
 
 #[test]
 fn a_501_to_a_conditional_update_withdraws_that_capability_alone() {
-    let server = Server::start(vec![response(200, "one"), response(501, "")]);
-    let (store, version) = read_version(&server, "s3://bucket/apps");
-    let err = store
-        .put_if_version(&key(), "two".into(), &version)
-        .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
-    assert_eq!(
-        store.unsupported_reason(Op::PutIfVersion),
-        "S3: the endpoint answered 501 (not implemented) to a conditional update (CloudOptions::conditional_put)"
-    );
-    let capabilities = store.capabilities();
-    assert!(capabilities.conditional_put && !capabilities.compare_and_swap);
-    assert_eq!(
-        store.get_versioned(&key()).unwrap_err().kind(),
-        ErrorKind::Unsupported
-    );
-    assert_eq!(server.seen().len(), 2, "refused before any request");
+    for (url, provider) in PROVIDERS
+        .into_iter()
+        .zip(["S3", "GCS", "Azure Blob Storage"])
+    {
+        let server = Server::start(vec![nth_version(200, 1, "one"), response(501, "")]);
+        let (store, version) = read_version(&server, url);
+        let err = store
+            .put_if_version(&key(), "two".into(), &version)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
+        assert_eq!(
+            store.unsupported_reason(Op::PutIfVersion),
+            format!(
+                "{provider}: the endpoint answered 501 (not implemented) to a conditional update \
+                 (CloudOptions::compare_and_swap)"
+            )
+        );
+        let capabilities = store.capabilities();
+        assert!(capabilities.conditional_put && !capabilities.compare_and_swap);
+        assert_eq!(
+            store.get_versioned(&key()).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(server.seen().len(), 2, "refused before any request");
+    }
 }
 
 #[test]
 fn an_overridden_endpoint_claims_no_compare_and_swap_by_default() {
+    // Nor does one that says it honours a conditional create: it can honour that and ignore `If-Match`.
     let server = Server::start(vec![]);
-    let store = server.store(CloudOptions::new());
+    let store = server.store(CloudOptions::new().conditional_put(true));
     assert!(!store.capabilities().compare_and_swap);
+    assert_eq!(
+        store.unsupported_reason(Op::GetVersioned),
+        "S3: an overridden endpoint claims no atomic conditional update unless compare_and_swap(true) says so \
+         (CloudOptions::compare_and_swap)"
+    );
     let version = ObjectVersion::new("\"e1\"");
     for err in [
         store.get_versioned(&key()).unwrap_err(),

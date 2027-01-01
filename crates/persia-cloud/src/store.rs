@@ -39,6 +39,12 @@ use crate::proxy;
 /// The longest object name S3 and GCS accept, in bytes (Azure's limit, 1024 characters, is no shorter).
 const MAX_NAME_LEN: usize = 1024;
 
+/// The most one request of a compare-and-swap takes, its whole answer included: the object is a lease of 52 bytes.
+const SWAP_REQUEST: Duration = Duration::from_secs(5);
+
+/// How long a compare-and-swap, or the read before it, is retried.
+const SWAP_CALL: Duration = Duration::from_secs(10);
+
 /// A key the library refuses as an object name, in Persia's words (its own error is not shown: SPEC §10.1.2, Errors).
 const NOT_A_NAME: &str = "not an object name the provider's library accepts";
 
@@ -99,12 +105,13 @@ pub struct CloudStorage {
     /// The `conditional_put` capability: what the options claim, until the endpoint answers a conditional create
     /// with a 501 (SPEC §10.1.2, Capabilities).
     conditional_put: AtomicBool,
-    /// The `compare_and_swap` capability: claimed with `conditional_put`, and withdrawn by a 501 to a conditional
-    /// update.
+    /// The `compare_and_swap` capability: what the options claim, until a 501 to a conditional update.
     compare_and_swap: AtomicBool,
     /// Why the options claim no conditional create, for the warning; `None` when they claim it, so a capability
     /// found withdrawn was withdrawn by a 501 (one flag, so no thread can see a reason that disagrees with it).
     unclaimed: Option<&'static str>,
+    /// The same for a compare-and-swap.
+    unclaimed_swap: Option<&'static str>,
     /// Whether a conditional update names a generation (GCS) and not an `ETag` (S3, Azure, and the in-memory stand-in
     /// for any provider).
     generations: bool,
@@ -214,7 +221,7 @@ impl CloudStorage {
                 },
             },
             conditional_put: AtomicBool::new(options.claims_conditional_put()),
-            compare_and_swap: AtomicBool::new(options.claims_conditional_put()),
+            compare_and_swap: AtomicBool::new(options.claims_compare_and_swap()),
             unclaimed: if options.claims_conditional_put() {
                 None
             } else if options.conditional_put == Some(false) {
@@ -222,6 +229,15 @@ impl CloudStorage {
             } else {
                 Some(
                     "an overridden endpoint claims no atomic conditional create unless conditional_put(true) says so",
+                )
+            },
+            unclaimed_swap: if options.claims_compare_and_swap() {
+                None
+            } else if options.compare_and_swap == Some(false) {
+                Some("compare_and_swap(false) turned it off")
+            } else {
+                Some(
+                    "an overridden endpoint claims no atomic conditional update unless compare_and_swap(true) says so",
                 )
             },
             generations: false,
@@ -280,6 +296,34 @@ impl CloudStorage {
     /// The request budget's deadline for a call starting now (SPEC §10.1); `None` when unlimited.
     fn deadline(&self) -> Option<Duration> {
         persia_storage::retry::deadline(&*self.clock, self.budget)
+    }
+
+    /// The same for a compare-and-swap and the read before it: at most [`SWAP_CALL`], whatever the budget. Who holds
+    /// a lease must hear that the store does not answer while there is time to ask again (SPEC §10.1.2).
+    fn swap_deadline(&self) -> Option<Duration> {
+        let budget = self
+            .budget
+            .map_or(SWAP_CALL, |budget| budget.min(SWAP_CALL));
+        persia_storage::retry::deadline(&*self.clock, Some(budget))
+    }
+
+    /// One request of a compare-and-swap, given up on after [`SWAP_REQUEST`] as a whole.
+    fn exchange<T, F>(&self, op: Op, key: &Key, future: F) -> Result<object_store::Result<T>>
+    where
+        T: Send + 'static,
+        F: Future<Output = object_store::Result<T>> + Send + 'static,
+    {
+        let answer = self
+            .driver
+            .run(async move { tokio::time::timeout(SWAP_REQUEST, future).await })
+            .map_err(|stopped| errors::stopped(op, key.as_str(), stopped))?;
+        answer.map_err(|_elapsed| {
+            errors::transient(
+                op,
+                key.as_str(),
+                io::Error::new(io::ErrorKind::TimedOut, "no whole answer in time"),
+            )
+        })
     }
 
     /// `make()`'s future, retried by the store's policy within `deadline` (SPEC §10.1).
@@ -361,11 +405,13 @@ impl CloudStorage {
     /// One read of the object and its version, for `op`.
     fn versioned_once(&self, key: &Key, path: &Path, op: Op) -> Result<(Bytes, ObjectVersion)> {
         let (store, path) = (Arc::clone(&self.store), path.clone());
-        let (data, e_tag, generation) = self.once(op, key.as_str(), Some(key), async move {
-            let found = store.get(&path).await?;
-            let (e_tag, generation) = (found.meta.e_tag.clone(), found.meta.version.clone());
-            Ok((found.bytes().await?, e_tag, generation))
-        })?;
+        let (data, e_tag, generation) = self
+            .exchange(op, key, async move {
+                let found = store.get(&path).await?;
+                let (e_tag, generation) = (found.meta.e_tag.clone(), found.meta.version.clone());
+                Ok((found.bytes().await?, e_tag, generation))
+            })?
+            .map_err(|err| errors::map(err, op, key.as_str(), Some(key), &self.bucket))?;
         let version = self.version(e_tag, generation).ok_or_else(|| Error::Io {
             op,
             target: key.as_str().to_owned(),
@@ -392,27 +438,27 @@ impl CloudStorage {
             e_tag: Some(expected.as_str().to_owned()),
             version: Some(expected.as_str().to_owned()),
         }));
-        let swapped = self
-            .driver
-            .run(async move { store.put_opts(&to, payload, options).await });
+        let swapped = self.exchange(Op::PutIfVersion, key, async move {
+            store.put_opts(&to, payload, options).await
+        })?;
         match swapped {
-            Ok(Ok(put)) => {
+            Ok(put) => {
                 if let Some(version) = self.version(put.e_tag, put.version) {
                     return Ok(version);
                 }
                 // Done, but the answer does not say which version it made: read it.
             }
             // 412, and a 409 of a write still in flight: the object has another version, or had none.
-            Ok(Err(
+            Err(
                 object_store::Error::AlreadyExists { .. }
                 | object_store::Error::Precondition { .. }
                 | object_store::Error::NotModified { .. },
-            )) => {}
-            Ok(Err(err)) if errors::status(&err) == Some(501) => {
+            ) => {}
+            Err(err) if errors::status(&err) == Some(501) => {
                 self.compare_and_swap.store(false, Ordering::Relaxed);
                 return Err(self.unsupported(Op::PutIfVersion));
             }
-            Ok(Err(err)) => {
+            Err(err) => {
                 return Err(errors::map(
                     err,
                     Op::PutIfVersion,
@@ -421,7 +467,6 @@ impl CloudStorage {
                     &self.bucket,
                 ));
             }
-            Err(stopped) => return Err(errors::stopped(Op::PutIfVersion, key.as_str(), stopped)),
         }
         let (found, version) = self.versioned_once(key, path, Op::PutIfVersion)?;
         if found == *data {
@@ -781,7 +826,7 @@ impl Storage for CloudStorage {
         }
         let path = self.path(key, Op::GetVersioned)?;
         self.retry
-            .run_within(&*self.clock, &self.jitter, self.deadline(), || {
+            .run_within(&*self.clock, &self.jitter, self.swap_deadline(), || {
                 self.versioned_once(key, &path, Op::GetVersioned)
             })
     }
@@ -797,7 +842,7 @@ impl Storage for CloudStorage {
         }
         let path = self.path(key, Op::PutIfVersion)?;
         self.retry
-            .run_within(&*self.clock, &self.jitter, self.deadline(), || {
+            .run_within(&*self.clock, &self.jitter, self.swap_deadline(), || {
                 self.swap_once(key, &data, expected, &path)
             })
     }
@@ -897,19 +942,23 @@ impl Storage for CloudStorage {
     }
 
     fn unsupported_reason(&self, op: Op) -> Cow<'static, str> {
-        let refused = match op {
-            Op::PutIfAbsent => {
-                "the endpoint answered 501 (not implemented) to a conditional create"
-            }
-            Op::GetVersioned | Op::PutIfVersion => {
-                "the endpoint answered 501 (not implemented) to a conditional update"
-            }
+        let (unclaimed, refused, option) = match op {
+            Op::PutIfAbsent => (
+                self.unclaimed,
+                "the endpoint answered 501 (not implemented) to a conditional create",
+                "conditional_put",
+            ),
+            Op::GetVersioned | Op::PutIfVersion => (
+                self.unclaimed_swap,
+                "the endpoint answered 501 (not implemented) to a conditional update",
+                "compare_and_swap",
+            ),
             _ => return Cow::Borrowed("the provider's library does not implement it"),
         };
-        let why = self.unclaimed.unwrap_or(refused);
         Cow::Owned(format!(
-            "{}: {why} (CloudOptions::conditional_put)",
-            self.bucket.provider
+            "{}: {} (CloudOptions::{option})",
+            self.bucket.provider,
+            unclaimed.unwrap_or(refused)
         ))
     }
 }

@@ -27,16 +27,25 @@ both would believe they had won.
    own view. A lease that lapsed is lost for good, even if nobody took it: its writer may have acted on that.
 5. **30 s, renewed every 10 s by a thread of its own** (owner, 2027-01-01). A second writer fails at once while it is
    held. A close releases it; a crash leaves it to end, so the next writer waits for up to 30 s.
-6. **A renewal without an answer is repeated with the same bytes** before any other change, every 2 s. Were it replaced
-   by a new one, the writer would find its own earlier renewal and take it for another's.
+6. **A renewal without an answer is repeated with the same bytes** before any other change, 2 s after the store gave up
+   on it. Were it replaced by a new one, the writer would find its own earlier renewal and take it for another's. The
+   repeat lasts from when the renewal was first sent, so a new one follows it at once.
+7. **The cloud backends give up on these requests early**: 5 s for each, 10 s of retries for a call. The idle timeout
+   alone (30 s by default) is as long as the lease, so one request without an answer would lose it.
+8. **A database with manifests and no lease gets no writer.** Something deleted the lease, and the writer that held it
+   may not have committed yet: its token is then in no manifest, and the next open would take the same one. Ending this
+   state is an operator's decision (ROADMAP 13.1.5).
+9. **An option of its own, `CloudOptions::compare_and_swap`.** An overridden endpoint that honours `If-None-Match` can
+   ignore `If-Match`, and a false claim gives two writers one token. So `conditional_put(true)` does not cover it.
 
 ## What it costs
 
 - One small thread per remote writer, and one request every 10 s.
 - After a crash, up to 30 s before the next writer.
-- A wall clock that is wrong by more than the lease: ahead on the one who opens, it takes a lease that is held, and the
-  earlier writer is fenced (safe, §10.4); ahead on a holder that then crashes, the next writer waits for as long as it
-  was ahead. An operator's way to end such a lease is ROADMAP 13.1.5.
+- Wall clocks that disagree. A held lease has about 20 s left just before its renewal, and less when one was late: an
+  opener whose clock is ahead of the holder's by more than that takes it, and the earlier writer is fenced (safe,
+  §10.4). An opener behind the holder waits for that much longer after a crash, without a bound if the holder's clock
+  was far ahead. An operator's way to end such a lease is ROADMAP 13.1.5.
 - A machine that sleeps: on Linux the monotonic clock stands still meanwhile, so the holder learns that it lost the lease
   at its next renewal, and until then from its next commit.
 

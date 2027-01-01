@@ -64,14 +64,14 @@ fn is_lost(result: &Result<(), LeaseError>, expected: &str) -> bool {
 }
 
 #[test]
-fn the_first_open_creates_it_above_the_manifests_token() {
+fn the_first_open_creates_it() {
     let scene = Scene::new();
-    let lease = scene.take(7, 4).unwrap();
-    assert_eq!(lease.fence_token, 5);
+    let lease = scene.take(7, 0).unwrap();
+    assert_eq!(lease.fence_token, 1);
     // 1000 s on the clock, and 30 s of lease.
     assert_eq!(
         scene.stored(),
-        LeaseRecord::new(7, 5, 1, 1_030_000).unwrap()
+        LeaseRecord::new(7, 1, 1, 1_030_000).unwrap()
     );
     lease.check().unwrap();
 }
@@ -104,6 +104,7 @@ fn the_token_is_above_the_leases_and_the_manifests() {
 #[test]
 fn no_token_reaches_the_limit() {
     let scene = Scene::new();
+    scene.take(1, 0).unwrap().release().unwrap();
     let last = scene.take(1, TOKEN_LIMIT - 2).unwrap();
     assert_eq!(last.fence_token, TOKEN_LIMIT - 1);
     last.release().unwrap();
@@ -174,7 +175,7 @@ fn a_renewal_slower_than_the_lease_comes_too_late() {
     assert!(is_lost(&lease.check(), LAPSED));
 }
 
-/// The scene.s clock, for a store that sleeps on it.
+/// The scene's clock, for a store that sleeps on it.
 struct SharedClock(Arc<ManualClock>);
 
 impl Clock for SharedClock {
@@ -213,11 +214,31 @@ fn a_renewal_without_an_answer_is_repeated_and_not_mistaken_for_a_loss() {
     assert!(matches!(lease.renew(), Err(LeaseError::Storage(_))));
     assert_eq!(scene.stored().renewal(), 2, "it was made");
     lease.check().unwrap();
-    // The repeat has the same bytes, so the lease runs from when they were first sent.
-    scene.clock.advance(SECOND * 2);
+    // The repeat has the same bytes and lasts from when they were first sent, so one from now follows at once.
+    scene.clock.advance(SECOND * 15);
     lease.renew().unwrap();
+    let stored = scene.stored();
+    assert_eq!((stored.renewal(), stored.expires_at()), (3, 1_055_000));
+    scene.clock.advance(SECOND * 29);
+    lease.check().unwrap();
+    scene.clock.advance(SECOND);
+    assert!(is_lost(&lease.check(), LAPSED));
+}
+
+#[test]
+fn a_repeated_renewal_counts_from_when_it_was_first_sent() {
+    let scene = Scene::new();
+    let lease = scene.take(1, 0).unwrap();
+    scene.lose_answer_to_swap(1);
+    scene.clock.advance(SECOND * 10);
+    assert!(lease.renew().is_err());
+    // The repeat is answered, and the renewal after it is not.
+    scene.clock.advance(SECOND * 5);
+    let trigger = Trigger::Nth(Op::PutIfVersion, 3);
+    scene.store.inject(trigger, Fault::Transient);
+    assert!(matches!(lease.renew(), Err(LeaseError::Storage(_))));
     assert_eq!(scene.stored().renewal(), 2);
-    scene.clock.advance(SECOND * 27);
+    scene.clock.advance(SECOND * 24);
     lease.check().unwrap();
     scene.clock.advance(SECOND);
     assert!(is_lost(&lease.check(), LAPSED));
@@ -232,8 +253,7 @@ fn a_renewal_that_never_arrived_is_made_by_its_repeat() {
     assert!(matches!(lease.renew(), Err(LeaseError::Storage(_))));
     assert_eq!(scene.stored().renewal(), 1);
     lease.renew().unwrap();
-    lease.renew().unwrap();
-    assert_eq!(scene.stored().renewal(), 3);
+    assert_eq!(scene.stored().renewal(), 3, "the repeat, then one from now");
 }
 
 #[test]
@@ -263,18 +283,126 @@ fn a_take_resolves_a_race_for_the_first_lease() {
     // Both read "no lease"; the other one's create comes first.
     let scene = Scene::new();
     let other = scene.take(2, 0).unwrap();
-    let racing = Arc::new(Hooked {
-        inner: Arc::<FaultyStorage<MemoryStorage>>::clone(&scene.store),
+    let store = Arc::new(Hooked {
         hide_lease_once: Mutex::new(true),
-        swaps: Mutex::new(None),
+        ..Hooked::over(&scene)
     });
-    let store: Arc<dyn Storage> = racing;
     assert!(matches!(
         Lease::take(store, 0, 1, scene.options()),
         Err(LeaseError::Held { .. })
     ));
     other.check().unwrap();
     assert_eq!(scene.stored().holder_id(), 2);
+}
+
+/// Other opens: each time, `make` builds the stored lease anew from the one that is there.
+fn others(scene: &Scene, make: fn(LeaseRecord) -> LeaseRecord) -> Mutex<Option<Hook>> {
+    let store = Arc::<FaultyStorage<MemoryStorage>>::clone(&scene.store);
+    Mutex::new(Some(Box::new(move || {
+        let was = LeaseRecord::decode(&store.inner().get(&key()).unwrap()).unwrap();
+        let bytes = make(was).encode();
+        store.inner().put(&key(), bytes.into()).unwrap();
+    })))
+}
+
+#[test]
+fn of_two_opens_that_read_the_same_ended_lease_one_takes_it() {
+    let scene = Scene::new();
+    scene.take(1, 0).unwrap().release().unwrap();
+    // The other one takes it between this one's read and its swap.
+    let store = Arc::new(Hooked {
+        after_read: others(&scene, |was| match was.holder_id() {
+            1 => LeaseRecord::new(2, 2, 3, 1_030_000).unwrap(),
+            _ => was,
+        }),
+        ..Hooked::over(&scene)
+    });
+    assert!(matches!(
+        Lease::take(store, 0, 3, scene.options()),
+        Err(LeaseError::Held { .. })
+    ));
+    assert_eq!(scene.stored().holder_id(), 2);
+}
+
+#[test]
+fn a_create_is_read_back_and_finds_who_took_the_lease_since() {
+    // This one stalled after its create for as long as the lease lasts.
+    let scene = Scene::new();
+    let store = Arc::new(Hooked {
+        after_create: others(&scene, |_| LeaseRecord::new(2, 2, 2, 1_060_000).unwrap()),
+        ..Hooked::over(&scene)
+    });
+    assert!(matches!(
+        Lease::take(store, 0, 1, scene.options()),
+        Err(LeaseError::Held { .. })
+    ));
+}
+
+#[test]
+fn a_lease_that_changes_after_every_read_is_given_up_on() {
+    let scene = Scene::new();
+    scene.take(1, 0).unwrap().release().unwrap();
+    let store = Arc::new(Hooked {
+        after_read: others(&scene, |was| {
+            LeaseRecord::new(2, was.fence_token() + 1, was.renewal() + 1, 0).unwrap()
+        }),
+        ..Hooked::over(&scene)
+    });
+    assert!(matches!(
+        Lease::take(store, 0, 1, scene.options()),
+        Err(LeaseError::Storage(Error::Conflict { .. }))
+    ));
+    assert_eq!(scene.stored().fence_token(), 1 + u64::from(TAKE_ATTEMPTS));
+}
+
+#[test]
+fn a_take_slower_than_the_lease_takes_nothing() {
+    let scene = Scene::new();
+    let clock = Arc::clone(&scene.clock);
+    let store = Arc::new(Hooked {
+        after_create: Mutex::new(Some(Box::new(move || clock.advance(SECOND * 30)))),
+        ..Hooked::over(&scene)
+    });
+    assert!(matches!(
+        Lease::take(store, 0, 1, scene.options()),
+        Err(LeaseError::Lost { why: LAPSED })
+    ));
+}
+
+#[test]
+fn a_database_whose_lease_was_deleted_gets_no_writer() {
+    let scene = Scene::new();
+    let lease = scene.take(1, 0).unwrap();
+    scene.store.inner().delete(&key()).unwrap();
+    assert!(matches!(scene.take(2, 1), Err(LeaseError::Missing)));
+    // Its holder learns it at its next renewal.
+    assert!(is_lost(&lease.renew(), TAKEN));
+    assert!(is_lost(&lease.release(), TAKEN));
+    assert!(
+        scene.store.inner().get(&key()).is_err(),
+        "nobody made it again"
+    );
+}
+
+#[test]
+fn a_store_that_turns_out_to_refuse_the_swap_has_no_writer() {
+    let scene = Scene::new();
+    let store = Arc::new(Hooked {
+        refuse_swaps: true,
+        ..Hooked::over(&scene)
+    });
+    let taking: Arc<dyn Storage> = Arc::<Hooked>::clone(&store);
+    // A create takes the first lease, so the holder learns it at its first renewal, and for good.
+    let lease = Lease::take(taking, 0, 1, scene.options()).unwrap();
+    assert!(is_lost(&lease.renew(), REFUSED));
+    assert!(is_lost(&lease.check(), REFUSED));
+    scene.clock.advance(SECOND * 30);
+    match Lease::take(store, 0, 2, scene.options()) {
+        Err(LeaseError::Unsupported { op, reason }) => {
+            assert_eq!((op, reason.as_str()), (Op::PutIfVersion, "as it says"));
+        }
+        other => panic!("{:?}", other.map(|lease| lease.fence_token)),
+    }
 }
 
 #[test]
@@ -326,11 +454,40 @@ fn options_that_cannot_hold_a_lease_are_refused() {
     }
 }
 
-/// A store that says nothing of a lease once, or reports each swap's outcome before it returns.
+type Hook = Box<dyn FnMut() + Send>;
+
+/// A store that does as its fields say: nothing else, unless a test sets one.
 struct Hooked {
     inner: Arc<FaultyStorage<MemoryStorage>>,
+    /// The next read finds no lease.
     hide_lease_once: Mutex<bool>,
+    /// Run after each read of the lease, before its caller has it.
+    after_read: Mutex<Option<Hook>>,
+    /// Run after each create.
+    after_create: Mutex<Option<Hook>>,
+    /// Every swap is `Unsupported`, which the capabilities do not say.
+    refuse_swaps: bool,
+    /// Told whether each swap was made, before it returns.
     swaps: Mutex<Option<Sender<bool>>>,
+}
+
+impl Hooked {
+    fn over(scene: &Scene) -> Self {
+        Self {
+            inner: Arc::<FaultyStorage<MemoryStorage>>::clone(&scene.store),
+            hide_lease_once: Mutex::new(false),
+            after_read: Mutex::new(None),
+            after_create: Mutex::new(None),
+            refuse_swaps: false,
+            swaps: Mutex::new(None),
+        }
+    }
+}
+
+fn run(hook: &Mutex<Option<Hook>>) {
+    if let Some(hook) = &mut *lock(hook) {
+        hook();
+    }
 }
 
 impl Storage for Hooked {
@@ -344,13 +501,17 @@ impl Storage for Hooked {
         self.inner.put(key, data)
     }
     fn put_if_absent(&self, key: &Key, data: Bytes) -> StoreResult<PutOutcome> {
-        self.inner.put_if_absent(key, data)
+        let created = self.inner.put_if_absent(key, data);
+        run(&self.after_create);
+        created
     }
     fn get_versioned(&self, key: &Key) -> StoreResult<(Bytes, ObjectVersion)> {
         if std::mem::take(&mut *lock(&self.hide_lease_once)) {
             return Err(Error::NotFound { key: key.clone() });
         }
-        self.inner.get_versioned(key)
+        let found = self.inner.get_versioned(key);
+        run(&self.after_read);
+        found
     }
     fn put_if_version(
         &self,
@@ -358,6 +519,12 @@ impl Storage for Hooked {
         data: Bytes,
         expected: &ObjectVersion,
     ) -> StoreResult<ObjectVersion> {
+        if self.refuse_swaps {
+            return Err(Error::Unsupported {
+                op: Op::PutIfVersion,
+                reason: "as it says".into(),
+            });
+        }
         let swapped = self.inner.put_if_version(key, data, expected);
         if let Some(swaps) = &*lock(&self.swaps) {
             // The test may have stopped listening.
@@ -381,15 +548,14 @@ impl Storage for Hooked {
 fn kept(scene: &Scene) -> (WriterLease, Receiver<bool>) {
     let (send, receive) = channel();
     let store = Arc::new(Hooked {
-        inner: Arc::<FaultyStorage<MemoryStorage>>::clone(&scene.store),
-        hide_lease_once: Mutex::new(false),
         swaps: Mutex::new(Some(send)),
+        ..Hooked::over(scene)
     });
     let options = LeaseOptions {
         renew_every: Duration::from_millis(5),
         ..scene.options()
     };
-    (WriterLease::take(store, 0, 1, options).unwrap(), receive)
+    (WriterLease::take(store, 0, options).unwrap(), receive)
 }
 
 #[test]

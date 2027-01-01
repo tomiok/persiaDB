@@ -10,6 +10,7 @@ use persia_storage::retry::{Clock, SystemClock};
 use persia_storage::{Error, Key, ObjectVersion, Op, PutOutcome, Storage};
 
 use super::{LEASE_KEY, LeaseRecord, LeaseRecordError, TOKEN_LIMIT};
+use crate::db::SegmentIds;
 
 /// How often an open tries again after another open changed the lease under it. The winner then holds it, so the next
 /// read answers; only a store whose lease changes at every read gets here.
@@ -76,6 +77,10 @@ pub enum LeaseError {
     /// The options break their rule.
     #[error("a lease is renewed more often than it lasts, and lasts at most one day")]
     Options,
+    /// The database has manifests and no lease. The lease is never deleted, so something else removed it, and a writer
+    /// that still holds it could take the same fence token as this one.
+    #[error("the database has manifests but its writer lease is missing: {LEASE_KEY} was deleted")]
+    Missing,
     /// The stored lease does not decode.
     #[error(transparent)]
     Record(#[from] LeaseRecordError),
@@ -84,16 +89,30 @@ pub enum LeaseError {
     NoTokenLeft,
     /// The store failed.
     #[error(transparent)]
-    Storage(#[from] Error),
+    Storage(Error),
     /// The thread that renews the lease could not be started.
     #[error("cannot start the thread that renews the writer lease")]
     Thread(#[source] std::io::Error),
 }
 
+impl From<Error> for LeaseError {
+    fn from(err: Error) -> Self {
+        match err {
+            // An endpoint can answer so to the first request that needs it, after claiming the capability.
+            Error::Unsupported { op, reason } => Self::Unsupported {
+                op,
+                reason: reason.into_owned(),
+            },
+            err => Self::Storage(err),
+        }
+    }
+}
+
 /// The writer lease, held: a background thread renews it until [`release`](Self::release) or the drop.
 ///
 /// A drop stops the thread and leaves the lease as it is, as a crash would: the next writer waits for its end. Both
-/// wait for a renewal that is under way, for at most the store's request budget.
+/// wait for a renewal that is under way, for as long as the store takes to give up on it (`persia-cloud`: about 20 s
+/// at most).
 ///
 /// ```
 /// use std::sync::Arc;
@@ -101,13 +120,14 @@ pub enum LeaseError {
 /// use persia_storage::{MemoryStorage, Storage};
 ///
 /// let store: Arc<dyn Storage> = Arc::new(MemoryStorage::new());
-/// // The newest manifest's fence token is 4: this writer's is above it.
-/// let first = WriterLease::take(Arc::clone(&store), 4, 0xa, LeaseOptions::default())?;
-/// assert_eq!(first.fence_token(), 5);
-/// let second = WriterLease::take(Arc::clone(&store), 4, 0xb, LeaseOptions::default());
+/// // A new database: no manifest, so no fence token yet.
+/// let first = WriterLease::take(Arc::clone(&store), 0, LeaseOptions::default())?;
+/// assert_eq!(first.fence_token(), 1);
+/// let second = WriterLease::take(Arc::clone(&store), 0, LeaseOptions::default());
 /// assert!(matches!(second, Err(LeaseError::Held { .. })));
 /// first.release()?;
-/// assert_eq!(WriterLease::take(store, 4, 0xb, LeaseOptions::default())?.fence_token(), 6);
+/// // The newest manifest's fence token is 4 by now: the next writer's is above it.
+/// assert_eq!(WriterLease::take(store, 4, LeaseOptions::default())?.fence_token(), 5);
 /// # Ok::<(), LeaseError>(())
 /// ```
 pub struct WriterLease {
@@ -157,6 +177,7 @@ enum Standing {
 
 const LAPSED: &str = "it was not renewed in time";
 const TAKEN: &str = "another writer took it";
+const REFUSED: &str = "the store no longer supports a compare-and-swap";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every guarded value is replaced whole, so a panic elsewhere leaves it usable.
@@ -173,7 +194,7 @@ fn wall(clock: &dyn Clock) -> u64 {
 }
 
 impl Change {
-    /// A lease from now on. The time is read before the request is sent, so the holder's own view ends first.
+    /// A lease from now on. The time is read before the request is sent, so what the request takes is not added to it.
     fn from_now(
         options: &LeaseOptions,
         holder_id: u128,
@@ -228,12 +249,13 @@ impl Lease {
             };
             if let Some((record, _)) = &found {
                 let left = record.expires_at().saturating_sub(wall(&*options.clock));
-                // Its own can be there when it tries again after an error that left the outcome unknown.
-                if left > 0 && record.holder_id() != holder_id {
+                if left > 0 {
                     return Err(LeaseError::Held {
                         expires_in: Duration::from_millis(left),
                     });
                 }
+            } else if newest_token > 0 {
+                return Err(LeaseError::Missing);
             }
             let (last_token, last_renewal) = found
                 .as_ref()
@@ -263,7 +285,7 @@ impl Lease {
                 }
                 version
             };
-            return Ok(Self {
+            let lease = Self {
                 storage,
                 key,
                 options,
@@ -274,7 +296,10 @@ impl Lease {
                     unanswered: None,
                 }),
                 standing: Mutex::new(Standing::Until(change.until)),
-            });
+            };
+            // Taking it may have needed longer than it lasts.
+            lease.check()?;
+            return Ok(lease);
         }
         Err(Error::Conflict { key }.into())
     }
@@ -304,7 +329,7 @@ impl Lease {
         }
     }
 
-    /// Makes `change`, or repeats the one still unanswered instead; says which was made.
+    /// Makes `change`, or repeats the one still unanswered instead; gives the one it made.
     fn swap(&self, object: &mut Object, change: Change) -> Result<Change, LeaseError> {
         let change = object.unanswered.take().unwrap_or(change);
         match self
@@ -318,6 +343,8 @@ impl Lease {
             }
             // The lease is never deleted (ADR-0081): one that is gone is not this writer's any more either.
             Err(Error::Conflict { .. } | Error::NotFound { .. }) => Err(self.lose(TAKEN)),
+            // No later renewal can work either.
+            Err(Error::Unsupported { .. }) => Err(self.lose(REFUSED)),
             Err(err) => {
                 object.unanswered = Some(change);
                 Err(err.into())
@@ -328,21 +355,28 @@ impl Lease {
     /// Extends the lease by its whole duration from now. A lapsed one is not renewed, even if nobody took it.
     fn renew(&self) -> Result<(), LeaseError> {
         let mut object = lock(&self.object);
-        self.check()?;
-        let next = Change::from_now(
-            &self.options,
-            object.record.holder_id(),
-            self.fence_token,
-            object.record.renewal().saturating_add(1),
-        )?;
-        let made = self.swap(&mut object, next)?;
-        // The time it took may have been longer than what was left.
-        self.check()?;
-        let mut standing = lock(&self.standing);
-        if let Standing::Until(until) = *standing {
-            *standing = Standing::Until(until.max(made.until));
+        // Two at most: an unanswered renewal goes first. It lasts from when it was first sent, so one from now follows
+        // at once: waiting for the next turn could be too late.
+        loop {
+            self.check()?;
+            let settles = object.unanswered.is_some();
+            let next = Change::from_now(
+                &self.options,
+                object.record.holder_id(),
+                self.fence_token,
+                object.record.renewal().saturating_add(1),
+            )?;
+            let made = self.swap(&mut object, next)?;
+            // The time it took may have been longer than what was left.
+            self.check()?;
+            let mut standing = lock(&self.standing);
+            if let Standing::Until(until) = *standing {
+                *standing = Standing::Until(until.max(made.until));
+            }
+            if !settles {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     /// Ends the lease, so the next writer need not wait.
@@ -403,18 +437,20 @@ impl Shared {
 
 impl WriterLease {
     /// Takes the lease of the database in `storage` and starts renewing it. `newest_token` is the newest manifest's
-    /// fence token (0 without one), and `holder_id` is random for each open.
+    /// fence token (0 without one).
     ///
     /// # Errors
     /// [`LeaseError::Held`] while another writer has it; [`LeaseError::Unsupported`] on a store that can have no
-    /// writer; or as the variants say. After a [`LeaseError::Storage`] the lease may have been taken all the same: the
+    /// writer; [`LeaseError::Missing`] when `newest_token` is not 0 and there is no lease; or as the variants say.
+    /// After a [`LeaseError::Storage`] the lease may have been taken all the same: the
     /// next open then waits for its end.
     pub fn take(
         storage: Arc<dyn Storage>,
         newest_token: u64,
-        holder_id: u128,
         options: LeaseOptions,
     ) -> Result<Self, LeaseError> {
+        // Random for each open, so no two writers' leases have equal bytes.
+        let holder_id = SegmentIds::random().next_id();
         let shared = Arc::new(Shared {
             lease: Lease::take(storage, newest_token, holder_id, options)?,
             stop: Mutex::new(false),
