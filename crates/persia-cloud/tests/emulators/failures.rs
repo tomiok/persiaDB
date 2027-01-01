@@ -30,7 +30,7 @@ const PATIENT: RetryPolicy = RetryPolicy {
 };
 
 /// `host:port` of the server `name` (fake-gcs-server's is `gcs_shim`'s).
-fn address(name: &str) -> String {
+pub(super) fn address(name: &str) -> String {
     match name {
         "MinIO" => "127.0.0.1:9000".to_owned(),
         "Azurite" => "127.0.0.1:10000".to_owned(),
@@ -39,7 +39,12 @@ fn address(name: &str) -> String {
 }
 
 /// A store at `place` of the server `name`, reached through `endpoint`.
-fn store(name: &str, endpoint: &str, place: &str, options: CloudOptions) -> CloudStorage {
+pub(super) fn store(
+    name: &str,
+    endpoint: &str,
+    place: &str,
+    options: CloudOptions,
+) -> CloudStorage {
     match name {
         "MinIO" => open(
             &format!("s3://{place}"),
@@ -60,7 +65,7 @@ fn store(name: &str, endpoint: &str, place: &str, options: CloudOptions) -> Clou
     }
 }
 
-fn direct(name: &str, place: &str) -> CloudStorage {
+pub(super) fn direct(name: &str, place: &str) -> CloudStorage {
     let endpoint = format!("http://{}", address(name));
     store(name, &endpoint, place, CloudOptions::new())
 }
@@ -70,7 +75,7 @@ fn relay(name: &str, plan: impl Fn(usize) -> Break + Send + Sync + 'static) -> R
 }
 
 /// Runs `test` for each server at once.
-fn on_each_server(test: impl Fn(&'static str) + Copy + Send + 'static) {
+pub(super) fn on_each_server(test: impl Fn(&'static str) + Copy + Send + 'static) {
     let threads =
         SERVERS.map(|name| thread::spawn(move || bounded(name, LIMIT, move || test(name))));
     for thread in threads {

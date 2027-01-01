@@ -1,6 +1,6 @@
 # ADR-0081: Requests that land late on object storage
 
-- Status: proposed (waits for the owner)
+- Status: accepted (owner, 2026-12-31); not built yet (ROADMAP 12.3.2, 12.3.5, 12.3.6, 12.3.8, 13.1.1)
 - Date: 2026-12-31
 - Related: SPEC §9.4, §9.5, §10.1.2 ("A request given up on"), §10.4, §11.3; ROADMAP 12.1.39, 12.3.2, 12.3.3, 12.3.6,
   13.1.1, 13.1.2; ADR-0050, ADR-0052, ADR-0078
@@ -9,7 +9,8 @@
 
 A client that gives up on a request (a timeout, a lost connection) cannot take it back. The request can reach the
 provider after its retry was answered and after later calls. Part 44 saw it on MinIO, Azurite and fake-gcs-server: a
-held `put` undid a newer acknowledged one. Four cases follow for Persia's keys, the first seen, the others reasoned:
+held `put` undid a newer acknowledged one. Four cases follow for Persia's keys, all four reproduced on the three
+emulators (`crates/persia-cloud/tests/emulators/late.rs`):
 
 1. **A late `put`** undoes a newer value (`LEASE`, `CURRENT`).
 2. **A late create of a manifest** publishes a commit whose writer read nothing, aborted and deleted its uploads.
@@ -23,7 +24,7 @@ How late is late: S3 refuses a request whose signed time is more than 15 minutes
 For bearer tokens (GCS, Entra ID) and a SAS no such limit was found. So no rule below relies on a time where a rule
 without one exists.
 
-## Decision (proposed)
+## Decision
 
 1. **No key whose value matters is overwritten by a plain `put`.** `LEASE` changes only by a compare-and-swap on the
    version last read (S3 and Azure `If-Match`, GCS's generation), and every version's bytes differ (a counter), since
@@ -65,6 +66,6 @@ without one exists.
 
 ## Tests
 
-A relay that holds a request and delivers it on cue (each of the four cases, on the three emulators), and a model over
-the in-memory store in which any given-up request may land at any later step: no acknowledged commit, document or blob
+A relay that holds a request and delivers it on cue shows each of the four cases on the three emulators, and that a
+taken key refuses a late create (`tests/emulators/late.rs`). With the protocol (12.3.5), a model over the in-memory store in which any given-up request may land at any later step: no acknowledged commit, document or blob
 is lost, and no manifest names a missing object.
