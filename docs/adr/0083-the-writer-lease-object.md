@@ -26,7 +26,7 @@ both would believe they had won.
    goes by its monotonic clock, from before the request was sent, so a wall clock set back or ahead does not move its
    own view. A lease that lapsed is lost for good, even if nobody took it: its writer may have acted on that.
 5. **30 s, renewed every 10 s by a thread of its own** (owner, 2027-01-01). A second writer fails at once while it is
-   held. A close releases it; a crash leaves it to end, so the next writer waits for up to 30 s.
+   held. A close releases it (`WriterLease::release`); a crash, or a drop without it, leaves it to end, so the next writer waits for up to 30 s.
 6. **A renewal without an answer is repeated with the same bytes** before any other change, 2 s after the store gave up
    on it. Were it replaced by a new one, the writer would find its own earlier renewal and take it for another's. The
    repeat lasts from when the renewal was first sent, so a new one follows it at once.

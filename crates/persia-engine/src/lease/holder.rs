@@ -188,9 +188,9 @@ fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The wall clock in milliseconds since the Unix epoch (0 before it).
-fn wall(clock: &dyn Clock) -> u64 {
-    clock.now().duration_since(UNIX_EPOCH).map_or(0, millis)
+/// The wall clock since the Unix epoch (0 before it).
+fn wall(clock: &dyn Clock) -> Duration {
+    clock.now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
 impl Change {
@@ -202,7 +202,9 @@ impl Change {
         renewal: u64,
     ) -> Result<Self, LeaseError> {
         let until = options.clock.monotonic().saturating_add(options.duration);
-        let expires_at = wall(&*options.clock).saturating_add(millis(options.duration));
+        // Rounded up: others must not see it end before its holder does.
+        let end = wall(&*options.clock).saturating_add(options.duration);
+        let expires_at = millis(end.saturating_add(Duration::from_nanos(999_999)));
         Ok(Self {
             record: LeaseRecord::new(holder_id, fence_token, renewal, expires_at)?,
             until,
@@ -248,7 +250,8 @@ impl Lease {
                 Err(err) => return Err(err.into()),
             };
             if let Some((record, _)) = &found {
-                let left = record.expires_at().saturating_sub(wall(&*options.clock));
+                let now = millis(wall(&*options.clock));
+                let left = record.expires_at().saturating_sub(now);
                 if left > 0 {
                     return Err(LeaseError::Held {
                         expires_in: Duration::from_millis(left),
@@ -418,7 +421,7 @@ impl Shared {
                 Err(error) => {
                     // Its message only: a store's error can hold a request's URL (SPEC §10.1 "Tracing").
                     tracing::warn!(error = %error, "the writer lease could not be renewed yet");
-                    every / 5
+                    (every / 5).max(Duration::from_millis(1))
                 }
             };
         }

@@ -445,7 +445,6 @@ pub fn store_at(endpoint: &str, retry: RetryPolicy, seed: u64) -> CloudStorage {
         .allow_http(true)
         .skip_signature(true)
         .conditional_put(true)
-        .compare_and_swap(true)
         .retry(retry)
         .clock(Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH)))
         .jitter_seed(seed);

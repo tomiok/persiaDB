@@ -4662,7 +4662,7 @@ holder goes by its own monotonic clock, from before each request was sent; once 
 good, and the writer checks it before each request that writes. A renewal the store did not answer is repeated with the
 same bytes, before any other change, 2 s after the store gave up on it (at most about 20 s on the cloud backends,
 §10.1.2). It lasts from when it was first sent, so once it is settled a renewal from now follows at once. A close
-releases the lease; after a crash the next writer waits for its end. Built: the lease alone; no writer uses it yet
+releases the lease (`WriterLease::release`); after a crash, or a drop without it, the next writer waits for its end. Built: the lease alone; no writer uses it yet
 (ROADMAP 12.3.2).
 
 ### 11.4 Replica refresh

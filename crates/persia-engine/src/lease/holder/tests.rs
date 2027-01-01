@@ -77,6 +77,23 @@ fn the_first_open_creates_it() {
 }
 
 #[test]
+fn others_never_see_it_end_before_its_holder() {
+    // Neither the time nor the duration is a whole number of milliseconds: together they end 0.4 ms into one.
+    let scene = Scene::new();
+    scene.clock.advance(Duration::from_micros(700));
+    let options = LeaseOptions {
+        duration: Duration::from_micros(30_000_700),
+        ..scene.options()
+    };
+    let store: Arc<dyn Storage> = Arc::<FaultyStorage<MemoryStorage>>::clone(&scene.store);
+    let lease = Lease::take(store, 0, 1, options).unwrap();
+    assert_eq!(scene.stored().expires_at(), 1_030_002);
+    scene.clock.advance(Duration::from_micros(30_000_699));
+    lease.check().unwrap();
+    assert!(matches!(scene.take(2, 0), Err(LeaseError::Held { .. })));
+}
+
+#[test]
 fn a_held_lease_refuses_a_second_writer_until_its_end() {
     let scene = Scene::new();
     let _first = scene.take(1, 0).unwrap();

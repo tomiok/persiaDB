@@ -491,15 +491,18 @@ impl<S: Storage> FaultyStorage<S> {
             .map_err(|err| crashed_read(op, key, &err))?;
         let mut state = self.state();
         match state.volatile.as_mut() {
-            Some(volatile) if before != after => volatile.writes.push(Unsynced {
-                write: LostWrite {
-                    call,
-                    op,
-                    key: key.clone(),
-                },
-                before,
-                after,
-            }),
+            // A compare-and-swap that lost wrote nothing: what changed meanwhile is another writer's.
+            Some(volatile) if before != after && !matches!(out, Err(Error::Conflict { .. })) => {
+                volatile.writes.push(Unsynced {
+                    write: LostWrite {
+                        call,
+                        op,
+                        key: key.clone(),
+                    },
+                    before,
+                    after,
+                });
+            }
             // Turned durable meanwhile is impossible under the gate; an unchanged object has nothing to undo.
             _ => {}
         }

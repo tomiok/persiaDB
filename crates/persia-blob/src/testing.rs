@@ -6,7 +6,9 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 use persia_format::ByteSource;
-use persia_storage::{Capabilities, Key, KeyPrefix, ObjectMeta, Op, PutOutcome, Result, Storage};
+use persia_storage::{
+    Capabilities, Key, KeyPrefix, ObjectMeta, ObjectVersion, Op, PutOutcome, Result, Storage,
+};
 
 /// A [`Storage`] whose [`Storage::get`] of `bad` reports corruption (`ShortRead`, which is corruption).
 /// Everything else is `inner`. A resume treats that chunk as missing (SPEC §9.4).
@@ -48,6 +50,19 @@ impl<S: Storage> Storage for CorruptGet<S> {
 
     fn delete(&self, key: &Key) -> Result<()> {
         self.inner.delete(key)
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.inner.get_versioned(key)
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        self.inner.put_if_version(key, data, expected)
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -109,6 +124,19 @@ impl<S: Storage> Storage for MisorderedList<S> {
 
     fn delete(&self, key: &Key) -> Result<()> {
         self.inner.delete(key)
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.inner.get_versioned(key)
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        self.inner.put_if_version(key, data, expected)
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -183,6 +211,19 @@ impl<S: Storage> Storage for LaggingList<S> {
 
     fn delete(&self, key: &Key) -> Result<()> {
         self.inner.delete(key)
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.inner.get_versioned(key)
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        self.inner.put_if_version(key, data, expected)
     }
 
     fn capabilities(&self) -> Capabilities {

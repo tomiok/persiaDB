@@ -505,7 +505,7 @@ fn a_swap_is_given_up_on_while_a_lease_can_still_be_renewed() {
     for (out, took) in results {
         assert_eq!(out, Err(ErrorKind::Transient));
         assert!(
-            took >= Duration::from_secs(5) && took < Duration::from_secs(25),
+            took >= Duration::from_secs(5) && took < Duration::from_secs(10),
             "{took:?}"
         );
     }
