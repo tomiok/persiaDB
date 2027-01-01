@@ -19,6 +19,8 @@ use bytes::Bytes;
 use persia_storage::ErrorKind;
 use roaring::RoaringBitmap;
 
+#[cfg(doc)]
+use super::Database;
 use super::commit_log::CommitLog;
 use super::obsolete::{Obsolete, ObsoleteObject};
 use super::{

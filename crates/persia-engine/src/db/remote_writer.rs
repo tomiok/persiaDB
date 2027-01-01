@@ -368,7 +368,7 @@ fn may_pass(error: &DatabaseError) -> bool {
 }
 
 /// There is no log yet (ROADMAP 12.3.4): records stay in the memtables until a commit holds them, and
-/// [`CommitLog::check_write`] refuses every write that asks for more.
+/// `check_write` refuses every write that asks for more.
 impl WalLog for RemoteLog {
     type Error = Infallible;
 
