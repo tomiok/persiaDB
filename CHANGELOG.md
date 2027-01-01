@@ -14,6 +14,10 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Added
 
+- `persia-engine`: `RemoteDatabase` opens and refreshes a database read-only from any `Storage` holding the remote layout
+  (ROADMAP 12.3.3, 12.3.7; SPEC §10.4). It shows committed documents only. Nothing writes that layout yet, and `persia`
+  does not open cloud URLs yet. `DatabaseError` has four new variants for it: `NoDatabase`, `MissingObject`,
+  `ManifestKey` and `WentBack`.
 - JSON text of at most a length (ROADMAP 13.0.35; ADR-0063 amended): `Collection::get_json_within` and
   `Collection::search_json_text_within`, and the same two on `AsyncCollection`, take the most bytes the caller has a
   use for and refuse a longer text with `ErrorCode::Limit`, without holding it whole; a search stops reading its

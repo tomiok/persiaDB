@@ -33,6 +33,7 @@ use persia_storage::container::{Container, ContainerFile, FrameRef, Mode};
 use super::recovery::{for_each_record, load, open_segment, read_manifest, wal_chunks};
 
 mod mapped;
+use super::objects::CommittedObjects;
 use super::{Collection, ContainerObjects, DatabaseError, Snapshot, check_analyzers, snapshot_of};
 use crate::manifest::{CollectionEntry, Manifest};
 use crate::memtable::Memtable;
@@ -658,7 +659,11 @@ impl<F: ContainerFile + Sync + 'static> ReadOnlyDatabase<F> {
         let seq = container.superblock().seq;
         let skipped = match manifest {
             // Changes `live` only once every segment opened.
-            Some(next) => take_manifest(live, &container, next, self)?,
+            Some(next) => {
+                let objects = ContainerObjects::new(&container, &next);
+                let analysis = (&self.registry, self.analysis);
+                take_manifest(live, &objects, next, analysis, &self.block_cache)?
+            }
             None => current.skipped.clone(),
         };
         // From here until the swap, a failure leaves the memtables held and the next refresh reloads.
@@ -776,17 +781,16 @@ fn plan<F: ContainerFile + Sync>(
 
 /// Takes `next`, a later commit [`plan`] found compatible, into `live`: each collection's segments as `next` lists
 /// them, sharing those whose entry is unchanged and opening the others, and an empty memtable for each new collection,
-/// analyzed with `reader`'s registry as an open would, the opened segments reading through its block cache. Returns
+/// analyzed with `registry` as an open would, the opened segments read from `objects` through `cache`. Returns
 /// the fields whose analysis is skipped. `live` changes only once every segment opened.
-fn take_manifest<F: ContainerFile + Sync + 'static>(
+fn take_manifest<O: CommittedObjects>(
     live: &mut Live,
-    container: &Container<F>,
+    objects: &O,
     next: Manifest,
-    reader: &ReadOnlyDatabase<F>,
+    (registry, analysis): (&AnalyzerRegistry, Analysis),
+    cache: &Arc<BlockCache>,
 ) -> Result<Vec<SkippedAnalysis>, DatabaseError> {
-    let objects = ContainerObjects::new(container, &next);
-    let analysis = reader.analysis;
-    let mut registry = reader.registry.clone();
+    let mut registry = registry.clone();
     let mut skipped = Vec::new();
     let mut segments = BTreeMap::new();
     let mut created = Vec::new();
@@ -821,7 +825,7 @@ fn take_manifest<F: ContainerFile + Sync + 'static>(
             } else {
                 // Taken in after the open: checked now, so a query after the refresh does not pay for its FSTs
                 // (ADR-0072).
-                let live = open_segment(&objects, name, segment, &schema, &reader.block_cache)?;
+                let live = open_segment(objects, name, segment, &schema, cache)?;
                 super::check_now(&live.segment, name, segment)?;
                 live
             };
@@ -1030,5 +1034,8 @@ pub(super) fn skip_unregistered(
     Ok(())
 }
 
+mod remote;
 #[cfg(test)]
 mod tests;
+
+pub use remote::RemoteDatabase;

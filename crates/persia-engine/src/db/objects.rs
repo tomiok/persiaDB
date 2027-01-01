@@ -208,6 +208,36 @@ impl<'a, F: ContainerFile> ContainerObjects<'a, F> {
     }
 }
 
+/// Where an open reads the objects a manifest names (ROADMAP 12.3.7): a container's frames, or an object store.
+pub(crate) trait CommittedObjects {
+    /// The segment of `entry`, stored under `key`, to read by ranges; `None` when it can only be read whole.
+    fn open_ranges(
+        &self,
+        key: &Key,
+        entry: &SegmentEntry,
+    ) -> Result<Option<Arc<dyn SegmentRanges>>>;
+
+    /// The whole segment of `entry`, stored under `key`.
+    fn read_segment(&self, key: &Key, entry: &SegmentEntry) -> Result<ByteSource>;
+
+    /// The whole tombstone sidecar stored under `key`.
+    fn read_sidecar(&self, key: &Key) -> Result<Bytes>;
+}
+
+impl<F: ContainerFile + Sync + 'static> CommittedObjects for ContainerObjects<'_, F> {
+    fn open_ranges(&self, key: &Key, _: &SegmentEntry) -> Result<Option<Arc<dyn SegmentRanges>>> {
+        self.segment_ranges(key)
+    }
+
+    fn read_segment(&self, key: &Key, entry: &SegmentEntry) -> Result<ByteSource> {
+        self.get_range(key, 0..entry.size)
+    }
+
+    fn read_sidecar(&self, key: &Key) -> Result<Bytes> {
+        self.get(key)
+    }
+}
+
 impl<F: ContainerFile + 'static> ContainerObjects<'_, F> {
     /// The segment `key` names, to read by ranges (SPEC §8.7.1, ROADMAP 15.2.43, ADR-0073): its frame must lie below
     /// the committed `log_end`, and its header must be a `Segment` frame with `flags` 0, of the location's length and

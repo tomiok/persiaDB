@@ -30,9 +30,9 @@ use std::sync::Arc;
 
 use persia_format::frame::{FRAME_HEADER_LEN, FrameKind};
 use persia_format::superblock::Superblock;
-use persia_storage::Storage;
 use persia_storage::container::{self, Container, ContainerFile, FrameRef, Mode};
 
+use super::objects::CommittedObjects;
 use super::read_only::{Analysis, SkippedAnalysis, skip_unregistered};
 use super::{
     Collection, ContainerObjects, Database, DatabaseError, DatabaseOptions, LiveSegment,
@@ -309,32 +309,45 @@ fn is_capacity(error: &MemtableError) -> bool {
 pub(super) fn load<F: ContainerFile + Sync + 'static>(
     container: &Container<F>,
     cache: &Arc<BlockCache>,
-    mut memtable: impl FnMut(&str, &CollectionSchema) -> Result<Memtable, DatabaseError>,
+    memtable: impl FnMut(&str, &CollectionSchema) -> Result<Memtable, DatabaseError>,
 ) -> Result<(Manifest, BTreeMap<String, Collection>), DatabaseError> {
     super::unicode_tables::report_once();
     let manifest = read_manifest(container)?;
+    let objects = ContainerObjects::new(container, &manifest);
+    let collections = load_collections(&manifest, &objects, cache, memtable, || {
+        advise_segments(container, &manifest);
+    })?;
+    Ok((manifest, collections))
+}
+
+/// Step 3 for [`load`] and for an object store's reader: each collection of `manifest`, its segments read from `objects`.
+/// `checked` runs once every collection has its memtable, before the first segment is opened.
+pub(super) fn load_collections<O: CommittedObjects>(
+    manifest: &Manifest,
+    objects: &O,
+    cache: &Arc<BlockCache>,
+    mut memtable: impl FnMut(&str, &CollectionSchema) -> Result<Memtable, DatabaseError>,
+    checked: impl FnOnce(),
+) -> Result<BTreeMap<String, Collection>, DatabaseError> {
     let mut memtables = Vec::with_capacity(manifest.collections().len());
     for entry in manifest.collections() {
         let schema = Arc::new(entry.schema().clone());
         memtables.push((memtable(entry.name(), &schema)?, schema));
     }
+    checked();
     let mut collections = BTreeMap::new();
-    {
-        let objects = ContainerObjects::new(container, &manifest);
-        advise_segments(container, &manifest);
-        for (entry, (memtable, schema)) in manifest.collections().zip(memtables) {
-            let name = entry.name();
-            let mut segments = Vec::with_capacity(entry.segments().len());
-            for segment in entry.segments() {
-                segments.push(open_segment(&objects, name, segment, &schema, cache)?);
-            }
-            // Fresh counters: an open starts them at zero, and so does a read-only handle's full reload, which runs
-            // this too and keeps no count of the state it replaces (ROADMAP 11.4.8).
-            let collection = Collection::new(schema, segments, memtable);
-            collections.insert(name.to_owned(), collection);
+    for (entry, (memtable, schema)) in manifest.collections().zip(memtables) {
+        let name = entry.name();
+        let mut segments = Vec::with_capacity(entry.segments().len());
+        for segment in entry.segments() {
+            segments.push(open_segment(objects, name, segment, &schema, cache)?);
         }
+        // Fresh counters: an open starts them at zero, and so does a read-only handle's full reload, which runs
+        // this too and keeps no count of the state it replaces (ROADMAP 11.4.8).
+        let collection = Collection::new(schema, segments, memtable);
+        collections.insert(name.to_owned(), collection);
     }
-    Ok((manifest, collections))
+    Ok(collections)
 }
 
 /// Asks for the frame header and the footer tail of every segment `manifest` lists, before the first is opened (SPEC
@@ -468,12 +481,12 @@ fn check_slot(manifest: &Manifest, sb: &Superblock) -> Result<(), DatabaseError>
     Ok(())
 }
 
-/// Opens a committed segment and its tombstone sidecar through the container's objects (ROADMAP 6.3.6, 6.3.7), and
+/// Opens a committed segment and its tombstone sidecar through `objects` (ROADMAP 6.3.6, 6.3.7), and
 /// checks both against the manifest entry. The segment reads its blocks through `cache`. Its frame is read by ranges,
 /// its header checked against the entry (SPEC §8.7.1, ADR-0073); a file without a second handle reads it whole, its
 /// frame CRC included. The sidecar is read whole, its frame validated.
-pub(super) fn open_segment<F: ContainerFile + Sync + 'static>(
-    objects: &ContainerObjects<'_, F>,
+pub(super) fn open_segment<O: CommittedObjects>(
+    objects: &O,
     collection: &str,
     entry: &SegmentEntry,
     schema: &CollectionSchema,
@@ -481,10 +494,10 @@ pub(super) fn open_segment<F: ContainerFile + Sync + 'static>(
 ) -> Result<LiveSegment, DatabaseError> {
     let key = persia_storage::Key::new(objects::segment_key(collection, entry))
         .map_err(persia_storage::Error::from)?;
-    let segment = match objects.segment_ranges(&key)? {
+    let segment = match objects.open_ranges(&key, entry)? {
         Some(ranges) => open_ranged(ranges, collection, entry, schema, cache)?,
         None => open_source(
-            objects.get_range(&key, 0..entry.size)?,
+            objects.read_segment(&key, entry)?,
             collection,
             entry,
             schema,
@@ -496,7 +509,7 @@ pub(super) fn open_segment<F: ContainerFile + Sync + 'static>(
         Some(t) => {
             let key = objects::sidecar_key(collection, entry.id, t.version);
             let key = persia_storage::Key::new(key).map_err(persia_storage::Error::from)?;
-            let sidecar = read_sidecar(&objects.get(&key)?, collection, entry)?;
+            let sidecar = read_sidecar(&objects.read_sidecar(&key)?, collection, entry)?;
             let tombstones = segment
                 .tombstones(sidecar.into_deleted())
                 .map_err(|source| DatabaseError::OpenSegment {

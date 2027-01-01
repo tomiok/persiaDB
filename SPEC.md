@@ -4454,7 +4454,16 @@ segment or sidecar once no manifest still there names it and it is older than th
 
 A remote writer needs `strong_list`, conditional creates and a compare-and-swap. What still trusts time is listed in
 ADR-0081; commits and takeovers do not. The remote WAL has to be fenced too, or acknowledge at commits only (ROADMAP
-12.3.4), and replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). None of this is built yet (ROADMAP 12.3).
+12.3.4), and replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Only the reader (step 4) is built (ROADMAP 12.3).
+
+**The reader** (`RemoteDatabase` in `persia-engine`, ROADMAP 12.3.3, 12.3.7) opens what the newest manifest names through any
+`Storage`, and writes nothing. Its rules:
+- Under `manifests/` only `<seq:020>.mf` keys count. A manifest whose `seq` is not its key's, or that holds a frame
+  location (§8.7.1), is corruption. Without a manifest there is no database.
+- A refresh that finds a lower `seq` or fence token than it shows, or no manifest, fails and keeps what it shows.
+- When an object the manifest names is missing, the reader lists again. With a newer manifest it starts over from that
+  one: a deletion overtook it. Without one the object is lost, which is corruption.
+- It shows commits only, since the remote WAL is not designed yet (ROADMAP 12.3.4, ADR-0082 proposed).
 
 ### 10.5 Local-first replication ("replicated" mode)
 `db.replicate("s3://…")`: local file is the primary; a background replicator uploads committed segments

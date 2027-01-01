@@ -321,7 +321,9 @@ impl Classified for DatabaseError {
             | Self::SegmentMismatch { .. }
             | Self::SidecarMismatch { .. }
             | Self::LiveTwice { .. }
-            | Self::CorruptTail { .. } => ErrorCode::Corrupt,
+            | Self::CorruptTail { .. }
+            | Self::MissingObject { .. }
+            | Self::ManifestKey { .. } => ErrorCode::Corrupt,
             Self::OpenSegment { source, .. } | Self::ReadSegment { source, .. } => source.code(),
             Self::Sidecar { source, .. } => source.code(),
             // An analyzer this open lacks: a newer build's, or one the caller did not register (SPEC §6.2.2 cannot
@@ -330,7 +332,8 @@ impl Classified for DatabaseError {
                 ErrorCode::Unsupported
             }
             // The file at the path is not the database this reader follows any more.
-            Self::RefreshRefused { .. } => ErrorCode::Conflict,
+            Self::RefreshRefused { .. } | Self::WentBack { .. } => ErrorCode::Conflict,
+            Self::NoDatabase => ErrorCode::NotFound,
             Self::Segment(e) => e.code(),
             Self::Memtable(e) => e.code(),
             Self::BatchRejected { source, .. } => source.code(),
