@@ -147,6 +147,21 @@ fn rows() -> Vec<Row> {
             Error::wrap,
         ),
         row(
+            "DatabaseError::CommitUnknown",
+            || DatabaseError::CommitUnknown {
+                seq: 3,
+                source: Box::new(DatabaseError::Fenced {
+                    object: "manifests/00000000000000000004.mf".into(),
+                }),
+            },
+            Error::wrap,
+        ),
+        row(
+            "lease::LeaseError::Thread",
+            || LeaseError::Thread(os("no threads left")),
+            |e| Error::wrap(DatabaseError::Lease(e)),
+        ),
+        row(
             "DatabaseError::ThenFailed",
             || DatabaseError::ThenFailed {
                 error: Box::new(DatabaseError::NoSuchCollection {

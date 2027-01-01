@@ -1,5 +1,6 @@
 //! Memtable → segment bytes (SPEC §8.2 step 3, ROADMAP 6.3.1).
 
+use bytes::Bytes;
 use persia_analysis::AnalyzerRegistry;
 
 use crate::document::Document;
@@ -9,7 +10,7 @@ use crate::segment::{SegmentBuilder, SegmentError, SegmentMeta, SegmentWriter, W
 /// A segment built from a memtable.
 #[derive(Debug)]
 pub(super) struct Flushed {
-    pub(super) bytes: Vec<u8>,
+    pub(super) bytes: Bytes,
     pub(super) doc_count: u32,
 }
 
@@ -40,5 +41,8 @@ pub(super) fn segment(
     let bytes = SegmentWriter::new(&builder, meta)
         .with_options(options)
         .finish()?;
-    Ok(Some(Flushed { bytes, doc_count }))
+    Ok(Some(Flushed {
+        bytes: bytes.into(),
+        doc_count,
+    }))
 }

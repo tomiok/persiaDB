@@ -187,14 +187,17 @@ pub enum UpdateProblem {
     /// `doc_count`, `size` or the location changed; only [`Manifest::relocate`] moves a segment.
     #[error("doc_count, size and location of a segment never change in a commit")]
     SegmentChanged,
-    /// A first sidecar (of a new segment, or of one that had none) whose version is not 1.
+    /// A first sidecar (of a new segment in a container, or of one there that had none) whose version is not 1. In an
+    /// object store any version may come first.
     #[error("a first tombstone sidecar must have version 1")]
     FirstVersion,
     /// A sidecar removed, or a deleted count lowered.
     #[error("deletions cannot be removed")]
     DeletionsRemoved,
-    /// A sidecar whose version is neither the current one nor one above it.
-    #[error("a rewritten sidecar's version must be one above the current version")]
+    /// A sidecar whose version is neither the current one nor one above it; in an object store, one below it.
+    #[error(
+        "a rewritten sidecar's version must be one above the current version (in an object store: above it)"
+    )]
     VersionStep,
     /// The current sidecar version with different contents.
     #[error("a sidecar version never changes")]
@@ -508,13 +511,25 @@ fn check_new(segment: &SegmentEntry, base_ids: &BTreeSet<SegmentId>) -> Result<(
     if base_ids.contains(&segment.id) {
         return Err(ApplyError::DuplicateSegment { id: segment.id });
     }
-    if segment.tombstones.is_some_and(|t| t.version != 1) {
+    if segment
+        .tombstones
+        .is_some_and(|t| !may_be_first(segment.location, t.version))
+    {
         return Err(ApplyError::Update {
             id: segment.id,
             problem: UpdateProblem::FirstVersion,
         });
     }
     Ok(())
+}
+
+/// Whether version `version` may be the first sidecar of a segment at `location`. In an object store a version holds
+/// its writer's fence token, so that no key is used twice (SPEC §8.7.2, §10.4): it only has to rise.
+fn may_be_first(location: Location, version: u64) -> bool {
+    match location {
+        Location::Frame { .. } => version == 1,
+        Location::Object => true,
+    }
 }
 
 /// A kept segment's new entry: the same segment where it was, with the first or the next sidecar.
@@ -524,10 +539,10 @@ fn check_update(old: &SegmentEntry, new: &SegmentEntry) -> Result<(), ApplyError
     {
         match (old.tombstones, new.tombstones) {
             (None, None) => Err(UpdateProblem::Unchanged),
-            (None, Some(t)) if t.version == 1 => Ok(()),
+            (None, Some(t)) if may_be_first(new.location, t.version) => Ok(()),
             (None, Some(_)) => Err(UpdateProblem::FirstVersion),
             (Some(_), None) => Err(UpdateProblem::DeletionsRemoved),
-            (Some(o), Some(n)) => check_sidecar_step(o, n),
+            (Some(o), Some(n)) => check_sidecar_step(new.location, o, n),
         }
     } else {
         Err(UpdateProblem::SegmentChanged)
@@ -538,14 +553,22 @@ fn check_update(old: &SegmentEntry, new: &SegmentEntry) -> Result<(), ApplyError
     })
 }
 
-fn check_sidecar_step(old: Tombstones, new: Tombstones) -> Result<(), UpdateProblem> {
+fn check_sidecar_step(
+    segment: Location,
+    old: Tombstones,
+    new: Tombstones,
+) -> Result<(), UpdateProblem> {
+    let follows = match segment {
+        Location::Frame { .. } => Some(new.version) == old.version.checked_add(1),
+        Location::Object => new.version > old.version,
+    };
     if new.version == old.version {
         if new == old {
             Err(UpdateProblem::Unchanged)
         } else {
             Err(UpdateProblem::SidecarChanged)
         }
-    } else if Some(new.version) != old.version.checked_add(1) {
+    } else if !follows {
         Err(UpdateProblem::VersionStep)
     } else if new.deleted < old.deleted {
         Err(UpdateProblem::DeletionsRemoved)

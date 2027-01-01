@@ -1,6 +1,6 @@
 # ADR-0083: The writer lease: its object, its clocks and its token
 
-- Status: proposed
+- Status: accepted (owner, 2027-01-01)
 - Date: 2027-01-01
 - Related: SPEC §10.1, §10.4, §11.3; ROADMAP 13.1.1, 13.1.2, 13.1.5; ADR-0081 (rules 1 and 2), ADR-0082
 

@@ -492,7 +492,7 @@ pub(super) fn open_segment<O: CommittedObjects>(
     schema: &CollectionSchema,
     cache: &Arc<BlockCache>,
 ) -> Result<LiveSegment, DatabaseError> {
-    let key = persia_storage::Key::new(objects::segment_key(collection, entry))
+    let key = persia_storage::Key::new(objects::segment_key(collection, entry.id))
         .map_err(persia_storage::Error::from)?;
     let segment = match objects.open_ranges(&key, entry)? {
         Some(ranges) => open_ranged(ranges, collection, entry, schema, cache)?,

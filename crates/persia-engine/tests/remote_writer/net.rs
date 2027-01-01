@@ -1,0 +1,214 @@
+//! An in-memory store behind a network that loses answers, delivers requests late and lets other writers run while one
+//! of this writer's requests is under way (ADR-0081).
+
+use core::ops::Range;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use persia_format::ByteSource;
+use persia_storage::memory::MemoryStorage;
+use persia_storage::retry::ManualClock;
+use persia_storage::{
+    Capabilities, Error, Key, KeyPrefix, ObjectMeta, ObjectVersion, Op, PutOutcome, Result, Storage,
+};
+
+/// What becomes of one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    /// It never arrives.
+    Dropped,
+    /// It arrives, and its answer does not.
+    AnswerLost,
+    /// No answer comes, and it arrives later: at [`Net::land`]. A read is dropped.
+    Late,
+    /// The store refuses it for good.
+    Denied,
+}
+
+type Hook = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct State {
+    calls: u64,
+    /// By the call's number, counted from 0.
+    fates: BTreeMap<u64, Fate>,
+    /// From this call on, every one has this fate.
+    down: Option<(u64, Fate)>,
+    /// Runs before the call of this number is sent, as if its writer had stalled there.
+    hook: Option<(u64, Hook)>,
+    late: Vec<(Key, Bytes)>,
+    log: Vec<(Op, String)>,
+    no_strong_list: bool,
+}
+
+pub struct Net {
+    pub store: Arc<MemoryStorage>,
+    pub clock: Arc<ManualClock>,
+    state: Mutex<State>,
+}
+
+impl Net {
+    pub fn new() -> Arc<Self> {
+        let start = std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_000);
+        let clock = Arc::new(ManualClock::new(start));
+        Arc::new(Self {
+            store: Arc::new(MemoryStorage::with_clock(clock.clone())),
+            clock,
+            state: Mutex::default(),
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.state.lock().unwrap())
+    }
+
+    /// How many requests were sent.
+    pub fn calls(&self) -> u64 {
+        self.with(|s| s.calls)
+    }
+
+    /// The fate of the `n`th request from now (0: the next).
+    pub fn fate(&self, n: u64, fate: Fate) {
+        self.with(|s| s.fates.insert(s.calls + n, fate));
+    }
+
+    /// From the `n`th request from now on, every one has `fate`, until [`Self::up`].
+    pub fn down(&self, n: u64, fate: Fate) {
+        self.with(|s| s.down = Some((s.calls + n, fate)));
+    }
+
+    pub fn up(&self) {
+        self.with(|s| {
+            s.down = None;
+            s.fates.clear();
+            s.hook = None;
+        });
+    }
+
+    /// Runs `hook` before the `n`th request from now is sent.
+    pub fn stall(&self, n: u64, hook: impl FnOnce() + Send + 'static) {
+        self.with(|s| s.hook = Some((s.calls + n, Box::new(hook))));
+    }
+
+    /// Delivers every late request.
+    pub fn land(&self) {
+        for (key, bytes) in self.with(|s| std::mem::take(&mut s.late)) {
+            let _ = self.store.put_if_absent(&key, bytes).unwrap();
+        }
+    }
+
+    pub fn log(&self) -> Vec<(Op, String)> {
+        self.with(|s| s.log.clone())
+    }
+
+    pub fn without_strong_list(&self) {
+        self.with(|s| s.no_strong_list = true);
+    }
+
+    pub fn keys(&self, prefix: &str) -> Vec<String> {
+        let listed = self.store.list(&KeyPrefix::new(prefix).unwrap()).unwrap();
+        listed.iter().map(|m| m.key.as_str().to_owned()).collect()
+    }
+
+    fn call<T>(
+        &self,
+        op: Op,
+        target: &str,
+        create: Option<(&Key, &Bytes)>,
+        send: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let (n, hook) = self.with(|s| {
+            let n = s.calls;
+            s.calls += 1;
+            s.log.push((op, target.to_owned()));
+            let due = s.hook.as_ref().is_some_and(|(at, _)| *at == n);
+            (n, if due { s.hook.take() } else { None })
+        });
+        if let Some((_, hook)) = hook {
+            hook();
+        }
+        let fate = self.with(|s| {
+            let down = s.down.filter(|(from, _)| n >= *from).map(|(_, fate)| fate);
+            s.fates.remove(&n).or(down)
+        });
+        let unanswered = || Error::Transient {
+            op,
+            target: target.to_owned(),
+            source: "no answer".into(),
+        };
+        match fate {
+            None => send(),
+            Some(Fate::Dropped) => Err(unanswered()),
+            Some(Fate::AnswerLost) => {
+                let _ = send();
+                Err(unanswered())
+            }
+            Some(Fate::Late) => {
+                if let Some((key, bytes)) = create {
+                    self.with(|s| s.late.push((key.clone(), bytes.clone())));
+                }
+                Err(unanswered())
+            }
+            Some(Fate::Denied) => Err(Error::Denied {
+                op,
+                target: target.to_owned(),
+                source: "no".into(),
+            }),
+        }
+    }
+}
+
+impl Storage for Net {
+    fn get_range(&self, key: &Key, range: Range<u64>) -> Result<ByteSource> {
+        self.call(Op::GetRange, key.as_str(), None, || {
+            self.store.get_range(key, range)
+        })
+    }
+
+    fn get(&self, key: &Key) -> Result<Bytes> {
+        self.call(Op::Get, key.as_str(), None, || self.store.get(key))
+    }
+
+    fn put(&self, key: &Key, _: Bytes) -> Result<()> {
+        panic!("a plain put of {key}: it can land late (ADR-0081)");
+    }
+
+    fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
+        let sent = data.clone();
+        self.call(Op::PutIfAbsent, key.as_str(), Some((key, &data)), || {
+            self.store.put_if_absent(key, sent)
+        })
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.call(Op::GetVersioned, key.as_str(), None, || {
+            self.store.get_versioned(key)
+        })
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        version: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        self.call(Op::PutIfVersion, key.as_str(), None, || {
+            self.store.put_if_version(key, data, version)
+        })
+    }
+
+    fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
+        self.call(Op::List, prefix.as_str(), None, || self.store.list(prefix))
+    }
+
+    fn delete(&self, key: &Key) -> Result<()> {
+        panic!("a delete of {key}: nothing is deleted yet (ROADMAP 12.3.8)");
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let mut capabilities = self.store.capabilities();
+        capabilities.strong_list &= !self.with(|s| s.no_strong_list);
+        capabilities
+    }
+}

@@ -321,6 +321,22 @@ impl Lease {
         }
     }
 
+    /// Reads the lease and checks that it is still this holder's. It is lost if not.
+    fn confirm(&self) -> Result<(), LeaseError> {
+        self.check()?;
+        let holder_id = lock(&self.object).record.holder_id();
+        let record = match self.storage.get_versioned(&self.key) {
+            Ok((bytes, _)) => LeaseRecord::decode(&bytes)?,
+            Err(Error::NotFound { .. }) => return Err(self.lose(TAKEN)),
+            Err(err) => return Err(err.into()),
+        };
+        if (record.holder_id(), record.fence_token()) == (holder_id, self.fence_token) {
+            Ok(())
+        } else {
+            Err(self.lose(TAKEN))
+        }
+    }
+
     fn lose(&self, why: &'static str) -> LeaseError {
         let mut standing = lock(&self.standing);
         if let Standing::Until(_) = *standing {
@@ -490,6 +506,16 @@ impl WriterLease {
     /// [`LeaseError::Lost`].
     pub fn check(&self) -> Result<(), LeaseError> {
         self.shared.lease.check()
+    }
+
+    /// Asks the store whether the lease is still this writer's. A writer does once, after its first commit: if the
+    /// lease was deleted and made again meanwhile, another writer may have the same fence token, and no commit would
+    /// tell them apart.
+    ///
+    /// # Errors
+    /// [`LeaseError::Lost`] if it is another's or gone; [`LeaseError::Storage`] if the store did not say.
+    pub fn confirm(&self) -> Result<(), LeaseError> {
+        self.shared.lease.confirm()
     }
 
     /// Stops renewing and ends the lease, so the next writer opens at once.

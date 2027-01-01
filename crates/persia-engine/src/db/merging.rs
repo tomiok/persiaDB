@@ -8,21 +8,22 @@
 //! document comes back and steady deletes do not keep merges from committing. A result is discarded, and the segments
 //! planned again, only when an input is gone or the schema changed. A merge that fails (its inputs are damaged, or the
 //! merged segment fails `verify`) is reported, and its inputs are not merged again until the database is reopened; one that
-//! failed on an I/O error reading an input (a segment read by ranges, ADR-0073) leaves them to a later plan, up to three times.
+//! failed on an I/O error reading an input (a segment read by ranges, ADR-0073), or on an object store's error that may
+//! pass, leaves them to a later plan, up to three times.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use persia_format::block::Compression;
-use persia_format::frame::FrameKind;
-use persia_storage::container::ContainerFile;
+use bytes::Bytes;
+use persia_storage::ErrorKind;
 use roaring::RoaringBitmap;
 
+use super::commit_log::CommitLog;
 use super::obsolete::{Obsolete, ObsoleteObject};
 use super::{
-    CollectionChange, CollectionDiff, Database, DatabaseError, LiveSegment, Location, ManifestDiff,
-    SegmentEntry, SegmentId, new_segment_id, publish_verified, snapshot_of,
+    CollectionChange, CollectionDiff, DatabaseError, DatabaseWriter, LiveSegment, ManifestDiff,
+    NO_VERSION, SegmentEntry, SegmentId, new_segment_id, publish_verified, snapshot_of,
 };
 use crate::manifest::Tombstones;
 use crate::merge::scheduler::{Finished, MergeJob, Merged, Workers};
@@ -166,7 +167,7 @@ fn input_ids(plan: &MergePlan) -> Vec<SegmentId> {
     plan.inputs.iter().map(|i| i.id).collect()
 }
 
-impl<F: ContainerFile + Sync + 'static> Database<F> {
+impl<L: CommitLog> DatabaseWriter<L> {
     /// Commits the merges that finished, then plans merges for every collection and starts as many as there is room
     /// for (one per merge thread, [`crate::merge::MergeOptions::threads`]); returns what became of the finished ones.
     /// Never waits for a merge, except with no threads, where it runs one merge to the end and commits it. Call it
@@ -180,7 +181,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     pub fn merge_step(&mut self) -> Result<Vec<MergeOutcome>, DatabaseError> {
         self.usable()?;
         // Before a finished merge is taken or a new one planned: refused, the merges in flight wait (SPEC §4.5.3).
-        self.check_file()?;
+        self.wal.log().check()?;
         let mut outcomes = Vec::new();
         while let Some(finished) = self.next_released() {
             outcomes.push(self.commit_checked(finished)?);
@@ -193,16 +194,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 outcomes.push(self.commit_checked(finished)?);
             }
         }
-        if self.options.compaction.automatic {
-            // Merges are what leaves most frames dead; the inputs a merge in flight holds are kept (SPEC §4.6). The
-            // merges above are committed: a compaction that fails and leaves the database usable (before its rename,
-            // e.g. no room for the copy) is counted in `compaction_stats` and tried again later, not reported here.
-            if let Err(e) = self.compact_if_due()
-                && self.poisoned
-            {
-                return Err(e);
-            }
-        }
+        L::after_merges(self)?;
         Ok(outcomes)
     }
 
@@ -376,7 +368,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// [`Self::commit_merge`] of a merge just taken from the workers, unless the file was changed from outside (SPEC §4.5.3)
     /// while it ran or was waited for: then it goes back to wait.
     fn commit_checked(&mut self, finished: Finished) -> Result<MergeOutcome, DatabaseError> {
-        if let Err(refused) = self.check_file() {
+        if let Err(refused) = self.wal.log().check() {
             self.merges.workers.put_back(finished);
             return Err(refused);
         }
@@ -407,11 +399,17 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 // A failed read of an input's bytes (a segment read by ranges, ADR-0073) need not be about the inputs:
                 // a later plan may pick them again, up to MAX_IO_FAILURES times each. Anything else (a caller error
                 // reported as I/O included) would fail the same way at every step.
-                let transient = matches!(
-                    &error,
-                    MergeError::Read { source: ReadError::Io { kind, .. }, .. }
-                        if *kind != std::io::ErrorKind::InvalidInput
-                );
+                let transient = match &error {
+                    MergeError::Read {
+                        source: ReadError::Io { kind, .. },
+                        ..
+                    } => *kind != std::io::ErrorKind::InvalidInput,
+                    MergeError::Read {
+                        source: ReadError::Store { kind, .. },
+                        ..
+                    } => matches!(kind, ErrorKind::Transient | ErrorKind::Io),
+                    _ => false,
+                };
                 let mut give_up = !transient;
                 for id in &inputs {
                     if transient {
@@ -601,7 +599,10 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                     let t = segment
                         .tombstones(deleted)
                         .map_err(|_| internal("a merged segment's sidecar does not fit it"))?;
-                    Some((1, Arc::new(t)))
+                    let version = entry.tombstones.map(|t| t.version);
+                    let version =
+                        version.ok_or(internal("a merged segment's sidecar has no entry"))?;
+                    Some((version, Arc::new(t)))
                 };
                 c.segments.push(LiveSegment::new(segment, tombstones));
                 Some(job.segment_id)
@@ -618,7 +619,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     fn append_merged(
         &mut self,
         job: &MergeJob,
-        bytes: &[u8],
+        bytes: &Bytes,
         doc_count: u32,
         deleted: &RoaringBitmap,
     ) -> Result<SegmentEntry, DatabaseError> {
@@ -630,37 +631,30 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 id: job.segment_id,
                 source,
             };
-            let sidecar = TombstoneSidecar::new(job.segment_id, 1, doc_count, deleted.clone())
-                .map_err(invalid)?;
-            let encoded = sidecar.encode().map_err(invalid)?;
-            Some((sidecar.deleted_count(), encoded))
+            let first = self.wal.log_mut().next_sidecar(0);
+            let version = first.ok_or(invalid(NO_VERSION))?;
+            let sidecar =
+                TombstoneSidecar::new(job.segment_id, version, doc_count, deleted.clone())
+                    .map_err(invalid)?;
+            let encoded = Bytes::from(sidecar.encode().map_err(invalid)?);
+            Some((sidecar, encoded))
         };
-        let container = self.wal.log_mut();
-        let frame = container.append(FrameKind::Segment, bytes, Compression::None)?;
+        let log = self.wal.log_mut();
+        let location = log.write_segment(&job.collection, job.segment_id, bytes)?;
         let tombstones = match sidecar {
-            Some((count, encoded)) => {
-                // After the segment it deletes from (SPEC §8.3).
-                let frame =
-                    container.append(FrameKind::TombstoneSidecar, &encoded, Compression::None)?;
-                Some(Tombstones {
-                    version: 1,
-                    deleted: count,
-                    location: Location::Frame {
-                        offset: frame.offset,
-                        len: frame.len,
-                    },
-                })
-            }
+            // After the segment it deletes from (SPEC §8.3).
+            Some((sidecar, encoded)) => Some(Tombstones {
+                version: sidecar.version(),
+                deleted: sidecar.deleted_count(),
+                location: log.write_sidecar(&job.collection, &sidecar, &encoded)?,
+            }),
             None => None,
         };
         Ok(SegmentEntry {
             id: job.segment_id,
             doc_count,
             size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            location: Location::Frame {
-                offset: frame.offset,
-                len: frame.len,
-            },
+            location,
             tombstones,
         })
     }

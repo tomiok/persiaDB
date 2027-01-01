@@ -234,14 +234,20 @@ fn opened(
 }
 
 /// The objects of a database in a store, under the keys of SPEC §10.4.
-struct RemoteObjects(Arc<dyn Storage>);
+pub(in crate::db) struct RemoteObjects(pub(in crate::db) Arc<dyn Storage>);
+
+impl fmt::Debug for RemoteObjects {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteObjects").finish_non_exhaustive()
+    }
+}
 
 impl RemoteObjects {
     /// Runs `take` on the newest manifest (`None` without one). When an object is missing, a reader may have been
     /// overtaken by a garbage collection, which deletes only what newer manifests no longer name: if there is a newer
     /// manifest by then, `take` runs again on it. Otherwise the object is lost ([`DatabaseError::MissingObject`]).
     /// Each turn needs a higher `seq`, so it ends once the writer pauses.
-    fn with_newest<T>(
+    pub(in crate::db) fn with_newest<T>(
         &self,
         mut take: impl FnMut(Option<&Found>) -> Result<T, DatabaseError>,
     ) -> Result<T, DatabaseError> {
@@ -266,7 +272,7 @@ impl RemoteObjects {
     }
 
     /// The manifest object with the highest `seq`. Keys that are not a manifest's are passed over.
-    fn newest(&self) -> Result<Option<Found>, DatabaseError> {
+    pub(in crate::db) fn newest(&self) -> Result<Option<Found>, DatabaseError> {
         let prefix = KeyPrefix::new(MANIFESTS).map_err(StorageError::from)?;
         let listed = self.0.list(&prefix)?;
         Ok(listed
@@ -285,7 +291,7 @@ impl RemoteObjects {
     }
 
     /// Reads and checks the manifest `found`.
-    fn manifest(&self, found: &Found) -> Result<Manifest, DatabaseError> {
+    pub(in crate::db) fn manifest(&self, found: &Found) -> Result<Manifest, DatabaseError> {
         let len = usize::try_from(found.listed.size).unwrap_or(usize::MAX);
         if len > MAX_MANIFEST_LEN {
             // Before it is downloaded.
@@ -308,9 +314,9 @@ impl RemoteObjects {
 }
 
 /// A listed manifest object.
-struct Found {
-    seq: u64,
-    key: Key,
+pub(in crate::db) struct Found {
+    pub(in crate::db) seq: u64,
+    pub(in crate::db) key: Key,
     listed: Listed,
 }
 
@@ -326,6 +332,11 @@ impl Listed {
     fn is_same(self, other: Self) -> bool {
         self.size == other.size && self.modified.is_some() && self.modified == other.modified
     }
+}
+
+/// The key of the manifest of commit `seq`.
+pub(in crate::db) fn manifest_key(seq: u64) -> String {
+    format!("{MANIFESTS}{seq:020}.mf")
 }
 
 /// The `seq` in `manifests/<seq:020>.mf`; `None` for any other key, and for `seq` 0, which no commit has.

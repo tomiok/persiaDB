@@ -97,8 +97,8 @@ impl<F> Deref for Held<'_, F> {
 }
 
 /// The key of a segment (SPEC §10.4).
-pub(crate) fn segment_key(collection: &str, entry: &SegmentEntry) -> String {
-    format!("segments/{collection}/{}.seg", entry.id)
+pub(crate) fn segment_key(collection: &str, id: SegmentId) -> String {
+    format!("segments/{collection}/{id}.seg")
 }
 
 /// The key of version `version` of a segment's tombstone sidecar (SPEC §10.4).
@@ -137,7 +137,7 @@ impl<'a, F: ContainerFile> ContainerObjects<'a, F> {
         for collection in manifest.collections() {
             let name = collection.name();
             for entry in collection.segments() {
-                objects.insert(segment_key(name, entry), Target::Segment(*entry));
+                objects.insert(segment_key(name, entry.id), Target::Segment(*entry));
                 if let Some(t) = entry.tombstones {
                     // An object location here is caught by `Manifest::check_layout`; the view then has no sidecar.
                     if let Location::Frame { offset, len } = t.location {

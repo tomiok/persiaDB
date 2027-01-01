@@ -19,7 +19,7 @@ use persia_format::BlobId;
 use persia_format::frame::FrameKind;
 use persia_storage::container::{Container, ContainerFile};
 
-use super::{Database, DatabaseError, Snapshot};
+use super::{Database, DatabaseError, DatabaseWriter, Snapshot};
 use crate::document::Document;
 use crate::manifest::SegmentId;
 use crate::memtable::{self, Inner};
@@ -165,7 +165,9 @@ impl<F: ContainerFile + Sync> Database<F> {
             Ok(())
         })
     }
+}
 
+impl<L> DatabaseWriter<L> {
     /// Publishes `snapshot` as the latest (SPEC §8.4) and keeps weak references to what the one it replaces shows,
     /// which readers may still hold, for [`Database::referenced_blobs`].
     pub(super) fn publish(&mut self, snapshot: Snapshot) {

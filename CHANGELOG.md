@@ -14,14 +14,21 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Added
 
+- `persia-engine`: `RemoteWriter` creates and writes a database in an object store, through any `Storage` with a strong
+  listing, conditional creates and a compare-and-swap (ROADMAP 12.3.2, 12.3.6; SPEC §10.4). It commits, merges, and
+  changes schemas as `Database` does. Writes are `Buffered` only and durable once a commit returns, since the remote log
+  is not built yet; nothing is deleted from the store yet; `persia` does not open cloud URLs yet. A commit the store does
+  not answer is repeated for `RemoteOptions::commit_budget` (60 s). `DatabaseError` has five new variants for it:
+  `DatabaseExists`, `Lease`, `Fenced`, `CommitUnknown` and `NoRemoteLog`. `Database<F>` is now an alias of
+  `DatabaseWriter<Container<F>>`; code that uses it does not change.
 - `persia-engine`: `lease::WriterLease`, the writer lease of a database on an object store (ROADMAP 13.1.1; SPEC §11.3,
-  ADR-0083): it keeps a second writer out and gives each open a fence token of its own. No writer uses it yet.
+  ADR-0083): it keeps a second writer out and gives each open a fence token of its own.
 - `persia-storage`, `persia-cloud`: a compare-and-swap, `Storage::get_versioned` and `Storage::put_if_version`, on the
   memory and cloud backends (SPEC §10.1). Both are provided methods that answer `Unsupported`. An overridden endpoint
   has it only with `CloudOptions::compare_and_swap(true)`.
 - `persia-engine`: `RemoteDatabase` opens and refreshes a database read-only from any `Storage` holding the remote layout
-  (ROADMAP 12.3.3, 12.3.7; SPEC §10.4). It shows committed documents only. Nothing writes that layout yet, and `persia`
-  does not open cloud URLs yet. `DatabaseError` has four new variants for it: `NoDatabase`, `MissingObject`,
+  (ROADMAP 12.3.3, 12.3.7; SPEC §10.4). It shows committed documents only, and `persia` does not open cloud URLs yet.
+  `DatabaseError` has four new variants for it: `NoDatabase`, `MissingObject`,
   `ManifestKey` and `WentBack`; `ReadError` has `Store`, which keeps the class of a store's failure.
 - JSON text of at most a length (ROADMAP 13.0.35; ADR-0063 amended): `Collection::get_json_within` and
   `Collection::search_json_text_within`, and the same two on `AsyncCollection`, take the most bytes the caller has a

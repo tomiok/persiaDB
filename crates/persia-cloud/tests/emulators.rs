@@ -22,6 +22,8 @@ mod gcs_shim;
 mod late;
 #[path = "emulators/relay.rs"]
 mod relay;
+#[path = "emulators/writer.rs"]
+mod writer;
 
 use std::error::Error as StdError;
 use std::sync::LazyLock;

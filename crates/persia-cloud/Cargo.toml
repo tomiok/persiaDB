@@ -29,6 +29,8 @@ slow = []
 emulators = []
 
 [dev-dependencies]
+# The writer of a remote database against the emulators (tests/emulators/writer.rs).
+persia-engine.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 

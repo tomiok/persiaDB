@@ -3008,7 +3008,7 @@ recorded even for an id the memtable lacks, so it hides the id in older segments
 
 Tombstone sidecar (ADR-0030; the layout closes SPEC §18.3):
 - One sidecar per `(segment_id, version)`; `version` is a `u64`: 1 for a segment's first sidecar, one more per rewrite
-  (§8.7.2). It holds the **full** set of the segment's deleted docids, not a delta, so one sidecar is enough to read;
+  (§8.7.2); in an object store it holds the writer's fence token and only rises (§10.4). It holds the **full** set of the segment's deleted docids, not a delta, so one sidecar is enough to read;
   each version is a superset of the previous one (deletions are never undone), which the writer checks before
   committing it.
 ```
@@ -3139,7 +3139,7 @@ where the WAL puts it. Commits may delete from the inputs while a merge runs (RO
 **catches up**. The merge kept, with its result, the merged docid of each input document it copied; the documents
 deleted from each input since the plan's sidecar version (the current deletions less the ones the plan read, which
 they include, §8.3) are mapped through it, and the merge commit writes them as the merged segment's first sidecar
-(`version = 1`), a `TombstoneSidecar` frame after its `Segment` frame, and removes each input at its *current*
+(`version = 1`; remotely as §10.4 numbers it), a `TombstoneSidecar` frame after its `Segment` frame, and removes each input at its *current*
 sidecar version. If they cover every merged document, it adds no segment. So a deleted document never comes back,
 and steady deletes do not keep merges from committing. The writer checks before writing anything that the schema is
 unchanged and every input is still live; otherwise (a flush deleted an input's last documents and removed it, or its
@@ -3436,7 +3436,9 @@ gives the next manifest, `seq + 1`, and fails unless:
   planned on one manifest would both write the next version); deletions are never removed. The manifest sees only
   the `deleted` count, so it can reject a lower count but not a new set that drops some docids while keeping the
   count: the writer builds each sidecar version as a superset of the previous one and checks that before it
-  commits (§8.3, ROADMAP 6.4.2). An added segment's sidecar, if any, has version 1.
+  commits (§8.3, ROADMAP 6.4.2). An added segment's sidecar, if any, has version 1. For a segment in an object store
+  (location kind 1) a version holds the fence token of its writer (§10.4), so the next one is any above the current one
+  and the first one any; the encoding is the same.
 
 Kept segments stay in their order and added segments follow, in the diff's order. Diffs name segments by id, never
 by position, so one planned against an older manifest (a background merge) still applies to a newer one when the
@@ -4445,7 +4447,7 @@ Remote layout:
    is done. With one, another writer took over, either after this commit or long before it (the key was then free only
    because an old manifest had been deleted): the writer is fenced and reports the outcome as unknown. An error
    ⇒ outcome unknown: the writer keeps its uploads (the manifest may refer to them) and repeats the same create with the
-   same bytes until it is answered, for at most a time budget (ROADMAP 12.3.6 sets its default and maximum). A read that
+   same bytes until it is answered, for at most a time budget (60 s by default, 10 minutes at most). A read that
    finds nothing resolves nothing: the create can still land (§10.1.2, "A request given up on"). When the budget ends
    first, the writer is poisoned: it commits no more, deletes nothing, and reports the outcome as unknown.
 3. **A new writer commits first**: after taking the lease (§11.3), and before any other write or deletion (the probe of
@@ -4471,7 +4473,24 @@ segment or sidecar once no manifest still there names it and it is older than th
 
 A remote writer needs `strong_list`, conditional creates and a compare-and-swap. What still trusts time is listed in
 ADR-0081; commits and takeovers do not. The remote WAL is fenced by an object of its own (below), and
-replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Only the reader (step 4) is built (ROADMAP 12.3).
+replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Built: steps 1 to 4 without the log (ROADMAP 12.3), and no
+deletion.
+
+**The writer** (`RemoteWriter` in `persia-engine`, ROADMAP 12.3.2, 12.3.6) is the writer of a container with another end: it
+plans, merges and publishes the same way. Its rules beside the steps above:
+- It opens in this order: list and read the newest manifest, take the lease, list and load the newest manifest, make the
+  first commit, and read `LEASE` once more. If the lease is no longer its own, something deleted it, and another writer
+  may have the same fence token: this one stops.
+- It checks its lease before every upload and before a commit's create. The repeats of a manifest's create, and the
+  listing after it, go on when the lease ends meanwhile: they ask what became of a request already sent, and the create
+  is safe by itself. The writer stops after that commit.
+- An upload the store does not answer is repeated for the same budget. When that ends the writer is poisoned, and the
+  commit did not happen: no manifest was sent. So is a store's refusal (denied, a missing bucket), at once; of a
+  manifest's create it leaves the outcome unknown, since a try before it inside the backend may have landed.
+- An object found under a segment's or a sidecar's key with other bytes is another writer's: this one is fenced.
+- Until the log is built a write is durable once it is committed: `Buffered` is the only durability, and the others are
+  refused before anything is applied.
+- Objects no manifest names any more stay in the store until deletion is built (ROADMAP 12.3.8).
 
 **The reader** (`RemoteDatabase` in `persia-engine`, ROADMAP 12.3.3, 12.3.7) opens what the newest manifest names through any
 `Storage`, and writes nothing. Its rules:
@@ -4659,11 +4678,10 @@ field outside its range is corruption. A lease that does not decode fails the op
 **Its time** (`WriterLease`, ROADMAP 13.1.1). It lasts 30 s from each renewal, and a thread of the writer renews it every
 10 s. While `expires_at` is ahead of the clock of another open, that open fails at once and says how long is left. The
 holder goes by its own monotonic clock, from before each request was sent; once that time is over the lease is lost for
-good, and the writer checks it before each request that writes. A renewal the store did not answer is repeated with the
+good, and the writer checks it before each request that writes (the repeats of a commit's create apart, §10.4). A renewal the store did not answer is repeated with the
 same bytes, before any other change, 2 s after the store gave up on it (at most about 20 s on the cloud backends,
 §10.1.2). It lasts from when it was first sent, so once it is settled a renewal from now follows at once. A close
-releases the lease (`WriterLease::release`); after a crash, or a drop without it, the next writer waits for its end. Built: the lease alone; no writer uses it yet
-(ROADMAP 12.3.2).
+releases the lease (`RemoteWriter::close`); after a crash, or a drop without it, the next writer waits for its end.
 
 ### 11.4 Replica refresh
 Readers poll for the next manifest seq (default 1 s, with jitter) and swap snapshots atomically.

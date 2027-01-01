@@ -142,6 +142,10 @@ fn frame(id: u128, doc_count: u32, offset: u64, len: u64) -> SegmentEntry {
     }
 }
 
+fn framed(id: u128, doc_count: u32) -> SegmentEntry {
+    frame(id, doc_count, 12288, 1032)
+}
+
 /// The sidecar version a plan reads a segment at (SPEC §8.7.2): 0 for none.
 fn sidecar_version(s: &SegmentEntry) -> u64 {
     s.tombstones.map_or(0, |t| t.version)
@@ -1216,40 +1220,42 @@ fn removed_kept_and_added_segments_keep_commit_order() {
 
 #[test]
 fn tombstone_transitions() {
-    let update = |old: Option<Tombstones>, new: Option<Tombstones>| {
-        // Reach `old` the way commits do: version 1, 2, ... up to it.
-        let mut b = Manifest::empty()
-            .apply(&create("notes", notes(), vec![object(1, 10)]))
-            .unwrap();
-        if let Some(t) = old {
-            for version in 1..=t.version {
-                let step = Tombstones { version, ..t };
-                let entry = SegmentEntry {
-                    tombstones: Some(step),
-                    ..object(1, 10)
-                };
-                b = b
-                    .apply(&change(
-                        "notes",
-                        CollectionChange {
-                            updated: vec![entry],
-                            ..CollectionChange::default()
-                        },
-                    ))
-                    .unwrap();
+    let update_at =
+        |at: fn(u128, u32) -> SegmentEntry, old: Option<Tombstones>, new: Option<Tombstones>| {
+            // Reach `old` the way commits do: version 1, 2, ... up to it.
+            let mut b = Manifest::empty()
+                .apply(&create("notes", notes(), vec![at(1, 10)]))
+                .unwrap();
+            if let Some(t) = old {
+                for version in 1..=t.version {
+                    let step = Tombstones { version, ..t };
+                    let entry = SegmentEntry {
+                        tombstones: Some(step),
+                        ..at(1, 10)
+                    };
+                    b = b
+                        .apply(&change(
+                            "notes",
+                            CollectionChange {
+                                updated: vec![entry],
+                                ..CollectionChange::default()
+                            },
+                        ))
+                        .unwrap();
+                }
             }
-        }
-        b.apply(&change(
-            "notes",
-            CollectionChange {
-                updated: vec![SegmentEntry {
-                    tombstones: new,
-                    ..object(1, 10)
-                }],
-                ..CollectionChange::default()
-            },
-        ))
-    };
+            b.apply(&change(
+                "notes",
+                CollectionChange {
+                    updated: vec![SegmentEntry {
+                        tombstones: new,
+                        ..at(1, 10)
+                    }],
+                    ..CollectionChange::default()
+                },
+            ))
+        };
+    let update = |old, new| update_at(framed, old, new);
     // A sidecar moved by a container compaction keeps its version: only `relocate` does that, never a commit.
     let moved = Some(Tombstones {
         version: 3,
@@ -1304,6 +1310,41 @@ fn tombstone_transitions() {
             }),
             "{old:?} -> {new:?}"
         );
+    }
+    // In an object store a version holds its writer's fence token: it has to rise, not to be the next (SPEC §10.4).
+    let token = 1 << 32;
+    for (old, new) in [
+        (None, tombstones(1, 1)),
+        (None, tombstones(token + 1, 1)),
+        (tombstones(3, 4), tombstones(4, 4)),
+        (tombstones(3, 4), tombstones(token + 7, 5)),
+    ] {
+        assert!(update_at(object, old, new).is_ok(), "{old:?} -> {new:?}");
+    }
+    for (old, new, problem) in bad.into_iter().skip(1) {
+        let problem = (new != tombstones(5, 5)).then_some(problem);
+        let found = update_at(object, old, new).err();
+        let expected = problem.map(|problem| ApplyError::Update {
+            id: SegmentId::new(1),
+            problem,
+        });
+        assert_eq!(found, expected, "{old:?} -> {new:?}");
+    }
+    // The first sidecar of an added segment, under the same rule.
+    for (at, ok) in [
+        (framed as fn(u128, u32) -> SegmentEntry, false),
+        (object, true),
+    ] {
+        let added = SegmentEntry {
+            tombstones: tombstones(2, 1),
+            ..at(3, 10)
+        };
+        let merged = CollectionChange {
+            added: vec![added],
+            ..CollectionChange::default()
+        };
+        let applied = base().apply(&change("notes", merged));
+        assert_eq!(applied.is_ok(), ok, "{added:?}");
     }
     // doc_count, size and location never change in a commit (SPEC §8.7.2; relocation is not a diff).
     let b = base();

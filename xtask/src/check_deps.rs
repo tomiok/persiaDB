@@ -2,8 +2,9 @@
 //!
 //! Internal crates: every workspace member must appear in [`ALLOWED`] and may only depend on the crates
 //! listed for it. Normal and build dependencies use that list; dev-dependencies may also use
-//! `persia-testutil`, which is never a normal or build dependency. Two dev-only exceptions: `persia` may use
-//! `persia-storage` (crash tests drive `SimFs`) and itself (its tests turn on its `test-hooks` feature).
+//! `persia-testutil`, which is never a normal or build dependency. Three dev-only exceptions: `persia` may use
+//! `persia-storage` (crash tests drive `SimFs`) and itself (its tests turn on its `test-hooks` feature), and
+//! `persia-cloud` may use `persia-engine` (its emulator tests write a database).
 //!
 //! External crates: every direct dependency must be declared in the root `[workspace.dependencies]`
 //! (the allowed list) and inherited with `.workspace = true`, so versions live in one place. Tiers:
@@ -195,7 +196,10 @@ pub(crate) fn violations(metadata: &Metadata, external: &BTreeSet<String>) -> Ve
                 || (kind == "dev" && pkg.name == "persia" && target == "persia-storage")
                 // `persia`'s own tests turn on its `test-hooks` feature through a dev-dependency on itself: the hooks stay out
                 // of the default public API (ADR-0063). No other crate may depend on itself.
-                || (kind == "dev" && pkg.name == "persia" && target == "persia");
+                || (kind == "dev" && pkg.name == "persia" && target == "persia")
+                // The emulator tests write a database to real servers (ROADMAP 12.3.2). The engine itself never
+                // depends on a backend.
+                || (kind == "dev" && pkg.name == CLOUD_CRATE && target == "persia-engine");
             if !ok {
                 errors.push(format!("{} -> {target} ({kind}): not allowed", pkg.name));
             }
@@ -680,6 +684,9 @@ mod tests {
             violations(&md, &ext),
             ["persia-cloud -> persia-engine (normal): not allowed"]
         );
+        // Its tests may write a database.
+        let md = metadata(&[("persia-cloud", "persia-engine", Some("dev"))], &[]);
+        assert_eq!(violations(&md, &ext), Vec::<String>::new());
     }
 
     #[test]
