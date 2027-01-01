@@ -3978,9 +3978,11 @@ pub trait Storage: Send + Sync {
     fn get(&self, key: &Key) -> Result<Bytes>;
     fn put(&self, key: &Key, data: Bytes) -> Result<()>;                 // atomic visibility
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome>; // commit primitive
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)>;  // provided: `Unsupported`
+    fn put_if_version(&self, key: &Key, data: Bytes, expected: &ObjectVersion) -> Result<ObjectVersion>; // provided too
     fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>>;
     fn delete(&self, key: &Key) -> Result<()>;
-    fn capabilities(&self) -> Capabilities; // conditional_put, strong_list, append
+    fn capabilities(&self) -> Capabilities; // conditional_put, compare_and_swap, strong_list, append
     fn unsupported_reason(&self, op: Op) -> Cow<'static, str>; // provided: why `op` would be `Unsupported`
 }
 ```
@@ -4029,6 +4031,13 @@ names, and no case folding).
   inline small blob, §9.4, resolving to `Created` for both is intended: they bind the same bytes). It never reports an unresolved `AlreadyExists`, which the
   commit protocol (§10.4) would take as a lost commit. An **error** from `put_if_absent` (retries exhausted) leaves
   the outcome unknown: the write may have been applied.
+- `put_if_version` replaces the object only while its version is `expected`, atomically, and returns the new one: the
+  compare-and-swap of the writer lease (§11.3, ADR-0083), and of nothing else. `get_versioned` reads the first version. A
+  version is opaque (an `ETag`, GCS's generation). It never creates: without an object it is `NotFound`. A backend
+  without `compare_and_swap` (the local directory) returns `Unsupported` for both. Another version is as ambiguous as
+  `AlreadyExists`: the backend reads the object back, and with the bytes of `data` there the swap is this caller's own
+  and succeeded; with others it is `Conflict`; with the expected version still there nothing happened, and it is
+  `Transient`. So the caller's bytes must be its own and never repeat. Any other error leaves the outcome unknown.
 - `list` returns every object whose key starts with the prefix, sorted by key bytes. Without `strong_list` a
   just-written object may be missing from it. Names under the prefix that are not valid keys were not written by
   Persia (e.g. a shared bucket) and are skipped. Each `ObjectMeta` holds `key`, `size` and
@@ -4040,8 +4049,7 @@ names, and no case folding).
 - `delete` of a missing key succeeds (idempotent).
 
 **Errors.** Every error has one kind: `NotFound`, `Conflict` (a compare-and-swap update lost a race, e.g. renewing
-the writer lease, SPEC §11.3; no `Storage` operation returns it yet, and `put_if_absent` reports `AlreadyExists`
-instead), `Transient` (throttling, timeouts, 5xx, and a conditional write that conflicts with one still in flight,
+the writer lease, SPEC §11.3: `put_if_version` returns it; `put_if_absent` reports `AlreadyExists` instead), `Transient` (throttling, timeouts, 5xx, and a conditional write that conflicts with one still in flight,
 e.g. S3's 409 `ConditionalRequestConflict`: the operation may succeed if repeated), `Corrupt` (stored bytes violate
 the format, incl. `ShortRead`), `Io` (an I/O failure), `InvalidInput` (bad key or range), `Unsupported`
 (missing capability; the error carries a reason in the backend's words, which `unsupported_reason` gives without a
@@ -4245,7 +4253,8 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
   the option unset on an overridden endpoint, a writer's open probes it (two conditional creates of one `probes/<32 hex digits>` object with
   different bytes, then its delete; the capability is claimed when the second create is refused); a read-only open
   never probes, and an explicit setting is never probed. `strong_list`: yes (S3, GCS and Azure list read-after-write).
-  `append`: no.
+  `append`: no. `compare_and_swap` (ADR-0083) is claimed with `conditional_put` and under the same option: `If-Match` with
+  the `ETag` on S3 and Azure, the generation on GCS. A 501 to a conditional update withdraws it alone.
 - **Secrets** (SPEC §17). An explicit credential, a proxy's user information and every value of the store's
   environment (§10.3) are kept out of every `Debug`, `Display`, error and `tracing` event of `persia-cloud`:
   `CloudOptions`' and `CloudStorage`'s `Debug` show the credential's kind, the names of the environment's variables,
@@ -4255,12 +4264,12 @@ tokio, reqwest, rustls). No embedded crate depends on it yet: how `persia` opens
 - **What a store reads from its machine** is §10.3's.
 - **What the emulators show** (ROADMAP 12.2.4). CI runs the conformance suite of §10.1 against MinIO, Azurite and
   fake-gcs-server on every pull request, with listings over their real continuation tokens, their missing buckets and
-  names that are no keys. MinIO and Azurite honour the conditional create Persia sends (`If-None-Match: *`): of the
-  writers of one key, one wins. Three limits are the servers' own:
+  names that are no keys. MinIO and Azurite honour the conditional create Persia sends (`If-None-Match: *`) and its
+  conditional update (`If-Match`): of the writers of one key, one wins. Three limits are the servers' own:
   - MinIO does not list a key under another key's name (`a/b` while `a` exists), against §10.1's flat namespace,
     though it reads it. No key of the remote layout (§10.4) is under another, so nothing Persia writes is hidden.
   - fake-gcs-server takes no upload of GCS's XML API, which Persia sends. The tests translate an upload to its JSON
-    API, so they show what Persia makes of the answers, not that GCS honours `x-goog-if-generation-match: 0`.
+    API, so they show what Persia makes of the answers, not that GCS honours `x-goog-if-generation-match`.
   - It names no code for a missing bucket.
 
   **Unverified, since only a real provider shows it** (ROADMAP 12.2.5): GCS honouring that header; S3's 409
@@ -4615,13 +4624,33 @@ creation in v1; resharding (split) is a post-v1 operation designed around segmen
 
 ### 11.3 Writer lease and fencing
 Lease object `LEASE` = `{holder_id, fence_token, expires_at, renewal}` (ADR-0081), changed only by a compare-and-swap on
-the version last read (`If-Match`, or GCS's generation), never by a plain `put`, which can land late (§10.1.2), and never
+the version last read (`put_if_version`, §10.1: `If-Match`, or GCS's generation), never by a plain `put`, which can land late (§10.1.2), and never
 deleted: a release writes an expired one. `renewal` counts up, so no two versions have equal bytes, and so an equal S3
 `ETag`; a holder whose swap had an unknown outcome reads the lease, and has won if its own version is there.
 `holder_id` is random for each open. Every acquisition, of one's own earlier lease too, takes a fence token above both the
 lease's and the newest manifest's, below 2^32. Every manifest embeds it. A writer whose lease lapsed MUST stop writing.
 The lease only keeps writers from fighting: what makes two of them safe is the commit (§10.4), which trusts no clock: a
 stale writer's create is refused, or found out by the listing after it, and readers reject a lower token.
+
+**The object** (ADR-0083; `LeaseRecord` in `persia-engine`), little-endian:
+```
+0   4  magic        bytes "PLSE" (0x50 0x4C 0x53 0x45)
+4   4  version      u32 = 1 (the encoding)
+8   16 holder_id    u128
+24  8  fence_token  u64  (1..2^32)
+32  8  renewal      u64  (>= 1)
+40  8  expires_at   u64  (milliseconds since the Unix epoch by the holder's clock; 0: released)
+48  4  crc32c       u32  over every byte before it
+```
+A reader checks the magic, then the checksum (the last 4 bytes of any version), then the version; any other length or a
+field outside its range is corruption. A lease that does not decode fails the open and is not overwritten.
+
+**Its time** (`WriterLease`, ROADMAP 13.1.1). It lasts 30 s from each renewal, and a thread of the writer renews it every
+10 s. While `expires_at` is ahead of the clock of another open, that open fails at once and says how long is left. The
+holder goes by its own monotonic clock, from before each request was sent; once that time is over the lease is lost for
+good, and the writer checks it before each request that writes. A renewal the store did not answer is repeated every
+2 s with the same bytes, before any other change. A close releases the lease; after a crash the next writer waits for its
+end. Built: the lease alone; no writer uses it yet (ROADMAP 12.3.2).
 
 ### 11.4 Replica refresh
 Readers poll for the next manifest seq (default 1 s, with jitter) and swap snapshots atomically.
@@ -5731,8 +5760,8 @@ locked build, the digests, the user and the absent `HEALTHCHECK`.
   and rewrites none (its list of released versions, `RELEASED` in `xtask/src/fixtures.rs`, is held by a repo check to
   the format versions the changelog's released sections name).
 - Encodings that live inside frames or objects rather than in the container layout have their own version field and
-  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
-  checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
+  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; writer leases: `crates/persia-engine/tests/fixtures/lease/v1/`, ADR-0083; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
+  checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_LEASE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
   existing ones never.
 - Whole databases written by the engine's commit path, which exercise every encoding inside a container together,
   live in `crates/persia-engine/tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests

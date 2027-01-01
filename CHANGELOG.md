@@ -14,6 +14,11 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 ### Added
 
+- `persia-engine`: `lease::WriterLease`, the writer lease of a database on an object store (ROADMAP 13.1.1; SPEC §11.3,
+  ADR-0083): it keeps a second writer out and gives each open a fence token of its own. No writer uses it yet.
+- `persia-storage`, `persia-cloud`: a compare-and-swap, `Storage::get_versioned` and `Storage::put_if_version`, on the
+  memory and cloud backends (SPEC §10.1). Both are provided methods that answer `Unsupported`.
+
 - `persia-engine`: `RemoteDatabase` opens and refreshes a database read-only from any `Storage` holding the remote layout
   (ROADMAP 12.3.3, 12.3.7; SPEC §10.4). It shows committed documents only. Nothing writes that layout yet, and `persia`
   does not open cloud URLs yet. `DatabaseError` has four new variants for it: `NoDatabase`, `MissingObject`,
@@ -474,6 +479,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   gRPC, an embedded single-file search database" from the next Release on (ROADMAP 13.0.4, 13.0.17): the formula of
   `v0.1.0-alpha` called its binary a placeholder, which that release's is. The server the query nodes run is ROADMAP
   13.0, renumbered from M11.
+- **Breaking** (`persia-storage`): `Capabilities` has a field more, `compare_and_swap`, and `Op` two variants,
+  `GetVersioned` and `PutIfVersion` (ROADMAP 13.1.1).
 - **Breaking** (`persia-storage`, `persia-blob`): a storage error says who refused and why (ROADMAP 12.1.7,
   SPEC §10.1).
   New `Error::Denied { op, target, source }` of the new `ErrorKind::Denied`: an object store refused the credentials (a

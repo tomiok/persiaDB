@@ -12,6 +12,7 @@ mod bitmap;
 mod causes;
 pub mod db;
 pub mod document;
+pub mod lease;
 pub mod manifest;
 pub mod memtable;
 pub mod merge;
