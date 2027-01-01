@@ -2,11 +2,16 @@
 //! and breaks the connection where a test says. So the server is real and applies what it was sent, while the client
 //! sees the cut. No container is stopped for it, so the other tests of this binary run beside it.
 
+// A helper of these tests fails them by panicking.
+#![allow(clippy::panic)]
+
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::Duration;
 
 /// What happens to one connection. Bytes are counted over the connection, HTTP heads included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,4 +112,66 @@ fn copy(mut from: TcpStream, mut to: TcpStream, limit: usize, stall: bool) {
     // Either may be closed already.
     drop(from.shutdown(Shutdown::Both));
     drop(to.shutdown(Shutdown::Both));
+}
+
+/// A relay that keeps its first connection's bytes instead of passing them on, until [`Held::deliver`]: a request its
+/// client gave up on that is still on its way. Every other connection passes unbroken.
+pub struct Held {
+    pub endpoint: String,
+    upstream: SocketAddr,
+    request: Receiver<Vec<u8>>,
+}
+
+impl Held {
+    pub fn start(upstream: SocketAddr) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, request) = mpsc::channel();
+        // Ends with the test's process: a thread waiting for a connection holds nothing else.
+        thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            thread::spawn(move || {
+                let mut bytes = Vec::new();
+                // Until the client closes it. A reset instead of a close is an error after the same bytes.
+                drop(first.read_to_end(&mut bytes));
+                drop(sender.send(bytes));
+            });
+            for client in listener.incoming().flatten() {
+                if let Ok(server) = TcpStream::connect(upstream) {
+                    join(client, server, Break::None);
+                }
+            }
+        });
+        Self {
+            endpoint,
+            upstream,
+            request,
+        }
+    }
+
+    /// Sends the kept request to the server and returns the HTTP status of its answer.
+    pub fn deliver(&self, context: &str) -> u16 {
+        let request = self
+            .request
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("{context}: the client never gave up on its first request"));
+        let mut server = TcpStream::connect(self.upstream).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        server.write_all(&request).unwrap();
+        let mut answer = Vec::new();
+        let mut byte = [0];
+        while !answer.ends_with(b"\r\n") {
+            let read = server.read(&mut byte).unwrap();
+            assert_eq!(read, 1, "{context}: closed after {answer:?}");
+            answer.push(byte[0]);
+        }
+        let line = String::from_utf8(answer).unwrap();
+        let status = line
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok());
+        status.unwrap_or_else(|| panic!("{context}: {line:?}"))
+    }
 }

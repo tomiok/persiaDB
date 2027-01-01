@@ -18,6 +18,8 @@ mod common;
 mod failures;
 #[path = "emulators/gcs_shim.rs"]
 mod gcs_shim;
+#[path = "emulators/late.rs"]
+mod late;
 #[path = "emulators/relay.rs"]
 mod relay;
 
