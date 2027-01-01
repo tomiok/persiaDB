@@ -1,7 +1,13 @@
 //! A database read from an object store (SPEC §10.4 step 4, ROADMAP 12.3.3, 12.3.7). No remote writer exists yet, so
 //! [`Mirror`] publishes each commit of a local database as the objects and the manifest a remote writer would leave.
 
-#![allow(clippy::unwrap_used, clippy::panic, missing_docs)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    missing_docs
+)]
+#![allow(clippy::result_large_err)] // Tests: `DatabaseError` is returned as the engine returns it.
 
 use core::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -288,6 +294,7 @@ fn only_commits_are_shown() {
 #[test]
 fn a_reader_never_goes_back() {
     let mut m = Mirror::with_collection();
+    m.flush(3);
     m.put("a", "one");
     m.flush(3);
     let reader = m.open().unwrap();
@@ -295,9 +302,9 @@ fn a_reader_never_goes_back() {
     let newest = manifest_key(shown.0);
     let bytes = m.store.get(&newest).unwrap();
 
-    // A lower seq, then no manifest at all.
+    // A lower seq under the same token, then no manifest at all.
     m.store.delete(&newest).unwrap();
-    for (found_seq, found_token) in [(shown.0 - 1, 1), (0, 0)] {
+    for (found_seq, found_token) in [(shown.0 - 1, 3), (0, 0)] {
         match reader.refresh().unwrap_err() {
             DatabaseError::WentBack {
                 current_seq,
@@ -311,7 +318,9 @@ fn a_reader_never_goes_back() {
             error => panic!("{error:?}"),
         }
         assert_eq!(reader.seq(), shown.0);
-        m.store.delete(&manifest_key(shown.0 - 1)).unwrap();
+        for seq in 1..shown.0 {
+            m.store.delete(&manifest_key(seq)).unwrap();
+        }
     }
 
     // A higher seq under a lower token.

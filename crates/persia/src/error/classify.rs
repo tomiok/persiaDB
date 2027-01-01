@@ -333,7 +333,6 @@ impl Classified for DatabaseError {
             }
             // The file at the path is not the database this reader follows any more.
             Self::RefreshRefused { .. } | Self::WentBack { .. } => ErrorCode::Conflict,
-            Self::NoDatabase => ErrorCode::NotFound,
             Self::Segment(e) => e.code(),
             Self::Memtable(e) => e.code(),
             Self::BatchRejected { source, .. } => source.code(),
@@ -344,7 +343,7 @@ impl Classified for DatabaseError {
                 WalWriteError::ChunkFull(_) => ErrorCode::Limit,
             },
             Self::Replay(e) => e.code(),
-            Self::NoSuchCollection { .. } => ErrorCode::NotFound,
+            Self::NoDatabase | Self::NoSuchCollection { .. } => ErrorCode::NotFound,
             Self::CollectionExists { .. } => ErrorCode::AlreadyExists,
             Self::Evolution { source, .. } => source.code(),
             Self::Internal { .. } => FALLBACK,
