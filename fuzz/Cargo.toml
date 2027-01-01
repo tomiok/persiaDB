@@ -194,6 +194,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "writer_lease"
+path = "fuzz_targets/writer_lease.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tombstone_sidecar"
 path = "fuzz_targets/tombstone_sidecar.rs"
 test = false

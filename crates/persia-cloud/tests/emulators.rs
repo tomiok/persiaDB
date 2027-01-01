@@ -49,7 +49,8 @@ fn open(url: &str, options: CloudOptions) -> CloudStorage {
         .environment(Environment::empty())
         .proxy(Proxy::none())
         .allow_http(true)
-        .conditional_put(true);
+        .conditional_put(true)
+        .compare_and_swap(true);
     CloudStorage::open(&CloudUrl::parse(url).unwrap(), options).unwrap()
 }
 

@@ -54,6 +54,7 @@ pub struct CloudOptions {
     pub(crate) region: Option<String>,
     pub(crate) allow_http: bool,
     pub(crate) conditional_put: Option<bool>,
+    pub(crate) compare_and_swap: Option<bool>,
     pub(crate) skip_signature: bool,
     pub(crate) retry: RetryPolicy,
     pub(crate) request_budget: Option<Duration>,
@@ -82,6 +83,7 @@ impl CloudOptions {
             region: None,
             allow_http: false,
             conditional_put: None,
+            compare_and_swap: None,
             skip_signature: false,
             retry: RetryPolicy::default(),
             request_budget: None,
@@ -159,6 +161,20 @@ impl CloudOptions {
         self
     }
 
+    /// Whether the endpoint replaces an object only while it has the version the request names (`If-Match` with the
+    /// `ETag`, GCS's `x-goog-if-generation-match`): what the writer lease changes by (SPEC §11.3). Claimed as
+    /// [`conditional_put`](Self::conditional_put) is, and apart from it, since a store can honour one and ignore the
+    /// other: for the providers' own endpoints unless this says `false`, for an overridden one only when this says
+    /// `true`. That claim is trusted: on a store that ignores the condition two writers can take the same fence token,
+    /// and then each can lose what the other commits.
+    /// Without it, or when the endpoint answers a conditional update with 501, `get_versioned` and `put_if_version` are
+    /// `Unsupported`, and a warning names the provider and this option.
+    #[must_use]
+    pub fn compare_and_swap(mut self, honoured: bool) -> Self {
+        self.compare_and_swap = Some(honoured);
+        self
+    }
+
     /// The retry policy for `Transient` failures (SPEC §10.1). The store makes no other retry.
     #[must_use]
     pub fn retry(mut self, policy: RetryPolicy) -> Self {
@@ -231,6 +247,11 @@ impl CloudOptions {
         self.conditional_put.unwrap_or(self.endpoint.is_none())
     }
 
+    /// Whether `put_if_version` is atomic on this store (ADR-0083).
+    pub(crate) fn claims_compare_and_swap(&self) -> bool {
+        self.compare_and_swap.unwrap_or(self.endpoint.is_none())
+    }
+
     /// Every secret the options hold, and the values of their environment, for scrubbing what `Debug` shows.
     pub(crate) fn secrets(&self) -> Vec<&str> {
         let mut secrets: Vec<&str> = self
@@ -259,6 +280,7 @@ impl fmt::Debug for CloudOptions {
             .field("proxy", &self.proxy)
             .field("allow_http", &self.allow_http)
             .field("conditional_put", &self.conditional_put)
+            .field("compare_and_swap", &self.compare_and_swap)
             .field("skip_signature", &self.skip_signature)
             .field("retry", &self.retry)
             .field("request_budget", &self.request_budget)
@@ -283,6 +305,18 @@ mod tests {
         let overridden = CloudOptions::new().endpoint("http://127.0.0.1:9000");
         assert!(!overridden.claims_conditional_put());
         assert!(overridden.conditional_put(true).claims_conditional_put());
+    }
+
+    #[test]
+    fn compare_and_swap_is_claimed_apart_from_conditional_put() {
+        assert!(CloudOptions::new().claims_compare_and_swap());
+        let off = CloudOptions::new().compare_and_swap(false);
+        assert!(!off.claims_compare_and_swap() && off.claims_conditional_put());
+        let create_only = CloudOptions::new()
+            .endpoint("http://127.0.0.1:9000")
+            .conditional_put(true);
+        assert!(!create_only.claims_compare_and_swap());
+        assert!(create_only.compare_and_swap(true).claims_compare_and_swap());
     }
 
     #[test]

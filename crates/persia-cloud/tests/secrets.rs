@@ -145,6 +145,7 @@ fn scripted_options(clock: &Arc<ManualClock>) -> CloudOptions {
         .environment(secret_environment())
         .allow_http(true)
         .conditional_put(true)
+        .compare_and_swap(true)
         .retry(RetryPolicy::NONE)
         .clock(Arc::clone(clock) as Arc<dyn persia_storage::retry::Clock>)
         .jitter_seed(11)

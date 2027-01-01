@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::Barrier;
 
 use bytes::Bytes;
-use persia_storage::{Error, ErrorKind, Key, KeyPrefix, PutOutcome, Storage};
+use persia_storage::{Error, ErrorKind, Key, KeyPrefix, ObjectVersion, PutOutcome, Storage};
 use proptest::prelude::*;
 
 #[path = "../support/chain.rs"]
@@ -51,6 +51,10 @@ macro_rules! storage_conformance {
             list_is_sorted_and_filtered_by_byte_prefix,
             delete_is_idempotent,
             concurrent_put_if_absent_has_one_winner,
+            put_if_version_replaces_only_the_version_it_names,
+            put_if_version_finding_its_own_bytes_succeeds,
+            put_if_version_never_creates,
+            concurrent_put_if_version_has_one_winner,
             concurrent_readers_never_see_a_torn_put,
         );
         proptest::proptest! {
@@ -371,6 +375,118 @@ pub fn concurrent_put_if_absent_has_one_winner<S: Storage>(make: Make<'_, S>) {
             Some(winner) => assert_eq!(&stored, *winner, "round {round}"),
             None => assert!(
                 attempts.iter().any(|(d, o)| o.is_err() && *d == stored),
+                "round {round}: no winner, stored {stored:?}: {attempts:?}"
+            ),
+        }
+    }
+}
+
+/// The compare-and-swap of SPEC §10.1, or its documented refusal.
+pub fn put_if_version_replaces_only_the_version_it_names<S: Storage>(make: Make<'_, S>) {
+    let s = make();
+    let k = key("LEASE");
+    let text = |t: &'static str| Bytes::from_static(t.as_bytes());
+    s.put(&k, text("one")).unwrap();
+    if !s.capabilities().compare_and_swap {
+        assert_eq!(kind(s.get_versioned(&k)), ErrorKind::Unsupported);
+        let any = ObjectVersion::new("1");
+        assert_eq!(
+            kind(s.put_if_version(&k, text("two"), &any)),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(s.get(&k).unwrap(), text("one"), "nothing written");
+        return;
+    }
+    let (data, first) = s.get_versioned(&k).unwrap();
+    assert_eq!(data, text("one"));
+    assert_eq!(s.get_versioned(&k).unwrap().1, first, "a read changes none");
+    let second = s.put_if_version(&k, text("two"), &first).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(s.get_versioned(&k).unwrap(), (text("two"), second.clone()));
+    // The version an update returned serves the next one without a read.
+    let third = s.put_if_version(&k, text("three"), &second).unwrap();
+    for stale in [&first, &second] {
+        let err = s.put_if_version(&k, text("late"), stale).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict, "{}", chain(&err));
+    }
+    assert_eq!(s.get_versioned(&k).unwrap(), (text("three"), third.clone()));
+    // A plain put is an update too.
+    s.put(&k, text("four")).unwrap();
+    assert_eq!(
+        kind(s.put_if_version(&k, text("five"), &third)),
+        ErrorKind::Conflict
+    );
+    assert_eq!(s.get(&k).unwrap(), text("four"));
+}
+
+/// SPEC §10.1: another version with the caller's own bytes is its own attempt, whose answer was lost.
+pub fn put_if_version_finding_its_own_bytes_succeeds<S: Storage>(make: Make<'_, S>) {
+    let s = make();
+    if !s.capabilities().compare_and_swap {
+        return;
+    }
+    let k = key("LEASE");
+    s.put(&k, Bytes::from_static(b"one")).unwrap();
+    let (_, first) = s.get_versioned(&k).unwrap();
+    let mine = Bytes::from_static(b"holder 7, renewal 2");
+    let second = s.put_if_version(&k, mine.clone(), &first).unwrap();
+    assert_eq!(s.put_if_version(&k, mine.clone(), &first).unwrap(), second);
+    assert_eq!(s.get_versioned(&k).unwrap(), (mine, second));
+}
+
+pub fn put_if_version_never_creates<S: Storage>(make: Make<'_, S>) {
+    let s = make();
+    if !s.capabilities().compare_and_swap {
+        return;
+    }
+    let k = key("LEASE");
+    assert_eq!(kind(s.get_versioned(&k)), ErrorKind::NotFound);
+    s.put(&k, Bytes::from_static(b"one")).unwrap();
+    let (_, first) = s.get_versioned(&k).unwrap();
+    s.delete(&k).unwrap();
+    assert_eq!(
+        kind(s.put_if_version(&k, Bytes::from_static(b"two"), &first)),
+        ErrorKind::NotFound
+    );
+    assert_eq!(kind(s.get(&k)), ErrorKind::NotFound);
+}
+
+pub fn concurrent_put_if_version_has_one_winner<S: Storage>(make: Make<'_, S>) {
+    const WRITERS: usize = 8;
+    let s = make();
+    if !s.capabilities().compare_and_swap {
+        return;
+    }
+    let k = key("LEASE");
+    s.put(&k, Bytes::from_static(b"start")).unwrap();
+    for round in 0..20 {
+        let (_, seen) = s.get_versioned(&k).unwrap();
+        let barrier = Barrier::new(WRITERS);
+        let attempts: Vec<(Bytes, persia_storage::Result<ObjectVersion>)> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..WRITERS)
+                    .map(|w| {
+                        let (s, k, barrier, seen) = (&s, &k, &barrier, &seen);
+                        scope.spawn(move || {
+                            let data = Bytes::from(format!("round {round}, writer {w}"));
+                            barrier.wait();
+                            (data.clone(), s.put_if_version(k, data, seen))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+        let (stored, version) = s.get_versioned(&k).unwrap();
+        // As for `put_if_absent`: an error but `Conflict` leaves the outcome unknown.
+        let winners: Vec<_> = attempts.iter().filter(|(_, o)| o.is_ok()).collect();
+        assert!(winners.len() <= 1, "round {round}: {attempts:?}");
+        match winners.first() {
+            Some((data, won)) => {
+                assert_eq!((&stored, &version), (data, won.as_ref().unwrap()));
+            }
+            None => assert!(
+                attempts.iter().any(|(d, o)| *d == stored
+                    && matches!(o, Err(err) if err.kind() != ErrorKind::Conflict)),
                 "round {round}: no winner, stored {stored:?}: {attempts:?}"
             ),
         }

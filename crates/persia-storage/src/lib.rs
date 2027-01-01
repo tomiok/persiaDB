@@ -31,7 +31,7 @@ pub use error::{BoxError, Error, ErrorKind, Op, Result};
 pub use key::{InvalidKey, Key, KeyDefect, KeyPrefix};
 pub use local::LocalStorage;
 pub use memory::MemoryStorage;
-pub use meta::{Capabilities, ObjectMeta, PutOutcome};
+pub use meta::{Capabilities, ObjectMeta, ObjectVersion, PutOutcome};
 /// The bytes [`Storage::get_range`] returns: re-exported so a backend outside this crate (`persia-cloud`) names it without
 /// depending on `persia-format`.
 pub use persia_format::ByteSource;

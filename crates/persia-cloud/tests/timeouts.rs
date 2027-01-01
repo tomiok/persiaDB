@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bytes::Bytes;
 use persia_cloud::{CloudOptions, CloudStorage, Environment, OpenError, Proxy};
 use persia_storage::retry::{Clock, ManualClock, RetryPolicy};
-use persia_storage::{CloudUrl, ErrorKind, Key, KeyPrefix, Storage};
+use persia_storage::{CloudUrl, ErrorKind, Key, KeyPrefix, ObjectVersion, Storage};
 
 use common::bounded;
 
@@ -95,6 +95,7 @@ fn store_with(endpoint: &str, options: CloudOptions) -> CloudStorage {
         .allow_http(true)
         .skip_signature(true)
         .conditional_put(true)
+        .compare_and_swap(true)
         .retry(RetryPolicy::NONE)
         .tcp_user_timeout(false)
         .clock(Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH)))
@@ -441,6 +442,7 @@ fn open_store(endpoint: &str, options: CloudOptions) -> CloudStorage {
         .allow_http(true)
         .skip_signature(true)
         .conditional_put(true)
+        .compare_and_swap(true)
         .tcp_user_timeout(false)
         .jitter_seed(7);
     CloudStorage::open(&url, options).unwrap()
@@ -466,7 +468,47 @@ fn calls() -> Vec<(&'static str, &'static str, Call)> {
             s.list(&KeyPrefix::new("segments/").unwrap()).map(drop)
         }),
         ("delete", "DELETE", |s| s.delete(&key())),
+        ("get_versioned", "GET", |s| {
+            s.get_versioned(&key()).map(drop)
+        }),
+        ("put_if_version", "PUT", swap),
     ]
+}
+
+fn swap(store: &CloudStorage) -> Result<(), persia_storage::Error> {
+    let version = ObjectVersion::new("\"e1\"");
+    store
+        .put_if_version(&key(), Bytes::from_static(b"data"), &version)
+        .map(drop)
+}
+
+#[test]
+fn a_swap_is_given_up_on_while_a_lease_can_still_be_renewed() {
+    // SPEC §10.1.2: 5 s for the whole request, where the idle timeout would allow 30 s. The two wait at the same time.
+    let gate = Gate::default();
+    let _open = OpenOnDrop(gate.clone());
+    let (endpoint, _) = concurrent_server(move |_, mut reader| {
+        let head = request_head(&mut reader);
+        drain(&mut reader, head.length);
+        gate.wait();
+    });
+    let results = bounded("unanswered swaps", Duration::from_secs(60), move || {
+        let store = open_store(&endpoint, CloudOptions::new().retry(RetryPolicy::NONE));
+        let store = &store;
+        let calls: [Call; 2] = [|s| s.get_versioned(&key()).map(drop), swap];
+        thread::scope(|scope| {
+            calls
+                .map(|call| scope.spawn(move || timed(store, call)))
+                .map(|waiting| waiting.join().unwrap())
+        })
+    });
+    for (out, took) in results {
+        assert_eq!(out, Err(ErrorKind::Transient));
+        assert!(
+            took >= Duration::from_secs(5) && took < Duration::from_secs(10),
+            "{took:?}"
+        );
+    }
 }
 
 /// Runs `call` once and returns its error kind and how long it took.

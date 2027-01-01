@@ -22,7 +22,7 @@ use persia_format::ByteSource;
 use crate::causes::Causes;
 use crate::error::{Error, Op, Result};
 use crate::key::{Key, KeyPrefix};
-use crate::meta::{Capabilities, ObjectMeta, PutOutcome};
+use crate::meta::{Capabilities, ObjectMeta, ObjectVersion, PutOutcome};
 use crate::retry::{Clock, Jitter, SystemClock};
 use crate::storage::Storage;
 pub use volatile::{CrashLoss, LostWrite};
@@ -52,7 +52,7 @@ pub enum Fault {
     /// until [`restart`](FaultyStorage::restart); in volatile mode the crash first loses unsynced writes. Logged
     /// once, for the call that crashed.
     Crash,
-    /// `put` / `put_if_absent` / `delete`: the call is applied, then the process dies before answering, so the
+    /// `put` / `put_if_absent` / `put_if_version` / `delete`: the call is applied, then the process dies before answering, so the
     /// caller never learns the outcome (SPEC §10.4: a commit whose result is unknown). Fails like [`Crash`](Self::Crash),
     /// which it then is; in volatile mode the applied write may be among those the crash loses.
     CrashAfter,
@@ -60,13 +60,16 @@ pub enum Fault {
 
 impl Fault {
     /// Whether the fault can happen to `op`: [`TornPut`](Self::TornPut) only to `put`,
-    /// [`DroppedPut`](Self::DroppedPut) to `put` and `put_if_absent`, [`CrashAfter`](Self::CrashAfter) to those and
-    /// `delete`, the others to every operation.
+    /// [`DroppedPut`](Self::DroppedPut) to `put` and `put_if_absent`, [`CrashAfter`](Self::CrashAfter) to those,
+    /// `put_if_version` and `delete`, the others to every operation.
     pub fn applies_to(self, op: Op) -> bool {
         match self {
             Self::TornPut => op == Op::Put,
             Self::DroppedPut => matches!(op, Op::Put | Op::PutIfAbsent),
-            Self::CrashAfter => matches!(op, Op::Put | Op::PutIfAbsent | Op::Delete),
+            Self::CrashAfter => matches!(
+                op,
+                Op::Put | Op::PutIfAbsent | Op::PutIfVersion | Op::Delete
+            ),
             Self::Transient | Self::Io | Self::Latency(_) | Self::ResponseLost | Self::Crash => {
                 true
             }
@@ -118,7 +121,7 @@ pub struct Injection {
 #[derive(Debug)]
 struct State {
     calls: u64,
-    per_op: [u64; 6],
+    per_op: [u64; 8],
     scripted: Vec<(Trigger, Fault)>,
     random: Option<RandomFaults>,
     rng: Jitter,
@@ -197,7 +200,7 @@ impl<S: Storage> FaultyStorage<S> {
             gate: RwLock::new(()),
             state: Mutex::new(State {
                 calls: 0,
-                per_op: [0; 6],
+                per_op: [0; 8],
                 scripted: Vec::new(),
                 random: None,
                 rng: Jitter::new(seed),
@@ -488,15 +491,18 @@ impl<S: Storage> FaultyStorage<S> {
             .map_err(|err| crashed_read(op, key, &err))?;
         let mut state = self.state();
         match state.volatile.as_mut() {
-            Some(volatile) if before != after => volatile.writes.push(Unsynced {
-                write: LostWrite {
-                    call,
-                    op,
-                    key: key.clone(),
-                },
-                before,
-                after,
-            }),
+            // A compare-and-swap that lost wrote nothing: what changed meanwhile is another writer's.
+            Some(volatile) if before != after && !matches!(out, Err(Error::Conflict { .. })) => {
+                volatile.writes.push(Unsynced {
+                    write: LostWrite {
+                        call,
+                        op,
+                        key: key.clone(),
+                    },
+                    before,
+                    after,
+                });
+            }
             // Turned durable meanwhile is impossible under the gate; an unchanged object has nothing to undo.
             _ => {}
         }
@@ -618,6 +624,8 @@ fn op_index(op: Op) -> usize {
         Op::PutIfAbsent => 3,
         Op::List => 4,
         Op::Delete => 5,
+        Op::GetVersioned => 6,
+        Op::PutIfVersion => 7,
     }
 }
 
@@ -653,6 +661,24 @@ impl<S: Storage> Storage for FaultyStorage<S> {
         };
         self.write_op(Op::PutIfAbsent, key, data, dropped, |data| {
             self.inner.put_if_absent(key, data)
+        })
+    }
+
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.plain_op(Op::GetVersioned, key.as_str(), None, || {
+            self.inner.get_versioned(key)
+        })
+    }
+
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        // Never torn nor dropped (`Fault::applies_to`): it is atomic, and a dropped one has no version to return.
+        self.plain_op(Op::PutIfVersion, key.as_str(), Some(key), || {
+            self.inner.put_if_version(key, data, expected)
         })
     }
 

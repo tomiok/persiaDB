@@ -15,7 +15,9 @@ mod common;
 use common::{Reply, Request, Response, Server};
 use persia_cloud::{CloudOptions, CloudStorage, Environment};
 use persia_storage::retry::{ManualClock, RetryPolicy};
-use persia_storage::{CloudUrl, Error, ErrorKind, Key, KeyPrefix, PutOutcome, Storage};
+use persia_storage::{
+    CloudUrl, Error, ErrorKind, Key, KeyPrefix, ObjectVersion, PutOutcome, Storage,
+};
 
 /// A provider: its URL, how an error names the store's bucket, and its two codes.
 struct Provider {
@@ -84,6 +86,7 @@ fn open(server: &Server, url: &str) -> CloudStorage {
         .allow_http(true)
         .skip_signature(true)
         .conditional_put(true)
+        .compare_and_swap(true)
         .retry(RetryPolicy::default())
         .clock(Arc::new(ManualClock::new(SystemTime::UNIX_EPOCH)))
         .jitter_seed(7);
@@ -126,7 +129,7 @@ fn cause(err: &Error) -> String {
 type Call = (&'static str, fn(&CloudStorage) -> Result<(), Error>);
 
 /// Every call that makes a request, the empty range (which asks the object's size) apart.
-const CALLS: [Call; 6] = [
+const CALLS: [Call; 8] = [
     ("get", |s| s.get(&key()).map(drop)),
     ("get_range", |s| s.get_range(&key(), 0..4).map(drop)),
     ("put", |s| s.put(&key(), "m".into())),
@@ -137,6 +140,11 @@ const CALLS: [Call; 6] = [
         s.list(&KeyPrefix::new("manifests/").unwrap()).map(drop)
     }),
     ("delete", |s| s.delete(&key())),
+    ("get_versioned", |s| s.get_versioned(&key()).map(drop)),
+    ("put_if_version", |s| {
+        s.put_if_version(&key(), "m".into(), &ObjectVersion::new("7"))
+            .map(drop)
+    }),
 ];
 
 #[test]
@@ -163,8 +171,14 @@ fn a_missing_bucket_is_io_and_named_for_every_call_and_provider() {
                 "{at}"
             );
             assert!(!chain(&err).contains(LEAK), "{at}: {}", chain(&err));
-            // Not retried, and nothing more is asked about an object of a bucket that is not there.
-            assert_eq!(server.seen().len(), 1, "{at}: {:?}", server.seen());
+            // Not retried, and nothing more is asked about an object of a bucket that is not there. S3's library gives
+            // a 404 to a conditional update as a failed condition, so its read-back finds out.
+            let requests = if (name, i) == ("put_if_version", 0) {
+                2
+            } else {
+                1
+            };
+            assert_eq!(server.seen().len(), requests, "{at}: {:?}", server.seen());
         }
     }
 }

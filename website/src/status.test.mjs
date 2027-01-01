@@ -251,6 +251,7 @@ test('public modules follow lib.rs order', () => {
 	assert.deepEqual(mods, [
 		'db',
 		'document',
+		'lease',
 		'manifest',
 		'memtable',
 		'merge',

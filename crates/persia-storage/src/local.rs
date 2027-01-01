@@ -720,6 +720,8 @@ impl<V: Vfs> Storage for LocalStorage<V> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_put: true,
+            // No file system offers a rename or a link on the condition of a version; its container has a file lock.
+            compare_and_swap: false,
             strong_list: true,
             append: false,
         }

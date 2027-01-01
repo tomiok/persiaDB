@@ -28,6 +28,26 @@ pub enum PutOutcome {
     AlreadyExists,
 }
 
+/// Names one state of one object, for [`Storage::put_if_version`](crate::Storage::put_if_version): the provider's `ETag`
+/// (S3, Azure) or generation (GCS). Opaque: it is only ever given back to the store it came from.
+///
+/// On S3 two writes of equal bytes can have the same version, so a caller that needs every update seen writes bytes
+/// that never repeat (the lease's `renewal` counter, SPEC §11.3).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ObjectVersion(String);
+
+impl ObjectVersion {
+    /// The version a backend calls `text`.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    /// The backend's text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// What a backend guarantees beyond the base contract of [`Storage`](crate::Storage) (SPEC §10.1).
 ///
 /// The default is the weakest backend: no guarantees.
@@ -37,6 +57,9 @@ pub struct Capabilities {
     /// `put_if_absent` is atomic. Without it the backend returns `Unsupported` and cannot host the remote commit
     /// protocol (SPEC §10.4).
     pub conditional_put: bool,
+    /// `get_versioned` and `put_if_version` work and the second is atomic. Without it they are `Unsupported` and the
+    /// backend cannot hold a writer lease (SPEC §11.3).
+    pub compare_and_swap: bool,
     /// `list` sees every object whose `put` has returned (read-after-write listing).
     pub strong_list: bool,
     /// Objects can be appended to in place (e.g. a local file), so a WAL need not be one object per batch.

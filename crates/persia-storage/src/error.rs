@@ -28,6 +28,10 @@ pub enum Op {
     Put,
     /// [`Storage::put_if_absent`](crate::Storage::put_if_absent).
     PutIfAbsent,
+    /// [`Storage::get_versioned`](crate::Storage::get_versioned).
+    GetVersioned,
+    /// [`Storage::put_if_version`](crate::Storage::put_if_version).
+    PutIfVersion,
     /// [`Storage::list`](crate::Storage::list).
     List,
     /// [`Storage::delete`](crate::Storage::delete).
@@ -41,6 +45,8 @@ impl fmt::Display for Op {
             Self::GetRange => "get_range",
             Self::Put => "put",
             Self::PutIfAbsent => "put_if_absent",
+            Self::GetVersioned => "get_versioned",
+            Self::PutIfVersion => "put_if_version",
             Self::List => "list",
             Self::Delete => "delete",
         })
@@ -58,11 +64,9 @@ pub enum Error {
         /// The missing key.
         key: Key,
     },
-    /// A compare-and-swap update of `key` lost a race, e.g. renewing the writer lease (SPEC §11.3). No [`Storage`]
-    /// operation returns it yet; `put_if_absent` reports
+    /// A compare-and-swap update of `key` lost a race, e.g. renewing the writer lease (SPEC §11.3):
+    /// [`Storage::put_if_version`](crate::Storage::put_if_version) found another version. `put_if_absent` reports
     /// [`PutOutcome::AlreadyExists`](crate::PutOutcome::AlreadyExists) instead.
-    ///
-    /// [`Storage`]: crate::Storage
     #[error("conflicting concurrent update of {key}")]
     Conflict {
         /// The contended key.

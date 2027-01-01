@@ -11,7 +11,10 @@ use std::time::Duration;
 use bytes::Bytes;
 use persia_storage::faulty::{CrashLoss, Fault, FaultyStorage, RandomFaults, Trigger};
 use persia_storage::retry::Clock;
-use persia_storage::{ErrorKind, Key, KeyPrefix, MemoryStorage, Op, PutOutcome, Storage};
+use persia_storage::{
+    ByteSource, Capabilities, ErrorKind, Key, KeyPrefix, MemoryStorage, ObjectMeta, ObjectVersion,
+    Op, PutOutcome, Result, Storage,
+};
 use proptest::prelude::*;
 
 fn key(s: &str) -> Key {
@@ -565,6 +568,62 @@ fn a_crash_does_not_undo_another_writers_object() {
         }
     }
     assert!(lost_alone, "without B, some seed loses A's write");
+}
+
+/// A store where another writer's `put` comes just before each compare-and-swap.
+struct Overtaken(MemoryStorage);
+
+impl Storage for Overtaken {
+    fn get(&self, key: &Key) -> Result<Bytes> {
+        self.0.get(key)
+    }
+    fn get_range(&self, key: &Key, range: std::ops::Range<u64>) -> Result<ByteSource> {
+        self.0.get_range(key, range)
+    }
+    fn put(&self, key: &Key, data: Bytes) -> Result<()> {
+        self.0.put(key, data)
+    }
+    fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
+        self.0.put_if_absent(key, data)
+    }
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        self.0.get_versioned(key)
+    }
+    fn put_if_version(&self, key: &Key, data: Bytes, was: &ObjectVersion) -> Result<ObjectVersion> {
+        self.0.put(key, bytes("writer B"))?;
+        self.0.put_if_version(key, data, was)
+    }
+    fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
+        self.0.list(prefix)
+    }
+    fn delete(&self, key: &Key) -> Result<()> {
+        self.0.delete(key)
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+}
+
+#[test]
+fn a_crash_does_not_undo_the_swap_another_writer_won() {
+    for seed in 0..30 {
+        let a = FaultyStorage::new(Overtaken(MemoryStorage::new()), seed);
+        let lease = key("lease");
+        a.put(&lease, bytes("writer A")).unwrap();
+        a.set_volatile(Some(CrashLoss::Suffix));
+        let (_, version) = a.get_versioned(&lease).unwrap();
+        let err = a
+            .put_if_version(&lease, bytes("writer A again"), &version)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        a.crash().unwrap();
+        assert_eq!(
+            a.inner().0.get(&lease).unwrap(),
+            bytes("writer B"),
+            "seed {seed}"
+        );
+        assert_eq!(a.lost(), [], "seed {seed}");
+    }
 }
 
 #[test]

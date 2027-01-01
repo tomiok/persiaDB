@@ -8,7 +8,7 @@ use persia_format::ByteSource;
 
 use crate::error::{Error, Op, Result};
 use crate::key::{Key, KeyPrefix};
-use crate::meta::{Capabilities, ObjectMeta, PutOutcome};
+use crate::meta::{Capabilities, ObjectMeta, ObjectVersion, PutOutcome};
 
 /// A flat namespace of immutable-by-convention objects: memory, a local directory, or an object store.
 ///
@@ -61,6 +61,46 @@ pub trait Storage: Send + Sync {
     /// and the backend stops claiming the capability from then on.
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome>;
 
+    /// The whole object and its version, for a later [`put_if_version`](Self::put_if_version).
+    ///
+    /// Provided: a backend without [`Capabilities::compare_and_swap`] refuses it.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] without the capability, [`Error::NotFound`], or a backend failure.
+    fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+        let _ = key;
+        Err(Error::Unsupported {
+            op: Op::GetVersioned,
+            reason: self.unsupported_reason(Op::GetVersioned),
+        })
+    }
+
+    /// Replaces the object only if its version is still `expected`, atomically, and returns the new version: a
+    /// compare-and-swap, for the one object that is updated in place (the writer lease, SPEC §11.3).
+    ///
+    /// As with [`put_if_absent`](Self::put_if_absent), an attempt that failed may have been applied, so a backend that
+    /// finds another version reads the object back: with the bytes of `data` there the swap is this caller's own and
+    /// succeeded. So the caller's bytes must be its own and must never repeat. An error other than
+    /// [`Error::Conflict`] and [`Error::NotFound`] leaves the outcome unknown.
+    ///
+    /// Provided: a backend without [`Capabilities::compare_and_swap`] refuses it.
+    ///
+    /// # Errors
+    /// [`Error::Conflict`] if the object has another version and other bytes; [`Error::NotFound`] if there is none (it
+    /// never creates one); [`Error::Unsupported`] without the capability; or a backend failure.
+    fn put_if_version(
+        &self,
+        key: &Key,
+        data: Bytes,
+        expected: &ObjectVersion,
+    ) -> Result<ObjectVersion> {
+        let _ = (key, data, expected);
+        Err(Error::Unsupported {
+            op: Op::PutIfVersion,
+            reason: self.unsupported_reason(Op::PutIfVersion),
+        })
+    }
+
     /// Every object whose key starts with `prefix`, sorted by key bytes. Without
     /// [`Capabilities::strong_list`] a just-written object may be missing.
     ///
@@ -102,6 +142,17 @@ macro_rules! forward_storage {
             }
             fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
                 (**self).put_if_absent(key, data)
+            }
+            fn get_versioned(&self, key: &Key) -> Result<(Bytes, ObjectVersion)> {
+                (**self).get_versioned(key)
+            }
+            fn put_if_version(
+                &self,
+                key: &Key,
+                data: Bytes,
+                expected: &ObjectVersion,
+            ) -> Result<ObjectVersion> {
+                (**self).put_if_version(key, data, expected)
             }
             fn list(&self, prefix: &KeyPrefix) -> Result<Vec<ObjectMeta>> {
                 (**self).list(prefix)
