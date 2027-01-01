@@ -5,11 +5,16 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use persia_engine::db::{DatabaseError, RemoteWriter};
+use persia_engine::lease::LeaseError;
+use persia_engine::manifest::Manifest;
+use persia_engine::segment::ReadError;
 use persia_engine::wal::Durability;
+use persia_storage::retry::{Clock, ManualClock};
+use persia_storage::{ErrorKind, Key, Storage};
 use proptest::prelude::*;
 
 use super::net::{Fate, Net};
-use super::{LEASE, create, doc, open, reader, schema};
+use super::{LEASE, create, doc, open, open_by, reader, schema};
 
 /// What the writers were told: each commit has a document of its own.
 #[derive(Debug, Default)]
@@ -21,6 +26,27 @@ struct Told {
 
 type Shared = Arc<Mutex<Told>>;
 
+/// The errors a writer may end with. Any other, a missing object or corruption above all, is a broken protocol.
+#[track_caller]
+fn ends(e: &DatabaseError) {
+    let expected = matches!(
+        e,
+        // A read that the store did not answer.
+        DatabaseError::OpenSegment { source, .. } | DatabaseError::ReadSegment { source, .. }
+            if matches!(source, ReadError::Store { kind: ErrorKind::Transient, .. })
+    ) || matches!(
+        e,
+        DatabaseError::Fenced { .. }
+            | DatabaseError::CommitUnknown { .. }
+            | DatabaseError::Storage(_)
+            | DatabaseError::Poisoned
+            | DatabaseError::Lease(
+                LeaseError::Held { .. } | LeaseError::Lost { .. } | LeaseError::Storage(_)
+            )
+    );
+    assert!(expected, "{e:?}");
+}
+
 /// Writes document `id`, and a new version of `shared`, and commits. Gives whether the writer may go on.
 fn commit(db: &mut RemoteWriter, id: &str, told: &Shared) -> bool {
     let wrote = [doc(id, "own"), doc("shared", id)]
@@ -31,16 +57,38 @@ fn commit(db: &mut RemoteWriter, id: &str, told: &Shared) -> bool {
     let (said, go_on) = match wrote {
         Ok(_) => (&mut told.committed, true),
         Err(DatabaseError::CommitUnknown { .. }) => (&mut told.unknown, false),
-        Err(
-            DatabaseError::Fenced { .. }
-            | DatabaseError::Storage(_)
-            | DatabaseError::Lease(_)
-            | DatabaseError::Poisoned,
-        ) => (&mut told.failed, false),
-        Err(e) => panic!("{id}: {e:?}"),
+        Err(e) => {
+            ends(&e);
+            (&mut told.failed, false)
+        }
     };
     said.insert(id.to_owned());
     go_on
+}
+
+/// Each object that any manifest in the store names is there, and no manifest has a lower token than one before it.
+#[track_caller]
+fn check_every_manifest(net: &Net, ctx: &str) {
+    let there: BTreeSet<_> = net.keys("").into_iter().collect();
+    let mut token = 0;
+    for key in net.keys("manifests/") {
+        let bytes = net.store.get(&Key::new(key.clone()).unwrap()).unwrap();
+        let manifest = Manifest::decode(&bytes).unwrap();
+        let its = manifest.fence_token();
+        assert!(its >= token, "{ctx}: {key}: token {its} after {token}");
+        token = its;
+        for c in manifest.collections() {
+            for s in c.segments() {
+                let (name, id) = (c.name(), s.id);
+                let segment = format!("segments/{name}/{id}.seg");
+                let version = s.tombstones.as_ref().map(|t| t.version);
+                let sidecar = version.map(|v| format!("tombstones/{name}/{id}.{v}.tomb"));
+                for object in [Some(segment), sidecar].into_iter().flatten() {
+                    assert!(there.contains(&object), "{ctx}: {key} names {object}");
+                }
+            }
+        }
+    }
 }
 
 /// Every late request lands; then a reader and a new writer see every acknowledged commit, and none reported as failed.
@@ -48,7 +96,9 @@ fn commit(db: &mut RemoteWriter, id: &str, told: &Shared) -> bool {
 fn check(net: &Arc<Net>, told: &Shared, ctx: &str) {
     net.up();
     net.land();
-    net.clock.advance(LEASE);
+    // Also past the lease of a writer whose clock was ahead.
+    net.clock.advance(4 * LEASE);
+    check_every_manifest(net, ctx);
     let reader = reader(net);
     let before = reader.seq();
     let writer = open(net).unwrap();
@@ -88,17 +138,27 @@ fn check(net: &Arc<Net>, told: &Shared, ctx: &str) {
 
 /// A writer's life: an open, commits with sidecars, and a merge.
 fn life(net: &Arc<Net>, name: &str, told: &Shared) {
-    let Ok(mut db) = open(net) else { return };
+    life_by(net, &net.clock, name, told);
+}
+
+/// [`life`] of a writer with a clock of its own.
+fn life_by(net: &Arc<Net>, clock: &Arc<ManualClock>, name: &str, told: &Shared) {
+    let mut db = match open_by(net, clock) {
+        Ok(db) => db,
+        Err(e) => return ends(&e),
+    };
     for n in 0..3 {
         if !commit(&mut db, &format!("{name}{n}"), told) {
             return;
         }
         // A merge of an unknown outcome leaves every document where it was or in the merged segment.
-        if db.merge_step().is_err() {
-            return;
+        if let Err(e) = db.merge_step() {
+            return ends(&e);
         }
     }
-    let _ = db.close();
+    if let Err(e) = db.close() {
+        ends(&e);
+    }
 }
 
 fn started() -> (Arc<Net>, Shared) {
@@ -151,6 +211,46 @@ fn a_writer_overtaken_at_any_request() {
     }
 }
 
+/// The same with a writer whose own clock stood still, as on a suspended machine: it believes that it holds the lease, and
+/// goes on with fresh requests.
+#[test]
+fn a_writer_overtaken_while_its_clock_stood_still() {
+    for n in 0..length_of_a_life() {
+        for fate in [None, Some(Fate::AnswerLost)] {
+            let (net, told) = started();
+            let (other, heard) = (net.clone(), told.clone());
+            if let Some(fate) = fate {
+                net.fate(n, fate);
+            }
+            net.stall(n, move || {
+                let ahead = Arc::new(ManualClock::new(other.clock.now() + LEASE));
+                life_by(&other, &ahead, "b", &heard);
+            });
+            life(&net, "a", &told);
+            check(&net, &told, &format!("call {n}, {fate:?}, its clock still"));
+        }
+    }
+}
+
+/// The last request of a writer that gave up, a create or a lease's swap, lands at any request of the next one's open and
+/// first commit.
+#[test]
+fn a_late_request_that_lands_at_any_request_of_the_next_writer() {
+    for n in 0..length_of_a_life() {
+        for m in 0..12 {
+            let (net, told) = started();
+            net.down(n, Fate::Late);
+            life(&net, "a", &told);
+            net.up();
+            net.clock.advance(LEASE);
+            let landing = net.clone();
+            net.stall(m, move || landing.land());
+            life(&net, "b", &told);
+            check(&net, &told, &format!("late from {n}, lands at {m}"));
+        }
+    }
+}
+
 /// At every request of a writer's life: the store goes away, its requests lost or late, and the writer gives up.
 #[test]
 fn a_store_that_goes_away_at_any_request() {
@@ -195,7 +295,10 @@ fn lives(net: &Arc<Net>, mut rest: std::vec::IntoIter<(usize, Life)>, told: &Sha
         let inner = ran.clone();
         net.stall(n, move || {
             let rest = inner.lock().unwrap().take().unwrap();
+            let held = other.hold();
             lives(&other, rest, &heard);
+            other.up();
+            other.give_back(held);
         });
         life(net, &format!("w{i}-"), told);
         // The life ended before it stalled.

@@ -1,6 +1,8 @@
 //! A database written to real servers by the engine (SPEC §10.4, ROADMAP 12.3.2): the lease, commits with every kind of
 //! object, a takeover and a reader. What faults do to it is modelled in `persia-engine` (`tests/remote_writer`).
 
+#![allow(clippy::result_large_err)] // Tests: `DatabaseError` is returned as the engine returns it.
+
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -91,7 +91,7 @@ pub enum Location {
 /// The current tombstone sidecar of a segment (SPEC §8.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tombstones {
-    /// The sidecar's version: 1 for the first, one more for each rewrite.
+    /// The sidecar's version: 1 for the first, one more for each rewrite; in an object store it only rises (SPEC §8.7.2).
     pub version: u64,
     /// How many of the segment's documents are deleted: `1..=doc_count`.
     pub deleted: u32,

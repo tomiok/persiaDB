@@ -122,7 +122,9 @@ impl RemoteWriter {
     /// Creates a database in `storage`, whose keys are those of SPEC §10.4, and commits its first, empty manifest.
     ///
     /// # Errors
-    /// [`DatabaseError::DatabaseExists`] if it holds a manifest; otherwise as [`RemoteWriter::open`].
+    /// [`DatabaseError::DatabaseExists`] if it holds a manifest, also one that another writer made meanwhile; otherwise
+    /// as [`RemoteWriter::open`]. After any error the store may hold the new, empty database: a create that is tried
+    /// again then gives `DatabaseExists`, and an open works.
     pub fn create(
         storage: Arc<dyn Storage>,
         options: DatabaseOptions,
@@ -184,7 +186,7 @@ impl RemoteWriter {
             budget: remote.commit_budget.min(RemoteOptions::MAX_COMMIT_BUDGET),
             sidecars: 0,
         };
-        match log.take_over(&options, &cache) {
+        match log.take_over(&options, &cache, create) {
             Ok((manifest, collections)) => {
                 let wal = WalWriter::resume(log, BTreeMap::new())
                     .with_chunk_target(options.wal_chunk_target);
@@ -226,15 +228,18 @@ impl RemoteLog {
         &self,
         options: &DatabaseOptions,
         cache: &Arc<BlockCache>,
+        create: bool,
     ) -> Result<(Manifest, BTreeMap<String, Collection>), DatabaseError> {
         let token = self.lease.fence_token();
         let mut late: Option<u64> = None;
         loop {
             let (base, collections) = self.objects.with_newest(|newest| {
                 let base = match newest {
+                    // Made since the create looked, before it had the lease or by an earlier writer's late request.
+                    Some(_) if create => return Err(DatabaseError::DatabaseExists),
                     Some(found) => self.objects.manifest(found)?,
-                    // Only a create gets here: the open saw a manifest, and the newest is never deleted.
-                    None => Manifest::empty(),
+                    None if create => Manifest::empty(),
+                    None => return Err(DatabaseError::NoDatabase),
                 };
                 if base.fence_token() >= token {
                     return Err(fenced(base.seq()));
@@ -291,15 +296,11 @@ impl RemoteLog {
         }
     }
 
-    /// One try of the conditional create of `key`. `false`: it holds other bytes.
+    /// One try of the conditional create of `key`. `false`: it holds other bytes. When an earlier try, whose answer was
+    /// lost, made it, the store says `Created` (the contract of [`Storage::put_if_absent`]). No two writers' objects are
+    /// equal: a manifest and a sidecar's version hold the fence token, and a segment's id is random.
     fn try_create(&self, key: &Key, bytes: &Bytes) -> Result<bool, DatabaseError> {
-        let storage = &self.objects.0;
-        match storage.put_if_absent(key, bytes.clone())? {
-            PutOutcome::Created => Ok(true),
-            // An earlier try, whose answer was lost, may have made it. No two writers' objects are equal: a manifest
-            // and a sidecar's version hold the fence token, and a segment's id is random.
-            PutOutcome::AlreadyExists => Ok(storage.get(key)? == *bytes),
-        }
+        Ok(self.objects.0.put_if_absent(key, bytes.clone())? == PutOutcome::Created)
     }
 
     /// Creates the object of a commit that is not its manifest. No manifest names it yet, so giving up is harmless.
@@ -356,16 +357,14 @@ fn fenced(seq: u64) -> DatabaseError {
     }
 }
 
-/// Whether asking again can give another answer. `NotFound` is a key taken by an object that a read did not find.
+/// Whether asking again can give another answer: the store did not answer. Any other failure is one of those a
+/// [`Storage`] says are not worth repeating.
 fn may_pass(error: &DatabaseError) -> bool {
     let (DatabaseError::Storage(error) | DatabaseError::Lease(LeaseError::Storage(error))) = error
     else {
         return false;
     };
-    matches!(
-        error.kind(),
-        ErrorKind::Transient | ErrorKind::Io | ErrorKind::NotFound
-    )
+    error.kind() == ErrorKind::Transient
 }
 
 /// There is no log yet (ROADMAP 12.3.4): records stay in the memtables until a commit holds them, and

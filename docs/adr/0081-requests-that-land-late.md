@@ -72,7 +72,8 @@ A store without `strong_list` or without both conditional operations cannot have
 
 - One more commit per writer open and per garbage collection, one `list` of `manifests/` per commit, and one small
   object per garbage collection. The listing is as long as the manifests kept for the grace period.
-- A commit can block for its budget when the store does not answer, and the database then needs a reopen.
+- A commit can block for its budget when the store does not answer, and the database then needs a reopen. Each request
+  has its own budget, so a store that comes and goes can hold a commit for longer.
 - Storing a blob again within a day of a deletion that went unanswered fails.
 
 ## Time that is still trusted

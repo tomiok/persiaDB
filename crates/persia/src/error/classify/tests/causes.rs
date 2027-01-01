@@ -269,7 +269,11 @@ fn rows() -> Vec<Row> {
 #[test]
 fn each_variant_leaves_its_cause_to_source_and_the_message_holds_it() {
     let rows = rows();
-    assert_eq!(rows.len(), 23, "the variants of ROADMAP 10.5.58 but one");
+    assert_eq!(
+        rows.len(),
+        25,
+        "the variants of ROADMAP 10.5.58 but one, and the two of a remote writer"
+    );
     for Row {
         name,
         own,

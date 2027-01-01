@@ -1384,6 +1384,7 @@ dependencies = [
  "bytes",
  "http-body",
  "object_store",
+ "persia-engine",
  "persia-storage",
  "proptest",
  "reqwest",

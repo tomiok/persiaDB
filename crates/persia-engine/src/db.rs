@@ -1378,6 +1378,10 @@ impl<L: CommitLog> DatabaseWriter<L> {
     /// [`DatabaseError::Container`] of [`container::Error::Moved`] or [`container::Error::LengthChanged`] if the file was
     /// changed from outside (SPEC §4.5.3), also with nothing to flush. Any
     /// other error poisons the database: the commit may or may not have happened, and a reopen tells.
+    ///
+    /// Of a [`RemoteWriter`] (SPEC §10.4) only [`DatabaseError::CommitUnknown`] leaves that open.
+    /// [`DatabaseError::Fenced`], [`DatabaseError::Lease`] and [`DatabaseError::Storage`] say that the commit did not
+    /// happen; they poison it too, but for a `Lease` found before anything was sent.
     pub fn commit(&mut self) -> Result<u64, DatabaseError> {
         self.usable()?;
         self.check_none_held()?;

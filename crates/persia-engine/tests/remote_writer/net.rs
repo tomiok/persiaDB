@@ -24,6 +24,8 @@ pub enum Fate {
     Late,
     /// The store refuses it for good.
     Denied,
+    /// It fails in a way that is not worth repeating, as with a missing bucket.
+    Broken,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -37,10 +39,16 @@ struct State {
     down: Option<(u64, Fate)>,
     /// Runs before the call of this number is sent, as if its writer had stalled there.
     hook: Option<(u64, Hook)>,
-    late: Vec<(Key, Bytes)>,
+    late: Vec<Late>,
     log: Vec<(Op, String)>,
     no_strong_list: bool,
 }
+
+/// A write under way: a create, or a swap of the version given.
+type Late = (Key, Bytes, Option<ObjectVersion>);
+
+/// The fates of the requests from call `.0` on.
+pub struct Held(u64, BTreeMap<u64, Fate>);
 
 pub struct Net {
     pub store: Arc<MemoryStorage>,
@@ -86,6 +94,20 @@ impl Net {
         });
     }
 
+    /// Takes the fates away while another writer runs in a hook: see [`Self::give_back`].
+    pub fn hold(&self) -> Held {
+        self.with(|s| Held(s.calls, std::mem::take(&mut s.fates)))
+    }
+
+    /// Gives a stalled writer its fates again: that of the request it stalled at, and those of its next ones.
+    pub fn give_back(&self, Held(at, fates): Held) {
+        self.with(|s| {
+            let now = s.calls;
+            let moved = |n| if n < at { n } else { n - at + now };
+            s.fates = fates.into_iter().map(|(n, f)| (moved(n), f)).collect();
+        });
+    }
+
     /// Runs `hook` before the `n`th request from now is sent.
     pub fn stall(&self, n: u64, hook: impl FnOnce() + Send + 'static) {
         self.with(|s| s.hook = Some((s.calls + n, Box::new(hook))));
@@ -93,8 +115,14 @@ impl Net {
 
     /// Delivers every late request.
     pub fn land(&self) {
-        for (key, bytes) in self.with(|s| std::mem::take(&mut s.late)) {
-            let _ = self.store.put_if_absent(&key, bytes).unwrap();
+        for (key, bytes, version) in self.with(|s| std::mem::take(&mut s.late)) {
+            match version {
+                None => drop(self.store.put_if_absent(&key, bytes).unwrap()),
+                Some(version) => match self.store.put_if_version(&key, bytes, &version) {
+                    Ok(_) | Err(Error::Conflict { .. }) => {}
+                    Err(e) => panic!("{e:?}"),
+                },
+            }
         }
     }
 
@@ -115,7 +143,7 @@ impl Net {
         &self,
         op: Op,
         target: &str,
-        create: Option<(&Key, &Bytes)>,
+        write: Option<Late>,
         send: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let (n, hook) = self.with(|s| {
@@ -145,11 +173,16 @@ impl Net {
                 Err(unanswered())
             }
             Some(Fate::Late) => {
-                if let Some((key, bytes)) = create {
-                    self.with(|s| s.late.push((key.clone(), bytes.clone())));
+                if let Some(write) = write {
+                    self.with(|s| s.late.push(write));
                 }
                 Err(unanswered())
             }
+            Some(Fate::Broken) => Err(Error::Io {
+                op,
+                target: target.to_owned(),
+                source: std::io::Error::other("no bucket"),
+            }),
             Some(Fate::Denied) => Err(Error::Denied {
                 op,
                 target: target.to_owned(),
@@ -175,9 +208,9 @@ impl Storage for Net {
     }
 
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
-        let sent = data.clone();
-        self.call(Op::PutIfAbsent, key.as_str(), Some((key, &data)), || {
-            self.store.put_if_absent(key, sent)
+        let late = (key.clone(), data.clone(), None);
+        self.call(Op::PutIfAbsent, key.as_str(), Some(late), || {
+            self.store.put_if_absent(key, data)
         })
     }
 
@@ -193,7 +226,8 @@ impl Storage for Net {
         data: Bytes,
         version: &ObjectVersion,
     ) -> Result<ObjectVersion> {
-        self.call(Op::PutIfVersion, key.as_str(), None, || {
+        let late = (key.clone(), data.clone(), Some(version.clone()));
+        self.call(Op::PutIfVersion, key.as_str(), Some(late), || {
             self.store.put_if_version(key, data, version)
         })
     }

@@ -39,7 +39,7 @@ use persia_engine::schema::{CollectionSchema, FieldKind, SchemaBuilder, TextOpti
 use persia_engine::search::request::{QueryRequest, QueryResults, RunOptions};
 use persia_engine::wal::Durability;
 use persia_storage::container::sim::SimFile;
-use persia_storage::retry::Clock;
+use persia_storage::retry::{Clock, ManualClock};
 use persia_storage::{Key, Op, PutOutcome, Storage};
 
 /// Longer than any test's clock moves but where it means to pass it.
@@ -84,11 +84,15 @@ fn options() -> DatabaseOptions {
 
 /// The lease is never renewed: its thread sleeps in real time, which no test takes that much of.
 fn remote(net: &Net) -> RemoteOptions {
+    remote_by(&net.clock)
+}
+
+fn remote_by(clock: &Arc<ManualClock>) -> RemoteOptions {
     RemoteOptions {
         lease: LeaseOptions {
             duration: LEASE,
             renew_every: LEASE / 2,
-            clock: net.clock.clone(),
+            clock: clock.clone(),
         },
         ..RemoteOptions::default()
     }
@@ -99,7 +103,11 @@ fn create(net: &Arc<Net>) -> RemoteWriter {
 }
 
 fn open(net: &Arc<Net>) -> Result<RemoteWriter, DatabaseError> {
-    RemoteWriter::open(net.clone(), options(), remote(net))
+    open_by(net, &net.clock)
+}
+
+fn open_by(net: &Arc<Net>, clock: &Arc<ManualClock>) -> Result<RemoteWriter, DatabaseError> {
+    RemoteWriter::open(net.clone(), options(), remote_by(clock))
 }
 
 /// A database with an empty collection `c`.
@@ -435,7 +443,7 @@ fn a_commit_given_up_on_is_unknown_and_may_still_land() {
 /// An upload that fails is no unknown commit: no manifest was sent.
 #[test]
 fn a_failed_upload_ends_the_writer_and_commits_nothing() {
-    for (fate, waits) in [(Fate::Dropped, 60), (Fate::Denied, 0)] {
+    for (fate, waits) in [(Fate::Dropped, 60), (Fate::Denied, 0), (Fate::Broken, 0)] {
         let net = Net::new();
         let mut db = with_collection(&net);
         put(&mut db, "a", "one");
@@ -449,17 +457,76 @@ fn a_failed_upload_ends_the_writer_and_commits_nothing() {
     }
     // A refusal of the manifest's create ends the writer at once. An earlier try inside the store's client may have
     // landed, so it is unknown.
+    for fate in [Fate::Denied, Fate::Broken] {
+        let net = Net::new();
+        let mut db = with_collection(&net);
+        put(&mut db, "a", "one");
+        net.down(1, fate);
+        let waited = stopwatch(&net);
+        let error = db.commit().unwrap_err();
+        assert!(
+            matches!(error, DatabaseError::CommitUnknown { .. }),
+            "{error:?}"
+        );
+        assert_eq!(waited(), Duration::ZERO);
+    }
+}
+
+/// A create overtaken by another one that lived its whole life: it never takes that database for its own.
+#[test]
+fn a_create_never_takes_over_a_database() {
+    // Its calls: list, two of the lease to create it and one to read it back, list, its first commit, list, the lease.
+    for n in 0..8 {
+        let net = Net::new();
+        let other = net.clone();
+        net.stall(n, move || {
+            other.clock.advance(LEASE);
+            let Ok(mut db) = RemoteWriter::create(other.clone(), options(), remote(&other)) else {
+                // The first one's manifest is there.
+                return;
+            };
+            db.create_collection(schema("c")).unwrap();
+            put(&mut db, "a", "one");
+            db.commit().unwrap();
+            db.close().unwrap();
+        });
+        let created = RemoteWriter::create(net.clone(), options(), remote(&net));
+        let overtaken = net.keys("segments/").len() == 1;
+        assert_eq!(overtaken, n <= 5, "call {n}");
+        match created {
+            // It was done, and the other one found its database.
+            Ok(db) => assert_eq!((n, db.seq()), (7, 1)),
+            Err(DatabaseError::DatabaseExists) => assert!(n <= 5, "call {n}"),
+            // Its lease was the other one's, or had ended.
+            Err(DatabaseError::Lease(_) | DatabaseError::Fenced { .. }) => {
+                assert!(n > 0, "call {n}");
+            }
+            other => panic!("call {n}: {other:?}"),
+        }
+        if overtaken {
+            assert_eq!(hits(&reader(&net).snapshot(), "c", "one").len(), 1);
+        }
+    }
+}
+
+/// The first manifest of a create that gave up lands late: the next create finds a database.
+#[test]
+fn a_late_create_of_the_database_is_found() {
     let net = Net::new();
-    let mut db = with_collection(&net);
-    put(&mut db, "a", "one");
-    net.down(1, Fate::Denied);
-    let waited = stopwatch(&net);
-    let error = db.commit().unwrap_err();
+    net.down(5, Fate::Late);
+    let error = RemoteWriter::create(net.clone(), options(), remote(&net)).unwrap_err();
     assert!(
-        matches!(error, DatabaseError::CommitUnknown { .. }),
+        matches!(error, DatabaseError::CommitUnknown { seq: 1, .. }),
         "{error:?}"
     );
-    assert_eq!(waited(), Duration::ZERO);
+    net.up();
+    net.clock.advance(LEASE);
+    // After its second listing, so its own create finds the key taken.
+    let landing = net.clone();
+    net.stall(4, move || landing.land());
+    let error = RemoteWriter::create(net.clone(), options(), remote(&net)).unwrap_err();
+    assert!(matches!(error, DatabaseError::DatabaseExists), "{error:?}");
+    assert_eq!(open(&net).unwrap().seq(), 2, "and the lease was released");
 }
 
 /// The lease ends while a commit waits for its answer: the commit is finished, and nothing after it.
@@ -711,18 +778,64 @@ fn a_merge_whose_read_fails_is_tried_again() {
     let mut db = open(&net).unwrap();
     put(&mut db, "b", "one");
     db.commit().unwrap();
-    net.fate(0, Fate::Dropped);
-    let failed = db.merge_step().unwrap();
-    assert!(
-        matches!(failed[..], [MergeOutcome::Failed { .. }]),
-        "{failed:?}"
-    );
+    for _ in 0..3 {
+        net.fate(0, Fate::Dropped);
+        let failed = db.merge_step().unwrap();
+        assert!(
+            matches!(failed[..], [MergeOutcome::Failed { .. }]),
+            "{failed:?}"
+        );
+    }
+    let calls = net.calls();
+    assert!(db.merge_step().unwrap().is_empty(), "given up");
+    assert_eq!(net.calls(), calls);
+    // A new writer plans it again, and two failures are not too many.
+    db.close().unwrap();
+    let mut db = open(&net).unwrap();
+    for _ in 0..2 {
+        net.fate(0, Fate::Dropped);
+        let failed = db.merge_step().unwrap();
+        assert!(
+            matches!(failed[..], [MergeOutcome::Failed { .. }]),
+            "{failed:?}"
+        );
+    }
     let merged = db.merge_step().unwrap();
     assert!(
         matches!(merged[..], [MergeOutcome::Committed { .. }]),
         "{merged:?}"
     );
     assert_eq!(hits(&reader(&net).snapshot(), "c", "one").len(), 2);
+}
+
+/// A merged segment that got a sidecar when its merge was committed can be merged again at once.
+#[test]
+fn a_merged_segment_with_a_sidecar_is_merged_again() {
+    let net = Net::new();
+    let mut db = with_collection(&net);
+    for (id, other) in [("a", "b"), ("c", "d")] {
+        put(&mut db, id, "one");
+        put(&mut db, other, "one");
+        db.commit().unwrap();
+    }
+    db.hold_merges(true);
+    assert!(db.merge_step().unwrap().is_empty());
+    db.delete("c", "a", Durability::Buffered).unwrap();
+    db.commit().unwrap();
+    let merged = db.release_merge().unwrap();
+    assert!(
+        matches!(merged, Some(MergeOutcome::Committed { reapplied: 1, .. })),
+        "{merged:?}"
+    );
+    db.hold_merges(false);
+    put(&mut db, "e", "one");
+    db.commit().unwrap();
+    let merged = db.finish_merges().unwrap();
+    assert!(
+        matches!(merged[..], [MergeOutcome::Committed { .. }]),
+        "{merged:?}"
+    );
+    assert_eq!(hits(&reader(&net).snapshot(), "c", "one").len(), 4);
 }
 
 /// A segment id drawn twice never overwrites: the second writer of the key stops.

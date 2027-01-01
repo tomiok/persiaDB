@@ -285,6 +285,9 @@ impl<L: CommitLog> DatabaseWriter<L> {
 
     /// Removes and returns the obsolete objects no reader can read any more: they may be deleted. Locally they are
     /// frames, which a container compaction reclaims (SPEC §4.6); it must keep the ones still referenced.
+    ///
+    /// Never delete what a [`RemoteWriter`](super::RemoteWriter) returns: this knows the readers of its own process
+    /// only, and a remote deletion needs the record and the grace period of SPEC §10.4 (ROADMAP 12.3.8).
     pub fn take_unreferenced(&mut self) -> Vec<ObsoleteObject> {
         self.merges.obsolete.take_unreferenced()
     }

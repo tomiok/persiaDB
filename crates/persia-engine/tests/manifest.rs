@@ -1168,12 +1168,15 @@ fn apply_segment_rules() {
         ),
         ApplyError::Entry { .. }
     ));
-    // A new segment's sidecar starts at version 1.
+    // A new segment's sidecar starts at version 1, in a container.
     assert!(matches!(
         apply_err(
             &b,
             &ch(CollectionChange {
-                added: vec![with_tombstones(3, 5, 2, 1)],
+                added: vec![SegmentEntry {
+                    tombstones: tombstones(2, 1),
+                    ..framed(3, 5)
+                }],
                 ..CollectionChange::default()
             })
         ),

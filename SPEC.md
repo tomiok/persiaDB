@@ -4484,9 +4484,12 @@ plans, merges and publishes the same way. Its rules beside the steps above:
 - It checks its lease before every upload and before a commit's create. The repeats of a manifest's create, and the
   listing after it, go on when the lease ends meanwhile: they ask what became of a request already sent, and the create
   is safe by itself. The writer stops after that commit.
-- An upload the store does not answer is repeated for the same budget. When that ends the writer is poisoned, and the
-  commit did not happen: no manifest was sent. So is a store's refusal (denied, a missing bucket), at once; of a
+- An upload the store does not answer is repeated for the same budget, or until the lease ends, which an outage that also
+  stops the renewals brings about first with the defaults. The writer is then poisoned, and the
+  commit did not happen: no manifest was sent. The budget is each request's own, so a commit of several can wait longer.
+  Any other failure (denied, a missing bucket) ends the writer at once; of a
   manifest's create it leaves the outcome unknown, since a try before it inside the backend may have landed.
+- A create that finds a manifest once it has the lease fails: the database exists.
 - An object found under a segment's or a sidecar's key with other bytes is another writer's: this one is fenced.
 - Until the log is built a write is durable once it is committed: `Buffered` is the only durability, and the others are
   refused before anything is applied.
