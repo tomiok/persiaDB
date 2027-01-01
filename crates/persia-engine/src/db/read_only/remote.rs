@@ -135,10 +135,12 @@ impl RemoteDatabase {
 
     /// Goes to the newest manifest, if it is not the one shown. A [`Snapshot`] taken before keeps what it holds, as
     /// long as the store keeps its objects (SPEC §9.5: the grace period). With nothing new this costs one `list`, where
-    /// the store reports times. Another manifest under the `seq` shown (another copy put in the store) is taken too.
+    /// the store reports times. A manifest put again under the `seq` shown (another
+    /// copy of the database) reloads everything.
     ///
     /// [`Refreshed::Incremental`] (with no records) opened only the segments whose manifest entry changed;
-    /// [`Refreshed::Reloaded`] opened all of them, since a collection was dropped or its schema changed.
+    /// [`Refreshed::Reloaded`] opened all of them, since a collection was dropped, its schema
+    /// changed, or the manifest shown was put again.
     ///
     /// # Errors
     /// Nothing readers see changes on an error. [`DatabaseError::WentBack`] for a newest manifest with a lower `seq` or
@@ -169,15 +171,18 @@ impl RemoteDatabase {
             if seq < current.seq() || next.fence_token() < current.fence_token() {
                 return Err(went_back(seq, next.fence_token()));
             }
-            if next == **current {
+            // Without times an idle refresh gets here too.
+            if next == **current && listed.modified.is_none() {
                 return Ok(Refreshed::Unchanged);
             }
+            // Another copy of the database, whose sidecars can differ under equal entries: nothing is reused.
+            let replaced = seq == current.seq();
             let kept = live.manifest.collections().all(|old| {
                 next.collection(old.name())
                     .is_some_and(|c| c.schema() == old.schema())
             });
             let analysis = (&self.registry, self.analysis);
-            if live.broken || !kept {
+            if live.broken || replaced || !kept {
                 let (state, reloaded) =
                     opened(&self.objects, next, listed, analysis, &self.block_cache)?;
                 self.state.store(Arc::new(state));

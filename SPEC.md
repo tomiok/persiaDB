@@ -2905,7 +2905,7 @@ of its own, so its records follow it in the log.
 
 #### 8.2.1 WAL chunks (ADR-0028)
 The WAL is one ordered log of operations for the whole database (single writer, §8.4), stored as **chunks**: locally
-each chunk is the payload of one `WalChunk` frame (§4.4), remotely one object (`wal/<seq:020>.wal`, §10.4; M12).
+each chunk is the payload of one `WalChunk` frame (§4.4), remotely one object, after a header (`wal/<n:020>.wal`, §10.4; M12).
 Operations are in log order: chunk order, then record order within a chunk.
 ```
 0   4  magic          bytes "PWAL" (0x50 0x57 0x41 0x4C)
@@ -3353,7 +3353,7 @@ A manifest is the snapshot one commit publishes (ADR-0024): the commit's `seq`, 
 tombstone sidecar (§8.3). Locally it is the payload of the Manifest frame the superblock points at (§4.3), and its
 `seq`, `fence_token` and `wal_start` equal those of the slot that commits it (`wal_start` is a container offset);
 remotely it is `manifests/<seq:020>.mf` (§10.4), where `wal_start` is the `seq` of the first WAL object still needed
-(provisional until the remote WAL is designed, M12).
+(§10.4, "The log"; not built yet, M12).
 ```
 0   4  magic             bytes "PMNF" (0x50 0x4D 0x4E 0x46)
 4   4  version           u32 = 1
@@ -4420,8 +4420,8 @@ Remote layout:
   gc/<token:010>-<n:010>         what one garbage collection deletes (see Deletion)
   LEASE                          writer lease (SPEC §11.3)
 ```
-1. Upload new segments, sidecars and WAL objects, each by a conditional create (ADR-0081: no key is used twice, and a plain
-   `put` can land late). A segment's id is random (§8.7.1). A sidecar's version is `fence_token * 2^32 + n`, `n` rising over
+1. Upload new segments, sidecars and WAL objects, each by a conditional create (ADR-0081: a plain `put` can
+   land late, and no key is used twice but a blob's and, harmlessly, a freed WAL key's, ADR-0082). A segment's id is random (§8.7.1). A sidecar's version is `fence_token * 2^32 + n`, `n` rising over
    the writer's life: remotely a version has to rise, where locally it is the next one (§8.7.2).
 2. **Commit = `put_if_absent(manifests/<seq+1>.mf)`**, resolved against the writer's own bytes (§10.1). `AlreadyExists` ⇒
    another writer's commit ⇒ this one is fenced. `Created` ⇒ the writer lists `manifests/`: with no higher seq the commit
@@ -4467,13 +4467,20 @@ replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Only the reader (st
 - It shows commits only, since the remote WAL is not built yet (ROADMAP 12.3.4, ADR-0082).
 
 **The log** (ADR-0082; not built yet, ROADMAP 12.3.4). `wal/<n:020>.wal` is one sequence, `n` rising by one, each object
-made by a conditional create with one in flight, and headed by its writer's fence token, `n` and its kind. A new writer,
-after its first commit, reads the newest object's token (a higher one stops it), creates a **fence object** at the next
-free key, lists again to see that nothing is above it, and replays from `wal_start` up to it before it acknowledges
-anything. A writer that meets another's object at its key is fenced. A document is acknowledged when its object is
-created. Fence objects and the newest object are never deleted; the others once they are below a committed `wal_start`,
-which is the `n` of the first object still needed. `Fsync` waits for the answer; `Async` returns once the upload has
-started, so the write is lost if the process dies first.
+made by a conditional create with one in flight, and headed by its writer's fence token, `n` and its kind. After its
+first commit a new writer
+1. reads the token of the newest object: a higher one than its own stops it;
+2. creates a **fence object** at the next key. At a taken key it reads the token: a higher one stops it, a lower one means
+   that it tries the key after;
+3. lists again, and starts over if an object is above the fence;
+4. replays from `wal_start` up to the fence, and acknowledges nothing before that is done. A missing object is never
+   skipped: a later writer deleted it, which fences this one, or the log is corrupt.
+
+A writer that meets another's object at its key is fenced. A document is acknowledged when its object is created. Fence
+objects and the newest object are never deleted; the others once they are below a committed `wal_start`, which is the `n`
+of the first object still needed. `Fsync` waits for the answer. `Async` returns once the upload has started, for which it
+can have to wait for the upload before; the write is lost if the process dies before the answer, or if the create is
+refused or its time budget ends, which the next call reports.
 
 ### 10.5 Local-first replication ("replicated" mode)
 `db.replicate("s3://…")`: local file is the primary; a background replicator uploads committed segments

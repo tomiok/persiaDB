@@ -31,6 +31,9 @@ A conditional create of the next key is not enough by itself:
       lower one is the earlier writer's, and the next key is tried;
    c. list again: if there is an object above the fence, go back to a;
    d. replay from `wal_start` up to the fence. No write is acknowledged before the replay has finished.
+   An object that is gone when a or b reads it means going back to a. In d every `n` from `wal_start` to the fence has to
+   be there: when one is missing, a later writer may have deleted it, so this writer looks for a higher token in the log
+   or a newer manifest. With one it is itself fenced; without one the log is corrupt. It never skips a gap.
 4. **Acknowledging.** A document is acknowledged when the create of its object answered `Created`, or found its own
    bytes there. Another's object means the writer is fenced. An unclear answer is repeated as a commit's is (rule 3).
 5. **`wal_start`** in a remote manifest is the `n` of the first object still needed. A commit takes it only after the
@@ -83,8 +86,14 @@ one removes nothing that is needed.
 
 - Fence objects are kept for the life of the database, not for a fixed time.
 - `Durability::Async` remotely: the call returns once the upload of the record's object has started, without waiting for
-  its answer. The write is lost if the process dies first; locally it survives that. `Fsync` waits for the answer, and
-  `Buffered` stays in memory until the next object.
+  its answer. Two consequences:
+  - one create is in flight at a time, so the call can wait for the one before it, and for its whole time budget when the
+    store is down;
+  - the write is lost if the process dies before the answer, and also if the create is then refused (another writer took
+    over) or its budget ends. The writer stops in both cases, and its next call fails with that error.
+
+  Locally an `Async` write survives the process. `Fsync` waits for the answer, and `Buffered` stays in memory until the
+  next object.
 
 ## Tests (with 12.3.4 and 12.3.5)
 

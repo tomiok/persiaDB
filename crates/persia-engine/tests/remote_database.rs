@@ -656,9 +656,12 @@ fn an_idle_refresh_only_lists_and_a_replaced_manifest_is_seen() {
 
     clock.advance(Duration::from_secs(1));
     let newest = manifest_key(m.remote.seq());
-    // The same bytes again: read, and nothing new.
+    // The same bytes again: another copy, whose other objects may differ. Then idle again.
     m.store.put(&newest, m.store.get(&newest).unwrap()).unwrap();
-    assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
+    let seq = m.remote.seq();
+    assert_eq!(reader.refresh().unwrap(), Refreshed::Reloaded { seq });
+    assert_same(&m, &reader);
+    idle();
     let mut empty = Manifest::empty();
     while empty.seq() < m.remote.seq() {
         let diff = ManifestDiff {
@@ -706,4 +709,80 @@ fn verification_reads_the_whole_object() {
     longer.push(0);
     m.store.put(&segment, longer.into()).unwrap();
     assert!(verify(&m).unwrap_err().is_corruption());
+}
+
+/// Two copies of a database can have equal manifests and different tombstones (a restore, then another delete).
+#[test]
+fn a_restored_copy_with_an_equal_manifest_is_reloaded() {
+    let clock = Arc::new(ManualClock::new(std::time::SystemTime::UNIX_EPOCH));
+    let history = |deleted: &str| {
+        let mut m = Mirror::with_collection();
+        m.put("a", "one");
+        m.put("b", "two");
+        m.flush(1);
+        m.db.delete("c", deleted, Durability::Buffered).unwrap();
+        m.flush(1);
+        m
+    };
+    let (first, second) = (history("a"), history("b"));
+    let store = Arc::new(MemoryStorage::with_clock(clock.clone()));
+    let restore = |from: &Mirror| {
+        for meta in from.store.list(&KeyPrefix::new("").unwrap()).unwrap() {
+            let bytes = from.store.get(&meta.key).unwrap();
+            store.put(&meta.key, bytes).unwrap();
+        }
+        clock.advance(Duration::from_secs(1));
+    };
+    restore(&first);
+    let reader = RemoteDatabase::open(store.clone(), &ReadOnlyOptions::new()).unwrap();
+    assert_same(&first, &reader);
+    restore(&second);
+    reader.refresh().unwrap();
+    assert_same(&second, &reader);
+}
+
+/// Without times in the listing an idle refresh reads the manifest, and nothing else.
+#[test]
+fn a_store_without_times_refreshes_too() {
+    let mut m = Mirror::with_collection();
+    m.put("a", "one");
+    m.flush(1);
+    let store = Arc::new(Timeless(m.store.clone()));
+    let reader = RemoteDatabase::open(store, &ReadOnlyOptions::new()).unwrap();
+    assert_eq!(reader.refresh().unwrap(), Refreshed::Unchanged);
+    m.put("b", "two");
+    m.flush(1);
+    reader.refresh().unwrap();
+    assert_same(&m, &reader);
+}
+
+/// A store whose listings have no times.
+struct Timeless(Arc<MemoryStorage>);
+
+impl Storage for Timeless {
+    fn get_range(&self, key: &Key, range: Range<u64>) -> StorageResult<ByteSource> {
+        self.0.get_range(key, range)
+    }
+    fn get(&self, key: &Key) -> StorageResult<Bytes> {
+        self.0.get(key)
+    }
+    fn put(&self, key: &Key, data: Bytes) -> StorageResult<()> {
+        self.0.put(key, data)
+    }
+    fn put_if_absent(&self, key: &Key, data: Bytes) -> StorageResult<PutOutcome> {
+        self.0.put_if_absent(key, data)
+    }
+    fn list(&self, prefix: &KeyPrefix) -> StorageResult<Vec<ObjectMeta>> {
+        let mut listed = self.0.list(prefix)?;
+        for meta in &mut listed {
+            meta.last_modified = None;
+        }
+        Ok(listed)
+    }
+    fn delete(&self, key: &Key) -> StorageResult<()> {
+        self.0.delete(key)
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
 }
