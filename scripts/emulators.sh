@@ -53,7 +53,7 @@ until_status() {
     local name=$1 wanted=$2 got=""
     shift 2
     for _ in $(seq 30); do
-        got=$("$@" 2>/dev/null) || got="no answer"
+        got=$("$@" 2>&1) || got="no answer ($got)"
         case " $wanted " in *" $got "*) return 0 ;; esac
         sleep 1
     done
@@ -90,7 +90,7 @@ until_status Azurite "201 409" "${status[@]}" -X PUT -H "x-ms-version: $version"
 seed() {
     local name=$1 wanted=$2
     shift 2
-    until_status "$name" "$wanted" "${status[@]}" --path-as-is "$@"
+    until_status "$name" "$wanted" "${status[@]}" "$@"
 }
 for object in key a/key folder/ a/folder/ back%5Cslash c%3Aolon ctl%01 dir%01/x; do
     seed MinIO 200 -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user persia:persia-dev-password \
@@ -101,7 +101,8 @@ for object in key a/key folder/ a//b a/%2E/b back%5Cslash c%3Aolon; do
         "http://localhost:4443/upload/storage/v1/b/$BUCKET/o?uploadType=media&name=foreign/$object"
 done
 for object in key a/key folder/ a//b a/%2E/b c%3Aolon; do
-    seed Azurite 201 -X PUT -H "x-ms-version: $version" -H 'x-ms-blob-type: BlockBlob' --data-binary x \
+    # As written: curl takes a dot segment out of a path. (With `--aws-sigv4` a newer curl refuses the flag.)
+    seed Azurite 201 --path-as-is -X PUT -H "x-ms-version: $version" -H 'x-ms-blob-type: BlockBlob' --data-binary x \
         "http://127.0.0.1:10000/$account/$BUCKET/foreign/$object?$sas"
 done
 
