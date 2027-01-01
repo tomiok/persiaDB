@@ -813,6 +813,24 @@ fn read_rows() -> Vec<(ErrorCode, ReadError)> {
             },
         ),
         (
+            Transient,
+            ReadError::Store {
+                offset: 0,
+                len: 4096,
+                kind: StorageErrorKind::Transient,
+                message: "503".into(),
+            },
+        ),
+        (
+            Denied,
+            ReadError::Store {
+                offset: 0,
+                len: 4096,
+                kind: StorageErrorKind::Denied,
+                message: "403".into(),
+            },
+        ),
+        (
             Corrupt,
             ReadError::Corrupt {
                 offset: 0,
@@ -1180,6 +1198,30 @@ fn database_rows() -> Vec<(ErrorCode, DatabaseError)> {
             },
         ),
         (Corrupt, DatabaseError::CorruptTail { offset: 12_288 }),
+        (NotFound, DatabaseError::NoDatabase),
+        (
+            Corrupt,
+            DatabaseError::MissingObject {
+                seq: 3,
+                object: "segments/c/1.seg".into(),
+            },
+        ),
+        (
+            Corrupt,
+            DatabaseError::ManifestKey {
+                key: 3,
+                manifest: 2,
+            },
+        ),
+        (
+            Conflict,
+            DatabaseError::WentBack {
+                current_seq: 3,
+                current_token: 2,
+                found_seq: 4,
+                found_token: 1,
+            },
+        ),
         (
             Unsupported,
             DatabaseError::UnregisteredAnalyzer {

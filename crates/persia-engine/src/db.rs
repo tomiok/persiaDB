@@ -97,7 +97,9 @@ use obsolete::Pin;
 pub use obsolete::{ObsoleteKind, ObsoleteObject};
 pub use parents::{create_parent_dirs, create_parent_dirs_in};
 pub use policy::{CommitPolicy, CommitReason, MemtableState};
-pub use read_only::{MappedReads, ReadOnlyDatabase, ReadOnlyOptions, Refreshed, SkippedAnalysis};
+pub use read_only::{
+    MappedReads, ReadOnlyDatabase, ReadOnlyOptions, Refreshed, RemoteDatabase, SkippedAnalysis,
+};
 pub use relaxed::{
     Correction, Relaxation, RelaxationStats, RelaxedHit, RelaxedQuery, RelaxedResults,
     RelaxedSearchError,
@@ -287,6 +289,42 @@ pub enum DatabaseError {
         /// The committed `seq` found.
         found: u64,
     },
+    /// An object store holds no manifest under `manifests/`: there is no database, or its first commit has not completed
+    /// ([`RemoteDatabase::open`]).
+    #[error("no database: the store holds no manifest")]
+    NoDatabase,
+    /// The newest manifest in an object store names an object the store lacks, and no newer manifest replaced it
+    /// meanwhile (SPEC §10.4): corruption.
+    #[error("the newest manifest (seq {seq}) needs an object the store lacks: {object}")]
+    MissingObject {
+        /// The manifest's `seq`.
+        seq: u64,
+        /// The object, as the failed read named it.
+        object: String,
+    },
+    /// A manifest object holds another `seq` than its key says (corruption).
+    #[error("the manifest at seq {key} says its seq is {manifest}")]
+    ManifestKey {
+        /// The `seq` in the key.
+        key: u64,
+        /// The `seq` in the manifest.
+        manifest: u64,
+    },
+    /// [`RemoteDatabase::refresh`] found a newest manifest with a lower `seq` or fence token than the one shown, so it
+    /// kept the state it had (SPEC §10.4 step 4). Another database or an older copy was put in the store.
+    #[error(
+        "refresh refused: the store's newest manifest went back from seq {current_seq} (fence token {current_token}) to seq {found_seq} (fence token {found_token})"
+    )]
+    WentBack {
+        /// The `seq` shown.
+        current_seq: u64,
+        /// The fence token shown.
+        current_token: u64,
+        /// The `seq` found; 0 when the store holds no manifest.
+        found_seq: u64,
+        /// The fence token found.
+        found_token: u64,
+    },
     /// Building a segment failed: nothing was written.
     #[error(transparent)]
     Segment(#[from] SegmentError),
@@ -417,6 +455,8 @@ impl DatabaseError {
             Self::Sidecar { source, .. } => source.is_corruption(),
             Self::Replay(e) => e.is_corruption(),
             Self::Layout(_)
+            | Self::MissingObject { .. }
+            | Self::ManifestKey { .. }
             | Self::SlotMismatch { .. }
             | Self::SegmentMismatch { .. }
             | Self::SidecarMismatch { .. }

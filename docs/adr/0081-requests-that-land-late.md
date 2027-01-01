@@ -43,8 +43,7 @@ refuses, not knowing that another writer took over.
    deletion (a probe of §10.1.2 apart). A lower token found at that key is the earlier writer's late commit: it is
    valid, and the new writer loads it and takes the next key. A higher one fences it. From its `Created` on no create of
    an earlier writer can become part of the history. The log needs the same step of its own, since a document is
-   acknowledged by its WAL object and not by a manifest; the remote WAL is not designed (12.3.4), and that design has to
-   fence it or acknowledge at commits only.
+   acknowledged by its WAL object and not by a manifest; ADR-0082 designs it (12.3.4).
 5. **No key is used twice, but a blob's.** Segments and uploads have random ids. A sidecar's version is
    `token * 2^32 + n`, with `n` rising over the writer's life, so neither another writer nor a repeated plan writes the
    same key; remotely a version has to rise, not to be the next. A resume never stages under an upload whose chunks were
@@ -94,7 +93,7 @@ Commits and takeovers trust no clock.
 
 ## Not decided here
 
-- The remote WAL (12.3.4).
+- The remote WAL: decided since, in ADR-0082 (12.3.4).
 - Replicated mode (§10.5): its manifests carry the local file's seqs, which rule 4's commit would take (12.5.1).
 
 ## Tests

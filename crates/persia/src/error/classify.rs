@@ -190,6 +190,8 @@ impl Classified for ReadError {
             Self::Interrupted(interrupt) => interrupt.code(),
             // Reading a segment's bytes from its file failed (a segment read by ranges, ADR-0073).
             Self::Io { .. } => ErrorCode::Io,
+            // From an object store: the code of the same failure outside a segment.
+            Self::Store { kind, .. } => storage_kind(*kind),
             // The engine asked a segment for something it does not have: a bug.
             Self::DocOutOfRange { .. }
             | Self::FieldType { .. }
@@ -321,7 +323,9 @@ impl Classified for DatabaseError {
             | Self::SegmentMismatch { .. }
             | Self::SidecarMismatch { .. }
             | Self::LiveTwice { .. }
-            | Self::CorruptTail { .. } => ErrorCode::Corrupt,
+            | Self::CorruptTail { .. }
+            | Self::MissingObject { .. }
+            | Self::ManifestKey { .. } => ErrorCode::Corrupt,
             Self::OpenSegment { source, .. } | Self::ReadSegment { source, .. } => source.code(),
             Self::Sidecar { source, .. } => source.code(),
             // An analyzer this open lacks: a newer build's, or one the caller did not register (SPEC §6.2.2 cannot
@@ -330,7 +334,7 @@ impl Classified for DatabaseError {
                 ErrorCode::Unsupported
             }
             // The file at the path is not the database this reader follows any more.
-            Self::RefreshRefused { .. } => ErrorCode::Conflict,
+            Self::RefreshRefused { .. } | Self::WentBack { .. } => ErrorCode::Conflict,
             Self::Segment(e) => e.code(),
             Self::Memtable(e) => e.code(),
             Self::BatchRejected { source, .. } => source.code(),
@@ -341,7 +345,7 @@ impl Classified for DatabaseError {
                 WalWriteError::ChunkFull(_) => ErrorCode::Limit,
             },
             Self::Replay(e) => e.code(),
-            Self::NoSuchCollection { .. } => ErrorCode::NotFound,
+            Self::NoDatabase | Self::NoSuchCollection { .. } => ErrorCode::NotFound,
             Self::CollectionExists { .. } => ErrorCode::AlreadyExists,
             Self::Evolution { source, .. } => source.code(),
             Self::Internal { .. } => FALLBACK,
