@@ -15,6 +15,7 @@ use std::time::Duration;
 use persia_blob::{BlobId, BlobRef, UploadId, blob_id_of};
 use persia_engine::db::{DatabaseError, RelaxedSearchError};
 use persia_engine::document::{DecodeError, Document, DocumentCorruption, DocumentError};
+use persia_engine::lease::LeaseRecordError;
 use persia_engine::manifest::{
     ApplyError, Layout, LayoutError, ManifestCorruption, ManifestEncodeError, ManifestError,
     SegmentId,
@@ -1199,6 +1200,61 @@ fn database_rows() -> Vec<(ErrorCode, DatabaseError)> {
         ),
         (Corrupt, DatabaseError::CorruptTail { offset: 12_288 }),
         (NotFound, DatabaseError::NoDatabase),
+        (AlreadyExists, DatabaseError::DatabaseExists),
+        (
+            Conflict,
+            DatabaseError::Fenced {
+                object: "manifests/00000000000000000003.mf".into(),
+            },
+        ),
+        (
+            Io,
+            DatabaseError::CommitUnknown {
+                seq: 3,
+                source: Box::new(DatabaseError::NoDatabase),
+            },
+        ),
+        (
+            Unsupported,
+            DatabaseError::NoRemoteLog {
+                durability: persia_engine::wal::Durability::Fsync,
+            },
+        ),
+        (
+            Conflict,
+            LeaseError::Held {
+                expires_in: Duration::from_secs(1),
+            }
+            .into(),
+        ),
+        (Conflict, LeaseError::Lost { why: "it lapsed" }.into()),
+        (
+            Unsupported,
+            LeaseError::Unsupported {
+                op: Op::List,
+                reason: "no".into(),
+            }
+            .into(),
+        ),
+        (
+            Corrupt,
+            LeaseError::Record(LeaseRecordError::Corrupt { what: "its length" }).into(),
+        ),
+        (
+            Unsupported,
+            LeaseError::Record(LeaseRecordError::UnsupportedVersion { version: 2 }).into(),
+        ),
+        (Corrupt, LeaseError::Missing.into()),
+        (Limit, LeaseError::NoTokenLeft.into()),
+        (InvalidArgument, LeaseError::Options.into()),
+        (
+            Io,
+            LeaseError::Storage(StorageError::NotFound {
+                key: Key::new("LEASE").unwrap(),
+            })
+            .into(),
+        ),
+        (Io, LeaseError::Thread(io::Error::other("none")).into()),
         (
             Corrupt,
             DatabaseError::MissingObject {

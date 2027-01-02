@@ -131,7 +131,7 @@ Always run fmt, clippy and tests before declaring a task done.
   - `persia-analysis` has no internal dependencies; it is used by `persia-engine`.
   - `persia-blob` depends on `persia-format` + `persia-storage`; it is used by `persia` (not by the engine).
     Shared value types (`BlobRef`, `BlobId`) live in `persia-format` so the engine can store them.
-  - `persia-cloud` depends on `persia-storage` only; no crate depends on it yet (ADR-0078, ROADMAP 12.1.13).
+  - `persia-cloud` depends on `persia-storage` only (its tests also on `persia-engine`); no crate depends on it yet (ADR-0078, ROADMAP 12.1.13).
   - `persia-testutil` is a `[dev-dependencies]` entry only.
   - `xtask` may depend on `persia-format` (it writes the golden fixtures; so every `cargo xtask` command also builds
     `persia-format` and its zstd C library the first time).

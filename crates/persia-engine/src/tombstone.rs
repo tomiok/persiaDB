@@ -143,10 +143,35 @@ impl TombstoneSidecar {
                 "a sidecar's version must be one above the current one (1 for a first sidecar)",
             );
         }
-        if !prev_deleted.is_subset(&self.deleted) {
-            return invalid("a new sidecar version must keep every deletion of the previous one");
+        self.check_keeps(prev_deleted)
+    }
+
+    /// [`Self::check_follows`] for a sidecar in an object store, whose version only has to be above the current one:
+    /// it holds its writer's fence token (SPEC §10.4).
+    ///
+    /// # Errors
+    /// [`SidecarError::Invalid`] for the first rule broken.
+    pub fn check_rises(
+        &self,
+        prev_version: u64,
+        prev_deleted: &RoaringBitmap,
+    ) -> Result<(), SidecarError> {
+        if self.version <= prev_version {
+            return Err(SidecarError::Invalid {
+                what: "a sidecar's version must be above the current one",
+            });
         }
-        Ok(())
+        self.check_keeps(prev_deleted)
+    }
+
+    fn check_keeps(&self, prev_deleted: &RoaringBitmap) -> Result<(), SidecarError> {
+        if prev_deleted.is_subset(&self.deleted) {
+            Ok(())
+        } else {
+            Err(SidecarError::Invalid {
+                what: "a new sidecar version must keep every deletion of the previous one",
+            })
+        }
     }
 
     /// The segment it belongs to.
@@ -347,6 +372,12 @@ mod tests {
         let dropped =
             TombstoneSidecar::new(SegmentId::new(9), 2, 100, [7].into_iter().collect()).unwrap();
         assert!(dropped.check_follows(1, first.deleted()).is_err());
+        // In an object store the version only has to rise.
+        second.check_rises(0, &none).unwrap();
+        second.check_rises(1, first.deleted()).unwrap();
+        assert!(second.check_rises(2, first.deleted()).is_err());
+        assert!(first.check_rises(2, &none).is_err());
+        assert!(dropped.check_rises(1, first.deleted()).is_err());
         assert!(
             TombstoneSidecar::new(SegmentId::new(9), 1, 100, [100].into_iter().collect()).is_err()
         );

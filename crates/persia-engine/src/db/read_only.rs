@@ -1039,3 +1039,4 @@ mod remote;
 mod tests;
 
 pub use remote::RemoteDatabase;
+pub(super) use remote::{RemoteObjects, manifest_key};

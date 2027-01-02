@@ -1,4 +1,4 @@
-//! A database read from an object store (SPEC §10.4 step 4, ROADMAP 12.3.3, 12.3.7). No remote writer exists yet, so
+//! A database read from an object store (SPEC §10.4 step 4, ROADMAP 12.3.3, 12.3.7). To set up what it meets freely,
 //! [`Mirror`] publishes each commit of a local database as the objects and the manifest a remote writer would leave.
 
 #![allow(

@@ -1,8 +1,8 @@
 # ADR-0081: Requests that land late on object storage
 
 - Status: accepted (owner, 2026-12-31); rules 2, 5, 6, 8 and 9 were added and 3, 4 and 7 tightened in its review.
-  Not built yet (ROADMAP 12.3.2, 12.3.5, 12.3.6, 12.3.8), apart from what rules 1 and 2 say of the lease object itself
-  (13.1.1, ADR-0083); no writer uses it
+  Built: rules 1 to 5 and 9 for commits (13.1.1, ROADMAP 12.3.2, 12.3.3, 12.3.6). Not built: deletion, rules 6 to 8
+  (12.3.8)
 - Date: 2026-12-31
 - Related: SPEC §9.4, §9.5, §10.1.2 ("A request given up on"), §10.4, §11.3; ROADMAP 12.1.39, 12.3.2, 12.3.3, 12.3.6,
   13.1.1, 13.1.2; ADR-0050, ADR-0052, ADR-0078
@@ -72,7 +72,8 @@ A store without `strong_list` or without both conditional operations cannot have
 
 - One more commit per writer open and per garbage collection, one `list` of `manifests/` per commit, and one small
   object per garbage collection. The listing is as long as the manifests kept for the grace period.
-- A commit can block for its budget when the store does not answer, and the database then needs a reopen.
+- A commit can block for its budget when the store does not answer, and the database then needs a reopen. Each request
+  has its own budget, so a store that comes and goes can hold a commit for longer.
 - Storing a blob again within a day of a deletion that went unanswered fails.
 
 ## Time that is still trusted

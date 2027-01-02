@@ -297,7 +297,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 let Some(entry) = entries.segment(SegmentId::new(segment.segment_id())) else {
                     continue;
                 };
-                let key = persia_storage::Key::new(super::objects::segment_key(name, entry))
+                let key = persia_storage::Key::new(super::objects::segment_key(name, entry.id))
                     .map_err(persia_storage::Error::from)?;
                 // Best effort: a segment that cannot be pointed at the new file for a reason other than corruption
                 // (an I/O error reading the header, no second handle) keeps reading the old one, which stays valid

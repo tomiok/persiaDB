@@ -68,6 +68,11 @@ mod backup;
 // The blob references GC marks (ROADMAP 9.5.1): `Database` methods in `blob_refs`; its `pub use` lines go here.
 mod blob_refs;
 
+mod commit_log;
+
+// The writer of a database in an object store (ROADMAP 12.3.2).
+mod remote_writer;
+
 // The writer's open for the blob GC's mark only, with stand-in analyzers (ROADMAP 10.4.7, ADR-0069).
 mod mark_only;
 
@@ -78,15 +83,15 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use arc_swap::ArcSwap;
+use bytes::Bytes;
 use persia_analysis::AnalyzerRegistry;
-use persia_format::block::Compression;
-use persia_format::frame::FrameKind;
 use persia_format::source::ByteSource;
-use persia_storage::container::{self, Commit, Container, ContainerFile, Mode};
+use persia_storage::container::{self, Container, ContainerFile, Mode};
 use roaring::RoaringBitmap;
 
 pub use backup::{CommittedImage, write_backup, write_backup_in};
 pub use clock::{Clock, ManualClock, SegmentIds, SystemClock};
+use commit_log::CommitLog;
 pub use compact_only::CompactOnlyDatabase;
 pub use compaction::{Compacted, CompactionHold, CompactionOptions, CompactionStats};
 pub use exec::{CancelToken, ExecTerms, Execution, PoolError, SearchPool, Threads};
@@ -104,6 +109,7 @@ pub use relaxed::{
     Correction, Relaxation, RelaxationStats, RelaxedHit, RelaxedQuery, RelaxedResults,
     RelaxedSearchError,
 };
+pub use remote_writer::{RemoteLog, RemoteOptions, RemoteWriter};
 pub use search::{
     Cursor, CursorOrigin, DEFAULT_LIMIT, SearchHit, SearchRequest, SearchResults, StepCursor,
 };
@@ -112,6 +118,7 @@ pub use verify::{BlobRefSite, BlobReference, Tail, VerifyReport};
 pub use views::{CollectionHit, CollectionViews};
 
 use crate::document::Document;
+use crate::lease::LeaseError;
 use crate::manifest::{
     ApplyError, CollectionChange, CollectionDiff, LayoutError, Location, Manifest, ManifestDiff,
     ManifestEncodeError, ManifestError, SegmentEntry, SegmentId,
@@ -325,6 +332,38 @@ pub enum DatabaseError {
         /// The fence token found.
         found_token: u64,
     },
+    /// [`RemoteWriter::create`] found a manifest: the store holds a database.
+    #[error("the store already holds a database")]
+    DatabaseExists,
+    /// The writer lease could not be taken, or was lost (SPEC §11.3). A writer that lost it writes no more: open again.
+    #[error(transparent)]
+    Lease(#[from] LeaseError),
+    /// Another writer took over (SPEC §10.4): it made `object`, which this writer would have made, or which is newer
+    /// than what this one committed. This writer writes no more.
+    #[error("another writer took over this database: it wrote {object}")]
+    Fenced {
+        /// The object's key.
+        object: String,
+    },
+    /// Whether the commit `seq` happened is unknown: the store did not answer within the writer's budget
+    /// ([`RemoteOptions::commit_budget`]), or another writer took over meanwhile. Nothing was deleted, and the writer
+    /// writes no more. The next open finds out.
+    #[error("whether commit {seq} happened is unknown")]
+    CommitUnknown {
+        /// The commit's `seq`.
+        seq: u64,
+        /// Why.
+        source: Box<DatabaseError>,
+    },
+    /// A write to a database in an object store asked for more than [`Durability::Buffered`]: its log is not built yet
+    /// (SPEC §10.4), so only a commit makes a write durable. Nothing was written.
+    #[error(
+        "{durability:?} writes need the log, which a database in an object store does not have yet: write Buffered, then commit"
+    )]
+    NoRemoteLog {
+        /// What was asked for.
+        durability: Durability,
+    },
     /// Building a segment failed: nothing was written.
     #[error(transparent)]
     Segment(#[from] SegmentError),
@@ -456,12 +495,14 @@ impl DatabaseError {
             Self::Replay(e) => e.is_corruption(),
             Self::Layout(_)
             | Self::MissingObject { .. }
+            | Self::Lease(LeaseError::Missing)
             | Self::ManifestKey { .. }
             | Self::SlotMismatch { .. }
             | Self::SegmentMismatch { .. }
             | Self::SidecarMismatch { .. }
             | Self::LiveTwice { .. }
             | Self::CorruptTail { .. } => true,
+            Self::Lease(LeaseError::Record(e)) => e.is_corruption(),
             Self::ThenFailed { error, later, .. } => error.is_corruption() || later.is_corruption(),
             _ => false,
         }
@@ -686,16 +727,20 @@ struct PlannedSidecar {
     /// The segment's index in its collection's segments.
     index: usize,
     sidecar: TombstoneSidecar,
-    bytes: Vec<u8>,
+    bytes: Bytes,
 }
 
 /// The single writer of a database on a local container (see the module docs).
+pub type Database<F = File> = DatabaseWriter<Container<F>>;
+
+/// The single writer of a database whose commits go to `L`: a container ([`Database`]) or an object store
+/// ([`RemoteWriter`]).
 #[derive(Debug)]
-pub struct Database<F = File> {
+pub struct DatabaseWriter<L> {
     /// Dropped first (fields drop in declaration order): cancel and join merge workers while the
     /// segments they read and the container are still alive (SPEC §8.5).
     merges: merging::Merges,
-    wal: WalWriter<Container<F>>,
+    wal: WalWriter<L>,
     manifest: Arc<Manifest>,
     collections: BTreeMap<String, Collection>,
     published: Arc<ArcSwap<Snapshot>>,
@@ -826,9 +871,11 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         db.commit_guarded(Vec::new(), ManifestDiff::default(), Structural::None)?;
         Ok(db)
     }
+}
 
+impl<L: CommitLog> DatabaseWriter<L> {
     fn assemble(
-        wal: WalWriter<Container<F>>,
+        wal: WalWriter<L>,
         manifest: Manifest,
         collections: BTreeMap<String, Collection>,
         options: DatabaseOptions,
@@ -869,7 +916,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     pub(crate) fn skipped_analysis(&self) -> &[SkippedAnalysis] {
         &self.skipped
     }
+}
 
+impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// The proof that this database holds its container's writer lock, with which its blob pack opens read-write
     /// (SPEC §9.3, ROADMAP 9.2.7, ADR-0053). It borrows the database.
     ///
@@ -905,7 +954,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     pub fn container(&self) -> &Container<F> {
         self.wal.log()
     }
+}
 
+impl<L: CommitLog> DatabaseWriter<L> {
     /// The latest published snapshot.
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.published.load_full()
@@ -954,7 +1005,9 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             current: Arc::clone(&self.published),
         }
     }
+}
 
+impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// The committed objects of the container, as [`Storage`](persia_storage::Storage) (ROADMAP 6.3.6).
     pub fn objects(&self) -> ContainerObjects<'_, F> {
         ContainerObjects::new(self.wal.log(), &self.manifest)
@@ -993,6 +1046,19 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         Ok(self.wal.log().space_usage(&self.live_below_wal())?)
     }
 
+    /// Refuses a write that would go to a file moved, removed, replaced, cut or grown from outside (SPEC §4.5.3).
+    /// Asked before anything of a write is logged or planned, so a refusal changes nothing and poisons nothing.
+    /// The writes of this type ask it themselves; a caller asks it before it creates a file beside the database's, such
+    /// as the first blob's pack.
+    ///
+    /// # Errors
+    /// [`DatabaseError::Container`] with [`container::Error::Moved`] or [`container::Error::LengthChanged`].
+    pub fn check_file(&self) -> Result<(), DatabaseError> {
+        self.wal.log().check()
+    }
+}
+
+impl<L: CommitLog> DatabaseWriter<L> {
     /// A memtable is held only while a [`Database::put_batch`] runs, and `&mut self` keeps every other write out
     /// meanwhile; one still held here was left by a batch that unwound (a panic). Its documents may not be durable,
     /// so they are never released: the database is poisoned instead, and a reopen decides what survived. Otherwise a
@@ -1033,7 +1099,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// ```
     pub fn is_poisoned(&self) -> bool {
         // The container's own state too: a merge or a compaction that failed on it reports through its error first.
-        self.poisoned || self.container().is_poisoned()
+        self.poisoned || self.wal.log().is_poisoned()
     }
 
     fn usable(&self) -> Result<(), DatabaseError> {
@@ -1042,17 +1108,6 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         } else {
             Ok(())
         }
-    }
-
-    /// Refuses a write that would go to a file moved, removed, replaced, cut or grown from outside (SPEC §4.5.3).
-    /// Asked before anything of a write is logged or planned, so a refusal changes nothing and poisons nothing.
-    /// The writes of this type ask it themselves; a caller asks it before it creates a file beside the database's, such
-    /// as the first blob's pack.
-    ///
-    /// # Errors
-    /// [`DatabaseError::Container`] with [`container::Error::Moved`] or [`container::Error::LengthChanged`].
-    pub fn check_file(&self) -> Result<(), DatabaseError> {
-        Ok(self.wal.log().check_unchanged()?)
     }
 
     /// Creates the collection `schema` describes, committing it at once: a record of a collection is logged only
@@ -1067,7 +1122,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if self.collections.contains_key(&name) {
             return Err(DatabaseError::CollectionExists { name });
         }
-        self.check_file()?;
+        self.wal.log().check()?;
         let memtable = new_memtable(&schema, &self.options)?;
         let mut diff = ManifestDiff::default();
         let create = CollectionDiff::Create {
@@ -1138,8 +1193,8 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             return Err(no_such(collection));
         }
         self.check_unheld(collection)?;
-        if durability == Durability::Fsync && !docs.is_empty() {
-            self.check_file()?;
+        if !docs.is_empty() {
+            self.wal.log().check_write(durability)?;
         }
         // A single put is logged at `durability` before it is published: nothing to hold.
         let hold = docs.len() > 1;
@@ -1196,7 +1251,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             }
             let logged = state.memtable.put_logged(doc, |encoded| {
                 let record = WalRecord::put(collection, encoded)?;
-                wal.append(&record, level).map_err(DatabaseError::from)
+                wal.append(&record, level).map_err(L::wal_error)
             });
             match self.written(collection, logged.map(drop)) {
                 Ok(()) => {}
@@ -1241,8 +1296,8 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     ) -> Result<(), DatabaseError> {
         self.usable()?;
         self.check_unheld(collection)?;
-        if durability == Durability::Fsync && self.collections.contains_key(collection) {
-            self.check_file()?;
+        if self.collections.contains_key(collection) {
+            self.wal.log().check_write(durability)?;
         }
         self.flush_if_full(collection)?;
         let Self {
@@ -1253,7 +1308,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             .ok_or_else(|| no_such(collection))?;
         let logged = state.memtable.delete_logged(id, || {
             let record = WalRecord::delete(collection, id)?;
-            wal.append(&record, durability).map_err(DatabaseError::from)
+            wal.append(&record, durability).map_err(L::wal_error)
         });
         self.written(collection, logged.map(drop))
     }
@@ -1291,7 +1346,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if result.is_err() {
             self.poisoned = true;
         }
-        Ok(result?)
+        result.map_err(L::wal_error)
     }
 
     /// Commits if `collection`'s memtable reached the size threshold (SPEC §8.2 step 3).
@@ -1323,6 +1378,10 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// [`DatabaseError::Container`] of [`container::Error::Moved`] or [`container::Error::LengthChanged`] if the file was
     /// changed from outside (SPEC §4.5.3), also with nothing to flush. Any
     /// other error poisons the database: the commit may or may not have happened, and a reopen tells.
+    ///
+    /// Of a [`RemoteWriter`] (SPEC §10.4) only [`DatabaseError::CommitUnknown`] leaves that open.
+    /// [`DatabaseError::Fenced`], [`DatabaseError::Lease`] and [`DatabaseError::Storage`] say that the commit did not
+    /// happen; they poison it too, but for a `Lease` found before anything was sent.
     pub fn commit(&mut self) -> Result<u64, DatabaseError> {
         self.usable()?;
         self.check_none_held()?;
@@ -1331,7 +1390,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
 
     /// [`Database::commit`] without the stale-hold check, for a flush inside a running batch.
     fn commit_unchecked(&mut self) -> Result<u64, DatabaseError> {
-        self.check_file()?;
+        self.wal.log().check()?;
         let planned = self.plan_flushes(None)?;
         if planned.is_empty() {
             return Ok(self.manifest.seq());
@@ -1369,7 +1428,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if schema == *c.schema {
             return Ok(self.manifest.seq());
         }
-        self.check_file()?;
+        self.wal.log().check()?;
         let memtable = new_memtable(&schema, &self.options)?;
         let mut segments = Vec::with_capacity(c.segments.len());
         for live in &c.segments {
@@ -1410,7 +1469,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         if !self.collections.contains_key(name) {
             return Err(no_such(name));
         }
-        self.check_file()?;
+        self.wal.log().check()?;
         let planned = self.plan_flushes(Some(name))?;
         let mut diff = ManifestDiff::default();
         diff.collections
@@ -1468,7 +1527,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             };
             let registry = &self.options.registry;
             let segment = flush::segment(&c.memtable, registry, meta, self.options.write_options)?;
-            let (sidecars, emptied) = plan_sidecars(name, c)?;
+            let (sidecars, emptied) = plan_sidecars(name, c, self.wal.log_mut())?;
             planned.push(Planned {
                 collection: name.clone(),
                 mark: self.wal.mark(),
@@ -1538,17 +1597,13 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         }
         for p in &planned {
             if let Some((id, flushed)) = &p.segment {
-                let container = self.wal.log_mut();
-                let frame =
-                    container.append(FrameKind::Segment, &flushed.bytes, Compression::None)?;
+                let log = self.wal.log_mut();
+                let location = log.write_segment(&p.collection, *id, &flushed.bytes)?;
                 let entry = SegmentEntry {
                     id: *id,
                     doc_count: flushed.doc_count,
                     size: u64::try_from(flushed.bytes.len()).unwrap_or(u64::MAX),
-                    location: Location::Frame {
-                        offset: frame.offset,
-                        len: frame.len,
-                    },
+                    location,
                     tombstones: None,
                 };
                 change_of(&mut diff, &p.collection)?.added.push(entry);
@@ -1650,7 +1705,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 .ok_or(DatabaseError::Internal {
                     what: "a committed segment is not in its manifest",
                 })?;
-            let source = ByteSource::new(flushed.bytes.into());
+            let source = ByteSource::new(flushed.bytes);
             let cache = &self.block_cache;
             let segment = open_checked(source, &p.collection, entry, &c.schema, cache)?;
             c.segments.push(LiveSegment::new(segment, None));
@@ -1727,22 +1782,16 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// and syncs the WAL records still buffered, takes `wal_start`, syncs, appends the Manifest frame and writes the
     /// superblock slot. Returns the committed manifest; the caller publishes it.
     fn commit_diff(&mut self, mut diff: ManifestDiff) -> Result<Manifest, DatabaseError> {
-        let mut wal_start = self.wal.commit_point()?;
+        let mut wal_start = self.wal.commit_point().map_err(L::wal_error)?;
         if let Some(chunk) = self.replaying {
             wal_start = wal_start.min(chunk);
         }
         let wal_start = wal_start.max(self.manifest.wal_start());
-        self.wal.log_mut().sync()?;
+        self.wal.log_mut().sync_objects()?;
         diff.wal_start = Some(wal_start);
         let next = self.manifest.apply(&diff)?;
         let encoded = next.encode()?;
-        let container = self.wal.log_mut();
-        let frame = container.append(FrameKind::Manifest, &encoded, Compression::None)?;
-        container.commit(Commit {
-            manifest: frame,
-            wal_start,
-            fence_token: next.fence_token(),
-        })?;
+        self.wal.log_mut().commit_manifest(&next, encoded.into())?;
         Ok(next)
     }
 
@@ -1755,9 +1804,8 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     ) -> Result<(), DatabaseError> {
         for p in planned {
             for PlannedSidecar { sidecar, bytes, .. } in &p.sidecars {
-                let container = self.wal.log_mut();
-                let frame =
-                    container.append(FrameKind::TombstoneSidecar, bytes, Compression::None)?;
+                let log = self.wal.log_mut();
+                let location = log.write_sidecar(&p.collection, sidecar, bytes)?;
                 let mut entry = *self
                     .manifest
                     .collection(&p.collection)
@@ -1768,10 +1816,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
                 entry.tombstones = Some(crate::manifest::Tombstones {
                     version: sidecar.version(),
                     deleted: sidecar.deleted_count(),
-                    location: Location::Frame {
-                        offset: frame.offset,
-                        len: frame.len,
-                    },
+                    location,
                 });
                 change_of(diff, &p.collection)?.updated.push(entry);
             }
@@ -1828,10 +1873,11 @@ fn no_such(name: &str) -> DatabaseError {
 /// has an operation for, by the segment's index (SPEC §8.3, ROADMAP 6.4.3), each checked to keep every deletion of
 /// the current one. Every segment is searched, not only the newest holding the id, so copies left live by earlier
 /// builds are deleted too (ADR-0030). A segment left without a live document gets no sidecar: it is listed in the
-/// second vector, for the commit to remove (ROADMAP 6.4.6).
-fn plan_sidecars(
+/// second vector, for the commit to remove (ROADMAP 6.4.6). `log` numbers them.
+fn plan_sidecars<L: CommitLog>(
     name: &str,
     c: &Collection,
+    log: &mut L,
 ) -> Result<(Vec<PlannedSidecar>, Vec<Emptied>), DatabaseError> {
     let mut added: BTreeMap<usize, RoaringBitmap> = BTreeMap::new();
     if c.segments.is_empty() {
@@ -1879,14 +1925,10 @@ fn plan_sidecars(
             emptied.push(Emptied { index, id, version });
             continue;
         }
-        let next = version
-            .checked_add(1)
-            .ok_or(invalid(SidecarError::Invalid {
-                what: "no version after u64::MAX",
-            }))?;
+        let next = log.next_sidecar(version).ok_or(invalid(NO_VERSION))?;
         let sidecar = TombstoneSidecar::new(id, next, doc_count, all).map_err(invalid)?;
-        sidecar.check_follows(version, current).map_err(invalid)?;
-        let bytes = sidecar.encode().map_err(invalid)?;
+        L::check_follows(&sidecar, version, current).map_err(invalid)?;
+        let bytes = sidecar.encode().map_err(invalid)?.into();
         sidecars.push(PlannedSidecar {
             index,
             sidecar,
@@ -1895,6 +1937,11 @@ fn plan_sidecars(
     }
     Ok((sidecars, emptied))
 }
+
+/// A sidecar that cannot be numbered.
+const NO_VERSION: SidecarError = SidecarError::Invalid {
+    what: "no sidecar version is left",
+};
 
 /// A random segment id that no segment of `manifest` has, nor any that `taken` reports: planned in the same
 /// commit, or the output of a merge in flight (SPEC §8.7.1).

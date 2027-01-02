@@ -21,6 +21,7 @@ use persia_engine::error_kinds::{ContainerErrorKind, FormatErrorKind, StorageErr
 
 use persia_engine::db::{DatabaseError, RelaxedSearchError};
 use persia_engine::document::{DecodeError, DocumentError};
+use persia_engine::lease::LeaseError;
 use persia_engine::manifest::{ApplyError, LayoutError, ManifestEncodeError, ManifestError};
 use persia_engine::memtable::MemtableError;
 use persia_engine::query::QueryError;
@@ -334,7 +335,22 @@ impl Classified for DatabaseError {
                 ErrorCode::Unsupported
             }
             // The file at the path is not the database this reader follows any more.
-            Self::RefreshRefused { .. } | Self::WentBack { .. } => ErrorCode::Conflict,
+            Self::RefreshRefused { .. } | Self::WentBack { .. }
+            // Another writer took the database over.
+            | Self::Fenced { .. } => ErrorCode::Conflict,
+            Self::Lease(e) => match e {
+                LeaseError::Held { .. } | LeaseError::Lost { .. } => ErrorCode::Conflict,
+                // A record in a newer encoding: one that is corrupt was answered above, as a missing lease was.
+                LeaseError::Unsupported { .. } | LeaseError::Record(_) => ErrorCode::Unsupported,
+                LeaseError::Missing => ErrorCode::Corrupt,
+                LeaseError::NoTokenLeft => ErrorCode::Limit,
+                LeaseError::Options => ErrorCode::InvalidArgument,
+                LeaseError::Storage(e) => storage_kind(e.kind()),
+                LeaseError::Thread(_) => ErrorCode::Io,
+                // `#[non_exhaustive]`.
+                _ => FALLBACK,
+            },
+            Self::NoRemoteLog { .. } => ErrorCode::Unsupported,
             Self::Segment(e) => e.code(),
             Self::Memtable(e) => e.code(),
             Self::BatchRejected { source, .. } => source.code(),
@@ -346,10 +362,11 @@ impl Classified for DatabaseError {
             },
             Self::Replay(e) => e.code(),
             Self::NoDatabase | Self::NoSuchCollection { .. } => ErrorCode::NotFound,
-            Self::CollectionExists { .. } => ErrorCode::AlreadyExists,
+            Self::DatabaseExists | Self::CollectionExists { .. } => ErrorCode::AlreadyExists,
             Self::Evolution { source, .. } => source.code(),
             Self::Internal { .. } => FALLBACK,
-            Self::MergeThread(_) => ErrorCode::Io,
+            // An unknown commit: neither "it failed" nor "try again" is true, so it does not take its cause's code.
+            Self::MergeThread(_) | Self::CommitUnknown { .. } => ErrorCode::Io,
             // The first failure is the one the operation reports (`DatabaseError::primary`), unless a later one is
             // corruption (above).
             Self::ThenFailed { error, .. } => error.code(),
