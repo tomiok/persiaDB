@@ -1,11 +1,13 @@
-//! The writer of a database in an object store (SPEC §10.4, §11.3, ADR-0081; ROADMAP 12.3.1, 12.3.2, 12.3.5, 12.3.6).
+//! The writer of a database in an object store (SPEC §10.4, §11.3, ADR-0081, ADR-0082; ROADMAP 12.3.1, 12.3.2, 12.3.4,
+//! 12.3.5, 12.3.6).
 //!
 //! Invariants:
 //! 1. The same operations give the same documents and hits as a local database, for a reader and after a reopen.
 //! 2. One writer at a time, each with a higher fence token, whose first write is a commit.
 //! 3. A commit the store did not answer is repeated until it is, for the budget; then its outcome is unknown, the
 //!    writer stops and nothing is deleted.
-//! 4. `model`: whatever request is lost, late or overtaken by another writer, no acknowledged commit is lost, none that
+//! 4. `log`: a write is acknowledged once its object is in the log, and the next writer replays it.
+//! 5. `model`: whatever request is lost, late or overtaken by another writer, no acknowledged write is lost, none that
 //!    was reported as failed appears, and no manifest names a missing object.
 
 #![allow(
@@ -16,6 +18,8 @@
 )]
 #![allow(clippy::result_large_err)] // Tests: `DatabaseError` is returned as the engine returns it.
 
+#[path = "remote_writer/log.rs"]
+mod log;
 #[path = "remote_writer/model.rs"]
 mod model;
 #[path = "remote_writer/net.rs"]
@@ -127,7 +131,7 @@ fn put(db: &mut RemoteWriter, id: &str, text: &str) {
 
 fn hits(snapshot: &Snapshot, collection: &str, word: &str) -> Vec<(String, f64)> {
     let c = snapshot.collection(collection).unwrap();
-    let json = serde_json::json!({"q": word, "relax": false}).to_string();
+    let json = serde_json::json!({"q": word, "relax": false, "limit": 200}).to_string();
     let request = QueryRequest::from_json(&json, c.schema(), &QueryLimits::default()).unwrap();
     let options = RunOptions::new().threads(Threads::Current);
     match request.run(c, &options).unwrap().results {
@@ -295,7 +299,8 @@ fn one_writer_at_a_time_each_with_its_own_token() {
     assert_eq!(open(&net).unwrap().fence_token(), 3);
 }
 
-/// Nothing is written between the lease and the first commit, and the lease is looked at again after it.
+/// Nothing is written between the lease and the first commit, and the lease is looked at again after it. The fence comes
+/// next, between two listings of the log.
 #[test]
 fn a_new_writer_commits_first() {
     let net = Net::new();
@@ -308,7 +313,9 @@ fn a_new_writer_commits_first() {
     let writes: Vec<_> = net.log()[before..]
         .iter()
         .filter(|(op, key)| {
-            matches!(op, Op::PutIfAbsent | Op::PutIfVersion) || key == LEASE_KEY || *op == Op::List
+            matches!(op, Op::PutIfAbsent | Op::PutIfVersion | Op::List)
+                || key == LEASE_KEY
+                || key.starts_with("wal/")
         })
         .cloned()
         .collect();
@@ -324,12 +331,16 @@ fn a_new_writer_commits_first() {
             (Op::PutIfAbsent, manifest_key(4)),
             list,
             lease(Op::GetVersioned),
+            (Op::List, "wal/".to_owned()),
+            (Op::GetRange, log::key(1)),
+            (Op::PutIfAbsent, log::key(2)),
+            (Op::List, "wal/".to_owned()),
         ]
     );
-    assert_eq!(db.manifest().wal_start(), 0);
+    assert_eq!(db.manifest().wal_start(), 2, "nothing to replay");
 }
 
-/// The objects of a commit come before its manifest, and the listing after.
+/// The objects of a commit come before its manifest, its records in the log among them, and the listing after.
 #[test]
 fn a_commit_writes_its_manifest_last() {
     let net = Net::new();
@@ -344,6 +355,7 @@ fn a_commit_writes_its_manifest_last() {
     let expected = [
         (Op::PutIfAbsent, "segments/c/"),
         (Op::PutIfAbsent, "tombstones/c/"),
+        (Op::PutIfAbsent, "wal/00000000000000000002.wal"),
         (Op::PutIfAbsent, "manifests/00000000000000000004.mf"),
         (Op::List, "manifests/"),
     ];
@@ -353,38 +365,11 @@ fn a_commit_writes_its_manifest_last() {
     }
 }
 
-#[test]
-fn only_buffered_writes_until_there_is_a_log() {
-    let net = Net::new();
-    let mut db = with_collection(&net);
-    for durability in [Durability::Async, Durability::Fsync] {
-        let refused = [
-            db.put("c", &doc("a", "one"), durability),
-            db.put_batch("c", &[doc("a", "one"), doc("b", "one")], durability),
-            db.delete("c", "a", durability),
-        ];
-        for refused in refused {
-            let named = matches!(&refused, Err(DatabaseError::NoRemoteLog { durability: d }) if *d == durability);
-            assert!(named, "{refused:?}");
-        }
-    }
-    assert!(!db.is_poisoned());
-    assert_eq!(db.commit().unwrap(), 2, "nothing was written");
-    db.put_batch(
-        "c",
-        &[doc("a", "one"), doc("b", "one")],
-        Durability::Buffered,
-    )
-    .unwrap();
-    db.commit().unwrap();
-    assert_eq!(hits(&reader(&net).snapshot(), "c", "one").len(), 2);
-}
-
 /// Each request of a commit in turn is lost, answered to nobody, or late: the commit succeeds all the same.
 #[test]
 fn an_unanswered_request_is_repeated() {
     for fate in [Fate::Dropped, Fate::AnswerLost, Fate::Late] {
-        for n in 0..4 {
+        for n in 0..5 {
             let ctx = format!("{fate:?} {n}");
             let net = Net::new();
             let mut db = with_collection(&net);
@@ -404,7 +389,8 @@ fn an_unanswered_request_is_repeated() {
     }
 }
 
-/// The budget ends first: the outcome is unknown, the writer stops, and the create lands afterwards.
+/// The budget ends first: the outcome is unknown, the writer stops, and the create lands afterwards. The documents are in
+/// the log either way.
 #[test]
 fn a_commit_given_up_on_is_unknown_and_may_still_land() {
     for (budget, waits) in [(60, 60), (0, 0), (3600, 600)] {
@@ -416,7 +402,7 @@ fn a_commit_given_up_on_is_unknown_and_may_still_land() {
             let mut db = RemoteWriter::create(net.clone(), options(), options_).unwrap();
             db.create_collection(schema("c")).unwrap();
             put(&mut db, "a", "one");
-            net.down(1, if lands { Fate::Late } else { Fate::Dropped });
+            net.down(2, if lands { Fate::Late } else { Fate::Dropped });
             let waited = stopwatch(&net);
             let error = db.commit().unwrap_err();
             assert!(
@@ -434,7 +420,7 @@ fn a_commit_given_up_on_is_unknown_and_may_still_land() {
             net.land();
             let db = open(&net).unwrap();
             let found = db.snapshot().collection("c").unwrap().get("a").unwrap();
-            assert_eq!(found.is_some(), lands, "{ctx}");
+            assert!(found.is_some(), "{ctx}");
             assert_eq!(db.seq(), if lands { 4 } else { 3 }, "{ctx}");
         }
     }
@@ -461,7 +447,7 @@ fn a_failed_upload_ends_the_writer_and_commits_nothing() {
         let net = Net::new();
         let mut db = with_collection(&net);
         put(&mut db, "a", "one");
-        net.down(1, fate);
+        net.down(2, fate);
         let waited = stopwatch(&net);
         let error = db.commit().unwrap_err();
         assert!(
@@ -475,8 +461,9 @@ fn a_failed_upload_ends_the_writer_and_commits_nothing() {
 /// A create overtaken by another one that lived its whole life: it never takes that database for its own.
 #[test]
 fn a_create_never_takes_over_a_database() {
-    // Its calls: list, two of the lease to create it and one to read it back, list, its first commit, list, the lease.
-    for n in 0..8 {
+    // Its calls: two lists, two of the lease to create it and one to read it back, list, its first commit, list, the
+    // lease, then list the log, its fence, list it again.
+    for n in 0..12 {
         let net = Net::new();
         let other = net.clone();
         net.stall(n, move || {
@@ -492,14 +479,14 @@ fn a_create_never_takes_over_a_database() {
         });
         let created = RemoteWriter::create(net.clone(), options(), remote(&net));
         let overtaken = net.keys("segments/").len() == 1;
-        assert_eq!(overtaken, n <= 5, "call {n}");
+        assert_eq!(overtaken, n <= 6, "call {n}");
         match created {
             // It was done, and the other one found its database.
-            Ok(db) => assert_eq!((n, db.seq()), (7, 1)),
-            Err(DatabaseError::DatabaseExists) => assert!(n <= 5, "call {n}"),
+            Ok(db) => assert!(n >= 10 && db.seq() == 1, "call {n}: {}", db.seq()),
+            Err(DatabaseError::DatabaseExists) => assert!(n <= 6, "call {n}"),
             // Its lease was the other one's, or had ended.
             Err(DatabaseError::Lease(_) | DatabaseError::Fenced { .. }) => {
-                assert!(n > 0, "call {n}");
+                assert!(n > 1, "call {n}");
             }
             other => panic!("call {n}: {other:?}"),
         }
@@ -513,7 +500,7 @@ fn a_create_never_takes_over_a_database() {
 #[test]
 fn a_late_create_of_the_database_is_found() {
     let net = Net::new();
-    net.down(5, Fate::Late);
+    net.down(6, Fate::Late);
     let error = RemoteWriter::create(net.clone(), options(), remote(&net)).unwrap_err();
     assert!(
         matches!(error, DatabaseError::CommitUnknown { seq: 1, .. }),
@@ -521,9 +508,9 @@ fn a_late_create_of_the_database_is_found() {
     );
     net.up();
     net.clock.advance(LEASE);
-    // After its second listing, so its own create finds the key taken.
+    // After its second listing of the manifests, so its own create finds the key taken.
     let landing = net.clone();
-    net.stall(4, move || landing.land());
+    net.stall(5, move || landing.land());
     let error = RemoteWriter::create(net.clone(), options(), remote(&net)).unwrap_err();
     assert!(matches!(error, DatabaseError::DatabaseExists), "{error:?}");
     assert_eq!(open(&net).unwrap().seq(), 2, "and the lease was released");
@@ -545,8 +532,8 @@ fn a_lease_that_ends_during_a_commit_ends_the_writer_after_it() {
     let mut db = writer(&net);
     put(&mut db, "a", "one");
     let clock = net.clock.clone();
-    net.stall(1, move || clock.advance(short));
-    net.fate(1, Fate::AnswerLost);
+    net.stall(2, move || clock.advance(short));
+    net.fate(2, Fate::AnswerLost);
     assert_eq!(db.commit().unwrap(), 3);
     let lost = |e: DatabaseError| matches!(e, DatabaseError::Lease(LeaseError::Lost { .. }));
     let calls = net.calls();
@@ -571,6 +558,17 @@ fn a_lease_that_ends_during_a_commit_ends_the_writer_after_it() {
             .is_some()
     );
 
+    // It ends while the log's object waits for its answer: what became of that is asked, and no manifest is sent.
+    let net = Net::new();
+    let mut db = writer(&net);
+    put(&mut db, "a", "one");
+    let clock = net.clock.clone();
+    net.stall(1, move || clock.advance(short));
+    net.fate(1, Fate::AnswerLost);
+    assert!(lost(db.commit().unwrap_err()));
+    assert_eq!(net.keys("wal/").len(), 2);
+    assert_eq!(net.keys("manifests/").len(), 2);
+
     // It ends while an upload waits for its answer: that is not sent again, and no manifest is.
     let net = Net::new();
     let mut db = writer(&net);
@@ -591,7 +589,7 @@ fn a_late_commit_of_the_earlier_writer_is_taken_in() {
     put(&mut first, "a", "one");
     let mut options_ = remote(&net);
     options_.commit_budget = Duration::ZERO;
-    net.down(1, Fate::Late);
+    net.down(2, Fate::Late);
     // With the default budget; it gives up after a minute.
     assert!(first.commit().is_err());
     net.up();
@@ -648,8 +646,8 @@ fn an_open_overtaken_by_a_later_writer_is_fenced() {
 fn a_lease_made_again_ends_the_writer_it_was_taken_from() {
     let net = Net::new();
     let other = net.clone();
-    // A create's calls: list, two of the lease to create it and one to read it back, list, then its first commit.
-    net.stall(5, move || {
+    // A create's calls: two lists, two of the lease to create it and one to read it back, list, then its first commit.
+    net.stall(6, move || {
         let key = Key::new(LEASE_KEY).unwrap();
         other.store.delete(&key).unwrap();
         let stolen =
@@ -681,7 +679,7 @@ fn a_create_under_a_deleted_manifests_key_is_found_out() {
     let mut first = with_collection(&net);
     put(&mut first, "a", "one");
     let other = net.clone();
-    net.stall(1, move || {
+    net.stall(2, move || {
         other.clock.advance(LEASE);
         let mut second = open(&other).unwrap();
         for id in ["b", "c"] {
@@ -701,7 +699,8 @@ fn a_create_under_a_deleted_manifests_key_is_found_out() {
     );
     let reader = reader(&net);
     assert_eq!(reader.seq(), 5);
-    assert_eq!(hits(&reader.snapshot(), "c", "one").len(), 2);
+    let found = hits(&reader.snapshot(), "c", "one");
+    assert_eq!(found.len(), 3, "the second one replayed a: {found:?}");
 }
 
 /// Another writer's manifest at the key of this one's commit: a known failure, not an unknown outcome.
@@ -712,7 +711,7 @@ fn a_commit_whose_key_is_taken_is_fenced() {
     put(&mut db, "a", "one");
     let other = net.clone();
     let base: Manifest = db.manifest().clone();
-    net.stall(1, move || {
+    net.stall(2, move || {
         let taken = base.apply(&ManifestDiff {
             fence_token: Some(2),
             ..ManifestDiff::default()

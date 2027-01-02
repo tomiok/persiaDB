@@ -1,6 +1,6 @@
 # ADR-0082: The write-ahead log on object storage
 
-- Status: accepted (owner, 2026-12-31). Not built yet (ROADMAP 12.3.4)
+- Status: accepted (owner, 2026-12-31). Built 2027-01-02 (ROADMAP 12.3.4), but for the deletion in decision 6 (12.3.8)
 - Date: 2026-12-31
 - Related: SPEC §8.2.1, §8.6, §8.7, §10.4, §11.3; ADR-0028, ADR-0081 (rules 3, 4 and 6)
 
@@ -107,6 +107,18 @@ the payload's CRC32C, under a CRC32C of its own; then the chunk, or nothing for 
 - **`n` is in the object and in its key**: an object copied under another key is corruption, and two objects of one
   writer never have equal bytes either.
 - Golden files, a property test, every bit flip and a fuzz target (`log_object`).
+
+## Left open above, and settled in the building of it
+
+- `n` starts at 0. A database made before there was a log has `wal_start` 0 and no object, and opens.
+- A log that ends before `wal_start` gets no fence and is reported as corruption: the newest object is never deleted, so
+  some of it is lost, and objects after such a fence would be below `wal_start`.
+- A create that finds log objects and no manifest is refused as an existing database.
+- "Another's object" after an unclear answer leaves the outcome unknown, not failed: the first try may have landed, and
+  its object been replayed and deleted before the key was taken.
+- An object's upload runs on a thread of its own, so that `Async` need not wait for it, and the next append joins it.
+- The records a commit holds go to the log too, as locally (§8.2.1): one more request per commit. Skipping it is
+  ROADMAP 12.3.12.
 
 ## Tests (with 12.3.4 and 12.3.5)
 

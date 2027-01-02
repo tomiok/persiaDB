@@ -34,7 +34,7 @@ use persia_engine::segment::{
 };
 use persia_engine::tombstone::SidecarError;
 use persia_engine::wal::{
-    ChunkFull, RecordError, ReplayError, WalCorruption, WalError, WalWriteError,
+    ChunkFull, LogObjectError, RecordError, ReplayError, WalCorruption, WalError, WalWriteError,
 };
 use persia_storage::container::{Error as ContainerError, ReadOnlyReason};
 use persia_storage::{Error as StorageError, ErrorKind, Key, Op};
@@ -55,6 +55,13 @@ fn schema() -> CollectionSchema {
 
 fn field_id() -> FieldId {
     schema().field("k").unwrap().id()
+}
+
+fn log_object(source: LogObjectError) -> DatabaseError {
+    DatabaseError::LogObject {
+        object: "wal/00000000000000000003.wal".into(),
+        source,
+    }
 }
 
 fn segment_id() -> SegmentId {
@@ -1215,10 +1222,23 @@ fn database_rows() -> Vec<(ErrorCode, DatabaseError)> {
             },
         ),
         (
-            Unsupported,
-            DatabaseError::NoRemoteLog {
-                durability: persia_engine::wal::Durability::Fsync,
+            Io,
+            DatabaseError::WriteUnknown {
+                object: "wal/00000000000000000003.wal".into(),
+                source: Box::new(DatabaseError::NoDatabase),
             },
+        ),
+        (
+            Corrupt,
+            log_object(LogObjectError::Corrupt { what: "magic" }),
+        ),
+        (
+            Unsupported,
+            log_object(LogObjectError::UnsupportedVersion { version: 2 }),
+        ),
+        (
+            FALLBACK,
+            log_object(LogObjectError::Invalid { what: "too long" }),
         ),
         (
             Conflict,

@@ -32,7 +32,7 @@ use persia_engine::search::request::{CursorTokenError, QueryRequestError};
 use persia_engine::search::{Interrupt, RequestError, SearchError};
 use persia_engine::segment::{ReadError, SegmentError};
 use persia_engine::tombstone::SidecarError;
-use persia_engine::wal::{RecordError, ReplayError, WalError, WalWriteError};
+use persia_engine::wal::{LogObjectError, RecordError, ReplayError, WalError, WalWriteError};
 
 use super::ErrorCode;
 use crate::internal::documents::Error as DocumentsError;
@@ -214,6 +214,17 @@ impl Classified for SidecarError {
     }
 }
 
+impl Classified for LogObjectError {
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::Corrupt { .. } => ErrorCode::Corrupt,
+            Self::UnsupportedVersion { .. } => ErrorCode::Unsupported,
+            // The writer built an object SPEC §10.4 does not allow: a bug.
+            Self::Invalid { .. } => FALLBACK,
+        }
+    }
+}
+
 impl Classified for SegmentError {
     fn code(&self) -> ErrorCode {
         match self {
@@ -356,7 +367,7 @@ impl Classified for DatabaseError {
                 // `#[non_exhaustive]`.
                 _ => FALLBACK,
             },
-            Self::NoRemoteLog { .. } => ErrorCode::Unsupported,
+            Self::LogObject { source, .. } => source.code(),
             Self::Segment(e) => e.code(),
             Self::Memtable(e) => e.code(),
             Self::BatchRejected { source, .. } => source.code(),
@@ -371,8 +382,10 @@ impl Classified for DatabaseError {
             Self::DatabaseExists | Self::CollectionExists { .. } => ErrorCode::AlreadyExists,
             Self::Evolution { source, .. } => source.code(),
             Self::Internal { .. } => FALLBACK,
-            // An unknown commit: neither "it failed" nor "try again" is true, so it does not take its cause's code.
-            Self::MergeThread(_) | Self::CommitUnknown { .. } => ErrorCode::Io,
+            // An unknown outcome: neither "it failed" nor "try again" is true, so it does not take its cause's code.
+            Self::MergeThread(_) | Self::CommitUnknown { .. } | Self::WriteUnknown { .. } => {
+                ErrorCode::Io
+            }
             // The first failure is the one the operation reports (`DatabaseError::primary`), unless a later one is
             // corruption (above).
             Self::ThenFailed { error, .. } => error.code(),

@@ -4,7 +4,8 @@
 //! manifest by `list` only, since asking for the next key can meet one a deletion freed and a late create took
 //! (ADR-0081 rule 9), and a refresh never goes to a lower `seq` or fence token.
 //!
-//! It shows **commits only**: the remote WAL is not built yet (ROADMAP 12.3.4, ADR-0082), so its memtables stay empty.
+//! It shows **commits only**: what the log holds (ADR-0082) is the writer's until a commit has it, so its memtables stay
+//! empty.
 
 use core::ops::Range;
 use std::collections::BTreeMap;
@@ -341,11 +342,16 @@ pub(in crate::db) fn manifest_key(seq: u64) -> String {
 
 /// The `seq` in `manifests/<seq:020>.mf`; `None` for any other key, and for `seq` 0, which no commit has.
 fn manifest_seq(key: &str) -> Option<u64> {
-    let digits = key.strip_prefix(MANIFESTS)?.strip_suffix(".mf")?;
+    numbered(key, MANIFESTS, ".mf").filter(|seq| *seq > 0)
+}
+
+/// The number in `<prefix><20 digits><suffix>`; `None` for any other key.
+pub(in crate::db) fn numbered(key: &str, prefix: &str, suffix: &str) -> Option<u64> {
+    let digits = key.strip_prefix(prefix)?.strip_suffix(suffix)?;
     if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    digits.parse().ok().filter(|seq| *seq > 0)
+    digits.parse().ok()
 }
 
 /// The object `error` says is not there, if that is what it says.
