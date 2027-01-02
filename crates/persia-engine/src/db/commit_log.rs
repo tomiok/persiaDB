@@ -16,6 +16,14 @@ pub trait CommitLog: WalLog + Sized {
     /// `error` as the database reports it.
     fn wal_error(error: WalWriteError<Self::Error>) -> DatabaseError;
 
+    /// Whether no earlier write failed without a call to report it. Asked first by every operation.
+    ///
+    /// # Errors
+    /// That failure, once; after it [`DatabaseError::Poisoned`].
+    fn usable(&self) -> Result<(), DatabaseError> {
+        Ok(())
+    }
+
     /// Whether the writer may still write. Asked before anything is logged or planned, so a refusal changes nothing.
     ///
     /// # Errors
@@ -25,7 +33,7 @@ pub trait CommitLog: WalLog + Sized {
     /// [`Self::check`] for an operation of `durability`.
     ///
     /// # Errors
-    /// Also a durability this log does not offer.
+    /// As [`Self::check`].
     fn check_write(&self, durability: Durability) -> Result<(), DatabaseError>;
 
     /// Whether an earlier failure of the log itself ended its writes.

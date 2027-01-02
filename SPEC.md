@@ -2905,7 +2905,7 @@ of its own, so its records follow it in the log.
 
 #### 8.2.1 WAL chunks (ADR-0028)
 The WAL is one ordered log of operations for the whole database (single writer, §8.4), stored as **chunks**: locally
-each chunk is the payload of one `WalChunk` frame (§4.4), remotely one object, after a header (`wal/<n:020>.wal`, §10.4; M12).
+each chunk is the payload of one `WalChunk` frame (§4.4), remotely one object, after a header (`wal/<n:020>.wal`, §10.4).
 Operations are in log order: chunk order, then record order within a chunk.
 ```
 0   4  magic          bytes "PWAL" (0x50 0x57 0x41 0x4C)
@@ -2930,7 +2930,8 @@ The per-record CRC is redundant inside a frame, whose own CRC covers it, but not
 
 **Writing** (group commit). The writer encodes records into an in-memory chunk and writes it out (one frame) when
 it reaches the target size (default 1 MiB; rotation) or at a sync point; a record that does not fit the 64 MiB limit
-next to the buffered ones closes the chunk first. Durability is chosen per call (default `Fsync`):
+next to the buffered ones closes the chunk first. Durability is chosen per call (default `Fsync`). What follows is for a
+local file; §10.4 ("The log") says what each level means in an object store:
 - `Buffered`: the record stays in the in-memory chunk until the next write-out. A crash loses it.
 - `Async`: before the call returns, the in-memory chunk is written to the file, not synced. It survives the process
   dying (the next read-write open syncs what it reads, §4.5.1), not the OS or the machine failing.
@@ -3352,8 +3353,8 @@ A manifest is the snapshot one commit publishes (ADR-0024): the commit's `seq`, 
 `fence_token` (§11.3), `wal_start`, and per collection its current schema and live segments, each with its current
 tombstone sidecar (§8.3). Locally it is the payload of the Manifest frame the superblock points at (§4.3), and its
 `seq`, `fence_token` and `wal_start` equal those of the slot that commits it (`wal_start` is a container offset);
-remotely it is `manifests/<seq:020>.mf` (§10.4), where `wal_start` is the `seq` of the first WAL object still needed
-(§10.4, "The log"; not built yet, M12).
+remotely it is `manifests/<seq:020>.mf` (§10.4), where `wal_start` is the `n` of the first WAL object still needed
+(§10.4, "The log").
 ```
 0   4  magic             bytes "PMNF" (0x50 0x4D 0x4E 0x46)
 4   4  version           u32 = 1
@@ -4434,7 +4435,7 @@ Remote layout:
   manifests/<seq:020>.mf        immutable, created with put_if_absent
   segments/<collection>/<segment_id>.seg
   tombstones/<collection>/<segment_id>.<ver>.tomb
-  wal/<seq:020>.wal
+  wal/<n:020>.wal               the log (see The log)
   blobs/...
   gc/<token:010>-<n:010>         what one garbage collection deletes (see Deletion)
   LEASE                          writer lease (SPEC §11.3)
@@ -4473,14 +4474,15 @@ segment or sidecar once no manifest still there names it and it is older than th
 
 A remote writer needs `strong_list`, conditional creates and a compare-and-swap. What still trusts time is listed in
 ADR-0081; commits and takeovers do not. The remote WAL is fenced by an object of its own (below), and
-replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Built: steps 1 to 4 without the log (ROADMAP 12.3), and no
+replicated mode (§10.5) has to fit step 3 (ROADMAP 12.5.1). Built: steps 1 to 4 and the log (ROADMAP 12.3), and no
 deletion.
 
 **The writer** (`RemoteWriter` in `persia-engine`, ROADMAP 12.3.2, 12.3.6) is the writer of a container with another end: it
 plans, merges and publishes the same way. Its rules beside the steps above:
 - It opens in this order: list and read the newest manifest, take the lease, list and load the newest manifest, make the
   first commit, and read `LEASE` once more. If the lease is no longer its own, something deleted it, and another writer
-  may have the same fence token: this one stops.
+  may have the same fence token: this one stops. Then it fences the log and replays it (below). A failure at any step
+  releases the lease.
 - It checks its lease before every upload and before a commit's create. The repeats of a manifest's create, and the
   listing after it, go on when the lease ends meanwhile: they ask what became of a request already sent, and the create
   is safe by itself. The writer stops after that commit.
@@ -4489,10 +4491,12 @@ plans, merges and publishes the same way. Its rules beside the steps above:
   commit did not happen: no manifest was sent. The budget is each request's own, so a commit of several can wait longer.
   Any other failure (denied, a missing bucket) ends the writer at once; of a
   manifest's create it leaves the outcome unknown, since a try before it inside the backend may have landed.
-- A create that finds a manifest once it has the lease fails: the database exists.
+- A create that finds a manifest, before or after it takes the lease, fails: the database exists. So does one that finds,
+  before it takes the lease, a log object and no manifest: what is left of a database is neither replayed into a new one
+  nor hidden by it.
+- As locally (§8.2.1), a commit puts the records still in memory in the log before its manifest, which is one request
+  more. Whatever becomes of that commit then, failed or unknown, the next open finds its documents in the log.
 - An object found under a segment's or a sidecar's key with other bytes is another writer's: this one is fenced.
-- Until the log is built a write is durable once it is committed: `Buffered` is the only durability, and the others are
-  refused before anything is applied.
 - Objects no manifest names any more stay in the store until deletion is built (ROADMAP 12.3.8).
 
 **The reader** (`RemoteDatabase` in `persia-engine`, ROADMAP 12.3.3, 12.3.7) opens what the newest manifest names through any
@@ -4503,23 +4507,59 @@ plans, merges and publishes the same way. Its rules beside the steps above:
 - When an object the manifest names is missing, the reader lists again. With a newer manifest it starts over from that
   one: a deletion overtook it. Without one the object is lost, which is corruption. This is for what an open or a refresh
   reads. A block that a later search reads and the store lacks is a failed read of that search (ROADMAP 12.3.1).
-- It shows commits only, since the remote WAL is not built yet (ROADMAP 12.3.4, ADR-0082).
+- It shows commits only: what is in the log alone is its writer's until a commit has it.
 
-**The log** (ADR-0082; not built yet, ROADMAP 12.3.4). `wal/<n:020>.wal` is one sequence, `n` rising by one, each object
-made by a conditional create with one in flight, and headed by its writer's fence token, `n` and its kind. After its
-first commit a new writer
+**The log** (ADR-0082, ROADMAP 12.3.4). `wal/<n:020>.wal` is one sequence, `n` rising by one from 0, each object
+made by a conditional create with one in flight, and headed by its writer's fence token, `n` and its kind. Other keys
+under `wal/` are passed over. After its first commit a new writer
 1. reads the token of the newest object: a higher one than its own stops it;
 2. creates a **fence object** at the next key. At a taken key it reads the token: a higher one stops it, a lower one means
    that it tries the key after;
 3. lists again, and starts over if an object is above the fence;
-4. replays from `wal_start` up to the fence, and acknowledges nothing before that is done. A missing object is never
-   skipped: a later writer deleted it, which fences this one, or the log is corrupt.
+4. replays from `wal_start` up to the fence, and acknowledges nothing before that is done. It flushes as it goes, as a
+   local replay does (§8.6), and then the log is still needed from the first object not flushed. A missing object is never
+   skipped: a later writer deleted it, which fences this one, or the log is corrupt. A later writer shows as a newer
+   manifest or as a higher token in the newest object. A log that ends before `wal_start` is corrupt too, and gets no
+   fence: what comes after that fence would never be read.
 
 A writer that meets another's object at its key is fenced. A document is acknowledged when its object is created. Fence
 objects and the newest object are never deleted; the others once they are below a committed `wal_start`, which is the `n`
-of the first object still needed. `Fsync` waits for the answer. `Async` returns once the upload has started, for which it
-can have to wait for the upload before; the write is lost if the process dies before the answer, or if the create is
-refused or its time budget ends, which the next call reports.
+of the first object still needed. A writer checks its lease once, before it sends an object. An unclear answer is asked
+about again for the time budget of a commit's create, also when the lease ends meanwhile. When the budget ends first, or
+another's object is there after an unclear answer, the outcome is unknown: the writer stops, and the next open finds out.
+An error speaks of one object: what went out in the objects before it (buffered writes, the first documents of a batch
+larger than one chunk) is durable, and the next open has it, as a crash may keep a prefix of a batch (§8.2.1).
+
+What each durability gives and costs remotely:
+
+| | The call returns | The write is lost if | Cost |
+|---|---|---|---|
+| `Fsync` | once the store has the object | never | one request for each object the call fills (a small one: one), after the one under way |
+| `Async` | once the upload has started | the process dies before the answer, or the upload fails | as `Fsync`, and the caller waits only for the upload before |
+| `Buffered` | at once, unless it fills the chunk (1 MiB), which starts an upload as `Async` does, or the memtable, which commits | the process dies before the next upload or commit is answered, or that fails | none of its own |
+
+- One upload at a time means that throughput comes from batches, not from parallel calls: a `put_batch` is one object, or
+  one for each 1 MiB (the chunk's target size, §8.2.1), and takes the buffered records before it along.
+- The failure of an `Async` upload is given to the next call, or to `close`, and the writer is poisoned from the moment it
+  failed. A `close` waits for an upload under way; a drop does not repeat it.
+- The durable mark (§9.5) passes an `Async` write when its answer comes, without a sync.
+
+**A log object** (ADR-0082; `LogObject` in `persia-engine`), little-endian:
+```
+0   4  magic        bytes "PWLO" (0x50 0x57 0x4C 0x4F)
+4   4  version      u32 = 1 (the encoding)
+8   8  fence_token  u64  (1..2^32: its writer's)
+16  8  n            u64  (the one in its key)
+24  4  kind         u32  (1 = records, 2 = fence)
+28  4  payload_crc  u32  CRC32C of every byte after the header
+32  4  crc32c       u32  over the 32 bytes before it
+36  ..  records: one chunk (§8.2.1, 1 byte to 64 MiB); fence: nothing
+```
+A reader checks the magic, then the header's checksum, which is there in every version, then the version (0 is corruption,
+above 1 is unsupported), then the fields; of a whole object also its length, before anything else, and the payload's
+checksum. The header can be read alone: an open reads only that of the newest object. An object whose `n` is not its
+key's is corruption. The chunk's records have checksums of their own, but its head (its magic, version and count) has
+none outside a frame, which is why the payload has one here.
 
 ### 10.5 Local-first replication ("replicated" mode)
 `db.replicate("s3://…")`: local file is the primary; a background replicator uploads committed segments
@@ -5794,8 +5834,8 @@ locked build, the digests, the user and the absent `HEALTHCHECK`.
   and rewrites none (its list of released versions, `RELEASED` in `xtask/src/fixtures.rs`, is held by a repo check to
   the format versions the changelog's released sections name).
 - Encodings that live inside frames or objects rather than in the container layout have their own version field and
-  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; writer leases: `crates/persia-engine/tests/fixtures/lease/v1/`, ADR-0083; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
-  checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_LEASE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
+  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; writer leases: `crates/persia-engine/tests/fixtures/lease/v1/`, ADR-0083; the objects of a remote log: `crates/persia-engine/tests/fixtures/log-object/v1/`, ADR-0082; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
+  checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_LEASE_FIXTURES=1`, `PERSIA_WRITE_LOG_OBJECT_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
   existing ones never.
 - Whole databases written by the engine's commit path, which exercise every encoding inside a container together,
   live in `crates/persia-engine/tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests

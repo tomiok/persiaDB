@@ -56,8 +56,8 @@ use persia_engine::schema::{
 use persia_engine::view::SearchView;
 use persia_engine::wal::{
     ChunkFull, DEFAULT_CHUNK_TARGET, Durability, LogHoldsChunks, MAX_CHUNK_LEN, RecordError,
-    Replay, ReplayError, WalCorruption, WalError, WalOp, WalRecord, WalWriteError, WalWriter,
-    decode_chunk, encode_chunk, replay_container,
+    Replay, ReplayError, WalCorruption, WalError, WalLog, WalMark, WalOp, WalRecord, WalWriteError,
+    WalWriter, decode_chunk, encode_chunk, replay_container,
 };
 use persia_format::block::Compression;
 use persia_format::checksum::crc32c;
@@ -1731,4 +1731,52 @@ fn durable_mark_follows_the_syncs_that_cover_each_record() {
     file.set_fault(Some(SimFault::FailAt(file.mutations() + 1)));
     assert!(wal.sync().is_err());
     assert_eq!(wal.durable_mark(), durable);
+}
+
+/// A log that is never synced, and appends a chunk only once the one before it is durable, or says nothing of it.
+#[derive(Default)]
+struct Answers<const IN_TURN: bool>(u64);
+
+impl<const IN_TURN: bool> WalLog for Answers<IN_TURN> {
+    type Error = std::convert::Infallible;
+
+    const ONE_AT_A_TIME: bool = IN_TURN;
+
+    fn append_chunk(&mut self, _: &[u8]) -> Result<u64, Self::Error> {
+        self.0 += 1;
+        Ok(self.0 - 1)
+    }
+
+    fn sync(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn end(&self) -> u64 {
+        self.0
+    }
+
+    fn holds_chunks(&self) -> bool {
+        self.0 > 0
+    }
+}
+
+/// An `Async` record is durable once the next chunk was appended, where the log promises that, and nowhere else.
+#[test]
+fn the_next_append_tells_that_the_one_before_is_durable() {
+    fn marks<const IN_TURN: bool>() -> (Vec<WalMark>, Vec<WalMark>) {
+        let mut wal = WalWriter::new(Answers::<IN_TURN>::default()).unwrap();
+        let none = wal.mark();
+        let (mut own, mut durable) = (vec![none], Vec::new());
+        for id in ["a", "b", "c"] {
+            let record = WalRecord::delete("c", id).unwrap();
+            wal.append(&record, Durability::Async).unwrap();
+            own.push(wal.mark());
+            durable.push(wal.durable_mark());
+        }
+        (own, durable)
+    }
+    let (own, durable) = marks::<true>();
+    assert_eq!(durable, own[..3]);
+    let (own, durable) = marks::<false>();
+    assert_eq!(durable, [own[0]; 3]);
 }

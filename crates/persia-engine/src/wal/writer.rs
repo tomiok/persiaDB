@@ -49,6 +49,15 @@ pub trait WalLog {
     /// Whatever the log reports.
     fn sync(&mut self) -> Result<(), Self::Error>;
 
+    /// Whether [`Self::append_chunk`] succeeds only once every chunk before the one it is given is durable.
+    const ONE_AT_A_TIME: bool = false;
+
+    /// Whether every chunk appended so far is known to be durable. A log that writes them by itself can say so before it
+    /// is asked to sync; any other says `false`.
+    fn is_synced(&self) -> bool {
+        false
+    }
+
     /// The position the next chunk would take: the end of the log.
     fn end(&self) -> u64;
 
@@ -153,6 +162,8 @@ pub struct WalWriter<L> {
     unsynced: bool,
     /// Records appended so far; records are numbered from 1.
     appended: u64,
+    /// The last record in a chunk given to the log.
+    written: u64,
     /// Records durable so far: every record numbered up to it was in a chunk the last successful sync covered.
     durable: u64,
     /// Per collection with unflushed records, the chunks holding them, oldest first. Only the last can be buffered.
@@ -183,6 +194,7 @@ impl<L: WalLog> WalWriter<L> {
             target: DEFAULT_CHUNK_TARGET,
             unsynced: false,
             appended: 0,
+            written: 0,
             durable: 0,
             held: pending
                 .into_iter()
@@ -329,9 +341,14 @@ impl<L: WalLog> WalWriter<L> {
     /// The records durable so far (SPEC §8.2.1): every record whose [`WalWriter::mark`], taken right after it was
     /// appended, is at most this one was synced, by an `Fsync` append, a [`WalWriter::sync`] or a
     /// [`WalWriter::commit_point`]. What a caller holding something until a record is durable (the blob pins of
-    /// SPEC §9.5) compares with. It only grows; a sync that fails poisons the writer and leaves it where it was.
+    /// SPEC §9.5) compares with. It only grows; a sync that fails poisons the writer and leaves it where it was. A log
+    /// that knows by itself ([`WalLog::is_synced`]) moves it without a sync.
     pub fn durable_mark(&self) -> WalMark {
-        WalMark(self.durable)
+        WalMark(if self.log.is_synced() {
+            self.written
+        } else {
+            self.durable
+        })
     }
 
     /// Records that a flush of `collection` from `mark` is in a segment (SPEC §8.2.1): its records appended before
@@ -406,6 +423,8 @@ impl<L: WalLog> WalWriter<L> {
     /// Appends the in-memory chunk to the log, if it has records.
     fn write_out(&mut self) -> Result<(), WalWriteError<L::Error>> {
         self.usable()?;
+        // What was known to be durable stays so while the next chunk is not.
+        self.durable = self.durable_mark().0;
         let Some(bytes) = self.chunk.finish() else {
             return Ok(());
         };
@@ -419,6 +438,10 @@ impl<L: WalLog> WalWriter<L> {
             }
         }
         self.chunk.clear();
+        if L::ONE_AT_A_TIME {
+            self.durable = self.written;
+        }
+        self.written = self.appended;
         self.unsynced = true;
         Ok(())
     }

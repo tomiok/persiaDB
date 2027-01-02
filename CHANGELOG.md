@@ -16,11 +16,14 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
 
 - `persia-engine`: `RemoteWriter` creates and writes a database in an object store, through any `Storage` with a strong
   listing, conditional creates and a compare-and-swap (ROADMAP 12.3.2, 12.3.6; SPEC §10.4). It commits, merges, and
-  changes schemas as `Database` does. Writes are `Buffered` only and durable once a commit returns, since the remote log
-  is not built yet; nothing is deleted from the store yet; `persia` does not open cloud URLs yet. A commit the store does
-  not answer is repeated for `RemoteOptions::commit_budget` (60 s). `DatabaseError` has five new variants for it:
-  `DatabaseExists`, `Lease`, `Fenced`, `CommitUnknown` and `NoRemoteLog`. `Database<F>` is now an alias of
+  changes schemas as `Database` does. Nothing is deleted from the store yet, and `persia` does not open cloud URLs yet.
+  A commit the store does not answer is repeated for `RemoteOptions::commit_budget` (60 s). `DatabaseError` has four new
+  variants for it: `DatabaseExists`, `Lease`, `Fenced` and `CommitUnknown`. `Database<F>` is now an alias of
   `DatabaseWriter<Container<F>>`; code that uses it does not change.
+- `persia-engine`: the write-ahead log of a database in an object store (ROADMAP 12.3.4; SPEC §10.4, ADR-0082):
+  `RemoteWriter` takes `Fsync` and `Async` writes, which go to objects of the log, one for a whole batch, and an open
+  replays what no commit has. A fence object of each open keeps an earlier writer's late writes out. `wal::LogObject` is the object's
+  encoding, and `DatabaseError` has two new variants: `WriteUnknown` and `LogObject`.
 - `persia-engine`: `lease::WriterLease`, the writer lease of a database on an object store (ROADMAP 13.1.1; SPEC §11.3,
   ADR-0083): it keeps a second writer out and gives each open a fence token of its own.
 - `persia-storage`, `persia-cloud`: a compare-and-swap, `Storage::get_versioned` and `Storage::put_if_version`, on the

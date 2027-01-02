@@ -360,3 +360,10 @@ path = "fuzz_targets/cloud_listing.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "log_object"
+path = "fuzz_targets/log_object.rs"
+test = false
+doc = false
+bench = false

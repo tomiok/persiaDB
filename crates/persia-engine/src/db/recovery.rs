@@ -32,11 +32,12 @@ use persia_format::frame::{FRAME_HEADER_LEN, FrameKind};
 use persia_format::superblock::Superblock;
 use persia_storage::container::{self, Container, ContainerFile, FrameRef, Mode};
 
+use super::commit_log::CommitLog;
 use super::objects::CommittedObjects;
 use super::read_only::{Analysis, SkippedAnalysis, skip_unregistered};
 use super::{
-    Collection, ContainerObjects, Database, DatabaseError, DatabaseOptions, LiveSegment,
-    Structural, check_analyzers, objects, open_ranged, open_source,
+    Collection, ContainerObjects, Database, DatabaseError, DatabaseOptions, DatabaseWriter,
+    LiveSegment, Structural, check_analyzers, objects, open_ranged, open_source,
 };
 use crate::manifest::{
     CollectionEntry, Layout, Location, MAX_MANIFEST_LEN, Manifest, ManifestDiff, SegmentEntry,
@@ -114,14 +115,7 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         )?;
         db.replay()?;
         db.retire_uncommitted_manifest()?;
-        // Replayed operations count as written at the open: their age is not logged (SPEC §8.2).
-        let now = db.options.clock.now();
-        for c in db.collections.values_mut() {
-            if !c.memtable.is_empty() {
-                c.first_write = Some(now);
-                c.last_write = Some(now);
-            }
-        }
+        db.replayed_now();
         Ok(db)
     }
 
@@ -163,10 +157,23 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
         }
         Ok(())
     }
+}
+
+impl<L: CommitLog> DatabaseWriter<L> {
+    /// Replayed operations count as written at the open: their age is not logged (SPEC §8.2).
+    pub(super) fn replayed_now(&mut self) {
+        let now = self.options.clock.now();
+        for c in self.collections.values_mut() {
+            if !c.memtable.is_empty() {
+                c.first_write = Some(now);
+                c.last_write = Some(now);
+            }
+        }
+    }
 
     /// Applies one replayed record (ROADMAP 6.6.5): first commits if its memtable reached the size threshold, and
     /// commits and applies it again if the memtable has no room left for it (no docid, operation or id left).
-    fn replay_record(
+    pub(super) fn replay_record(
         &mut self,
         chunk: u64,
         offset: u64,

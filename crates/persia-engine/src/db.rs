@@ -134,8 +134,8 @@ use crate::segment::{
 use crate::tombstone::{SidecarError, TombstoneSidecar};
 use crate::view::{SearchView, SegmentView};
 use crate::wal::{
-    DEFAULT_CHUNK_TARGET, Durability, RecordError, ReplayError, WalMark, WalRecord, WalWriteError,
-    WalWriter,
+    DEFAULT_CHUNK_TARGET, Durability, LogObjectError, RecordError, ReplayError, WalMark, WalRecord,
+    WalWriteError, WalWriter,
 };
 
 /// Why a database operation failed.
@@ -355,14 +355,23 @@ pub enum DatabaseError {
         /// Why.
         source: Box<DatabaseError>,
     },
-    /// A write to a database in an object store asked for more than [`Durability::Buffered`]: its log is not built yet
-    /// (SPEC §10.4), so only a commit makes a write durable. Nothing was written.
-    #[error(
-        "{durability:?} writes need the log, which a database in an object store does not have yet: write Buffered, then commit"
-    )]
-    NoRemoteLog {
-        /// What was asked for.
-        durability: Durability,
+    /// Whether the log object `object` was made is unknown, and with it whether the writes in it happened: the store did
+    /// not answer within the writer's budget ([`RemoteOptions::commit_budget`]), or another writer took over meanwhile.
+    /// The writer writes no more. The next open finds out.
+    #[error("whether the writes in {object} happened is unknown")]
+    WriteUnknown {
+        /// The object's key.
+        object: String,
+        /// Why.
+        source: Box<DatabaseError>,
+    },
+    /// An object of a remote log does not decode, or is not the one its key says (SPEC §10.4).
+    #[error("{object}")]
+    LogObject {
+        /// The object's key.
+        object: String,
+        /// What was wrong.
+        source: LogObjectError,
     },
     /// Building a segment failed: nothing was written.
     #[error(transparent)]
@@ -493,6 +502,7 @@ impl DatabaseError {
             }
             Self::Sidecar { source, .. } => source.is_corruption(),
             Self::Replay(e) => e.is_corruption(),
+            Self::LogObject { source, .. } => source.is_corruption(),
             Self::Layout(_)
             | Self::MissingObject { .. }
             | Self::Lease(LeaseError::Missing)
@@ -935,6 +945,13 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
             .expect("a Database holds its container read-write")
     }
 
+    /// The container (read-only).
+    pub fn container(&self) -> &Container<F> {
+        self.wal.log()
+    }
+}
+
+impl<L: CommitLog> DatabaseWriter<L> {
     /// The mark of the last operation logged to the WAL since this database was opened. Taken right after a
     /// [`Database::put`] or [`Database::delete`] returns `Ok`, it is that operation's: the operation is durable once
     /// [`Database::durable_mark`] reaches it.
@@ -945,18 +962,12 @@ impl<F: ContainerFile + Sync + 'static> Database<F> {
     /// The mark of the last operation known durable (SPEC §8.2.1): logged at [`Durability::Fsync`], or made durable
     /// by a later `Fsync` operation or a commit, which syncs the WAL first (SPEC §4.5 step 1). What holds something
     /// until the operation that needs it is durable compares with it, as the blob pin set does (SPEC §9.5). An
-    /// operation logged `Buffered` or `Async` stays above it until then. It never goes down.
+    /// operation logged `Buffered` or `Async` stays above it until then; of a [`RemoteWriter`], an `Async` one only until
+    /// the store has answered its upload. It never goes down.
     pub fn durable_mark(&self) -> WalMark {
         self.wal.durable_mark()
     }
 
-    /// The container (read-only).
-    pub fn container(&self) -> &Container<F> {
-        self.wal.log()
-    }
-}
-
-impl<L: CommitLog> DatabaseWriter<L> {
     /// The latest published snapshot.
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.published.load_full()
@@ -1106,7 +1117,7 @@ impl<L: CommitLog> DatabaseWriter<L> {
         if self.poisoned {
             Err(DatabaseError::Poisoned)
         } else {
-            Ok(())
+            self.wal.log().usable()
         }
     }
 
@@ -1148,6 +1159,12 @@ impl<L: CommitLog> DatabaseWriter<L> {
     ///
     /// When reaching `durability` for the writes before a rejected one also fails, the rejection is
     /// [`DatabaseError::ThenFailed`]'s [`primary`](DatabaseError::primary) and the failed sync is added to it.
+    ///
+    /// A [`RemoteWriter`] refuses every write with [`DatabaseError::Lease`] once its lease is lost. Its log fails with
+    /// [`DatabaseError::Fenced`], [`DatabaseError::WriteUnknown`], or a `Lease` found just before the upload, each of
+    /// which poisons the database. They speak of one object of the log. What went out in an object before it, `Buffered`
+    /// writes and the first documents of a large batch, is durable, and the next open has it. The failure of an earlier
+    /// `Async` write is the next call's.
     pub fn put(
         &mut self,
         collection: &str,
@@ -1180,8 +1197,8 @@ impl<L: CommitLog> DatabaseWriter<L> {
     /// As [`Database::put`]; a rejected document is [`DatabaseError::BatchRejected`], after the documents before it
     /// are made durable (and then visible). If making them durable fails too, the rejection is the
     /// [`primary`](DatabaseError::primary) of a [`DatabaseError::ThenFailed`] that adds that failure. A flush inside the
-    /// batch that is refused because the file was changed from outside (SPEC §4.5.3) ends it, and the documents before stay
-    /// as `Buffered` ones do: visible, not written.
+    /// batch that is refused because the file was changed from outside (SPEC §4.5.3), or the writer's lease was lost (SPEC
+    /// §11.3), ends it, and the documents before stay as `Buffered` ones do: visible, not written.
     pub fn put_batch(
         &mut self,
         collection: &str,
@@ -1269,9 +1286,9 @@ impl<L: CommitLog> DatabaseWriter<L> {
     /// unless the WAL failed (the database is poisoned, and nothing is durable). A failure to reach it poisons the
     /// database ([`Self::reach`]) and is added to `error`, never replaces it ([`DatabaseError::ThenFailed`]).
     fn ended(&mut self, durability: Durability, error: DatabaseError) -> DatabaseError {
-        // A flush refused because the file was changed from outside: nothing is written there (SPEC §4.5.3), so the
-        // documents before stay buffered.
-        if self.poisoned || error.is_changed_outside() {
+        // A flush refused because the file was changed from outside, or the lease lost: nothing is written there (SPEC
+        // §4.5.3, §11.3), so the documents before stay buffered.
+        if self.poisoned || error.is_changed_outside() || matches!(error, DatabaseError::Lease(_)) {
             return error;
         }
         match self.reach(durability) {
@@ -1331,7 +1348,8 @@ impl<L: CommitLog> DatabaseWriter<L> {
             }
             Err(Logged::Rejected(e)) => Err(e.into()),
             Err(Logged::Log(e)) => {
-                if matches!(e, DatabaseError::Wal(_)) {
+                // Anything but an operation that cannot be a record, which the log never saw.
+                if !matches!(e, DatabaseError::Record(_)) {
                     self.poisoned = true;
                 }
                 Err(e)
@@ -1380,8 +1398,9 @@ impl<L: CommitLog> DatabaseWriter<L> {
     /// other error poisons the database: the commit may or may not have happened, and a reopen tells.
     ///
     /// Of a [`RemoteWriter`] (SPEC §10.4) only [`DatabaseError::CommitUnknown`] leaves that open.
-    /// [`DatabaseError::Fenced`], [`DatabaseError::Lease`] and [`DatabaseError::Storage`] say that the commit did not
-    /// happen; they poison it too, but for a `Lease` found before anything was sent.
+    /// [`DatabaseError::Fenced`], [`DatabaseError::Lease`], [`DatabaseError::Storage`] and
+    /// [`DatabaseError::WriteUnknown`] say that the commit did not happen, though the writes it was to hold may be in the
+    /// log, where the next open finds them. They poison it too, but for a `Lease` found before anything was sent.
     pub fn commit(&mut self) -> Result<u64, DatabaseError> {
         self.usable()?;
         self.check_none_held()?;

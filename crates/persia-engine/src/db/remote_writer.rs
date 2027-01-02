@@ -9,10 +9,13 @@
 //! Giving up on a commit leaves its outcome unknown: the create can still land. So the writer then stops and deletes
 //! nothing.
 //!
-//! The log of ADR-0082 is not built yet (ROADMAP 12.3.4): a write is durable once it is committed, and not before.
+//! Between commits a write is durable once its object is in the log ([`log`]), which a fence object of each new writer
+//! keeps apart from the writes of earlier ones.
+
+mod log;
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,7 +34,8 @@ use super::{
 use crate::lease::{LeaseError, LeaseOptions, WriterLease};
 use crate::segment::BlockCache;
 use crate::tombstone::{SidecarError, TombstoneSidecar};
-use crate::wal::{Durability, WalLog, WalWriteError, WalWriter};
+use crate::wal::{Durability, WalWriteError, WalWriter};
+use log::Upload;
 
 /// Between two tries of a request the store did not answer. The backend waited between its own tries already.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -41,9 +45,9 @@ const PAUSE: Duration = Duration::from_secs(1);
 pub struct RemoteOptions {
     /// The writer lease. Its clock also measures `commit_budget`.
     pub lease: LeaseOptions,
-    /// For how long a create the store does not answer is repeated before the writer gives up and stops: 60 s by
-    /// default, and [`Self::MAX_COMMIT_BUDGET`] at most, which a longer one counts as. The last try may begin just
-    /// before its end, and then takes as long as the store's own timeouts let it.
+    /// For how long a create the store does not answer, a commit's or the log's, is repeated before the writer gives up
+    /// and stops: 60 s by default, and [`Self::MAX_COMMIT_BUDGET`] at most, which a longer one counts as. The last try
+    /// may begin just before its end, and then takes as long as the store's own timeouts let it.
     pub commit_budget: Duration,
 }
 
@@ -63,17 +67,28 @@ impl Default for RemoteOptions {
 
 /// The single writer of a database in an object store (see [`RemoteWriter::open`]).
 ///
-/// It works as [`Database`](super::Database) does, with one difference: writes are [`Durability::Buffered`] only, and
-/// durable once a commit returns. Nothing is ever deleted from the store yet (ROADMAP 12.3.8).
+/// It works as [`Database`](super::Database) does. Nothing is ever deleted from the store yet (ROADMAP 12.3.8). What a
+/// write's [`Durability`] gives, and costs (SPEC §10.4):
+///
+/// - `Fsync`: the call returns once the store has the write's log object. That is one request per call, so write in
+///   batches ([`put_batch`](DatabaseWriter::put_batch)), which share one.
+/// - `Async`: the call returns once that upload has started. It waits for the upload before it, if that one is still
+///   under way: one is, at a time. The write is lost if the process dies before the answer, or if the upload fails,
+///   which the next call reports. [`durable_mark`](DatabaseWriter::durable_mark) tells when it has arrived.
+/// - `Buffered`: the write is in memory until the next upload or commit.
+///
+/// A write that fails with [`DatabaseError::WriteUnknown`] may be in the log all the same, and so may those that a
+/// failed commit was to hold: the next open finds them there.
 ///
 /// ```
 /// use std::sync::Arc;
 ///
 /// use persia_engine::db::{
-///     DatabaseOptions, ReadOnlyOptions, RemoteDatabase, RemoteOptions, RemoteWriter,
+///     DatabaseOptions, ReadOnlyOptions, RemoteDatabase, RemoteOptions, RemoteWriter, Snapshot,
 /// };
 /// use persia_engine::document::Document;
 /// use persia_engine::schema::SchemaBuilder;
+/// use persia_engine::segment::ReadError;
 /// use persia_engine::wal::Durability;
 /// use persia_storage::memory::MemoryStorage;
 ///
@@ -81,32 +96,70 @@ impl Default for RemoteOptions {
 /// let (options, remote) = (DatabaseOptions::default(), RemoteOptions::default());
 /// let mut db = RemoteWriter::create(store.clone(), options, remote)?;
 /// db.create_collection(SchemaBuilder::new("notes").build()?)?;
-/// db.put("notes", &Document::new("a"), Durability::Buffered)?;
-/// db.commit()?; // durable from here on
-///
-/// let reader = RemoteDatabase::open(store, &ReadOnlyOptions::new())?;
-/// assert_eq!(reader.seq(), db.seq());
+/// db.put("notes", &Document::new("a"), Durability::Fsync)?; // durable from here on
 /// db.close()?;
+///
+/// // The next writer replays the log. Readers see commits only.
+/// let options = DatabaseOptions::default();
+/// let mut db = RemoteWriter::open(store.clone(), options, RemoteOptions::default())?;
+/// let reader = RemoteDatabase::open(store, &ReadOnlyOptions::new())?;
+/// let found = |snapshot: &Snapshot| Ok::<_, ReadError>(
+///     snapshot.collection("notes").map(|c| c.get("a")).transpose()?.flatten().is_some()
+/// );
+/// assert!(found(&db.snapshot())? && !found(&reader.snapshot())?);
+/// db.commit()?;
+/// reader.refresh()?;
+/// assert!(found(&reader.snapshot())?);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub type RemoteWriter = DatabaseWriter<RemoteLog>;
 
-/// Where a [`RemoteWriter`]'s commits go: the store, under this writer's lease.
+/// Where a [`RemoteWriter`]'s log and commits go: the store, under this writer's lease.
 #[derive(Debug)]
 pub struct RemoteLog {
     objects: RemoteObjects,
     lease: WriterLease,
-    clock: SharedClock,
-    budget: Duration,
+    patience: Patience,
     /// How many sidecar versions this writer gave out.
     sidecars: u64,
+    /// The `n` of the next log object.
+    next: u64,
+    /// The log object sent last, until it is known to have arrived.
+    upload: Option<Upload>,
 }
 
-struct SharedClock(Arc<dyn Clock>);
+/// For how long a request the store does not answer is repeated.
+#[derive(Clone)]
+struct Patience {
+    clock: Arc<dyn Clock>,
+    budget: Duration,
+}
 
-impl std::fmt::Debug for SharedClock {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Clock")
+impl fmt::Debug for Patience {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Patience").field(&self.budget).finish()
+    }
+}
+
+impl Patience {
+    /// Asks until the store answers, for as long as the budget lasts.
+    fn until_answered<T>(
+        &self,
+        mut ask: impl FnMut() -> Result<T, DatabaseError>,
+    ) -> Result<T, DatabaseError> {
+        let end = self.clock.monotonic().saturating_add(self.budget);
+        loop {
+            let error = match ask() {
+                Ok(answer) => return Ok(answer),
+                Err(error) => error,
+            };
+            let left = end.saturating_sub(self.clock.monotonic());
+            if left.is_zero() || !may_pass(&error) {
+                return Err(error);
+            }
+            tracing::warn!(error = %error, "the store did not answer; asking again");
+            self.clock.sleep(PAUSE.min(left));
+        }
     }
 }
 
@@ -122,9 +175,9 @@ impl RemoteWriter {
     /// Creates a database in `storage`, whose keys are those of SPEC §10.4, and commits its first, empty manifest.
     ///
     /// # Errors
-    /// [`DatabaseError::DatabaseExists`] if it holds a manifest, also one that another writer made meanwhile; otherwise
-    /// as [`RemoteWriter::open`]. After any error the store may hold the new, empty database: a create that is tried
-    /// again then gives `DatabaseExists`, and an open works.
+    /// [`DatabaseError::DatabaseExists`] if it holds a manifest, also one that another writer made meanwhile, or the log
+    /// of a database whose manifests are gone; otherwise as [`RemoteWriter::open`]. After any other error the store may
+    /// hold the new, empty database: a create that is tried again then gives `DatabaseExists`, and an open works.
     pub fn create(
         storage: Arc<dyn Storage>,
         options: DatabaseOptions,
@@ -135,7 +188,8 @@ impl RemoteWriter {
 
     /// Opens the database in `storage` as its one writer: takes the lease, loads the newest manifest and commits it
     /// again under its own fence token, before anything else is written (SPEC §10.4 step 3). From then on no commit of
-    /// an earlier writer can become part of the history.
+    /// an earlier writer can become part of the history. Then it puts a fence object in the log and replays what is
+    /// before it.
     ///
     /// It fails at once while another writer holds the lease. After a crash that lasts until the lease ends (30 s by
     /// default).
@@ -143,7 +197,8 @@ impl RemoteWriter {
     /// # Errors
     /// [`DatabaseError::NoDatabase`] without a manifest; [`DatabaseError::Lease`] of [`LeaseError::Held`], or of
     /// [`LeaseError::Unsupported`] on a store that can have no writer; [`DatabaseError::Fenced`] if another writer
-    /// took over meanwhile; [`DatabaseError::CommitUnknown`]; or as
+    /// took over meanwhile; [`DatabaseError::CommitUnknown`]; a corruption of the log, which [`DatabaseError::LogObject`]
+    /// and [`DatabaseError::Replay`] name, or a [`DatabaseError::MissingObject`] of it; or as
     /// [`RemoteDatabase::open`](super::RemoteDatabase::open).
     pub fn open(
         storage: Arc<dyn Storage>,
@@ -175,31 +230,38 @@ impl RemoteWriter {
         match &newest {
             None if !create => return Err(DatabaseError::NoDatabase),
             Some(_) if create => return Err(DatabaseError::DatabaseExists),
+            // Its records are of a database that lost its manifests: a new one would replay them, or hide them.
+            None if !objects.logged()?.is_empty() => return Err(DatabaseError::DatabaseExists),
             _ => {}
         }
         let newest_token = newest.map_or(0, |manifest| manifest.fence_token());
-        let clock = SharedClock(Arc::clone(&remote.lease.clock));
-        let log = RemoteLog {
+        let patience = Patience {
+            clock: Arc::clone(&remote.lease.clock),
+            budget: remote.commit_budget.min(RemoteOptions::MAX_COMMIT_BUDGET),
+        };
+        let mut log = RemoteLog {
             objects,
             lease: WriterLease::take(storage, newest_token, remote.lease)?,
-            clock,
-            budget: remote.commit_budget.min(RemoteOptions::MAX_COMMIT_BUDGET),
+            patience,
             sidecars: 0,
+            next: 0,
+            upload: None,
         };
-        match log.take_over(&options, &cache, create) {
-            Ok((manifest, collections)) => {
-                let wal = WalWriter::resume(log, BTreeMap::new())
-                    .with_chunk_target(options.wal_chunk_target);
-                Ok(Self::assemble(wal, manifest, collections, options, cache))
-            }
-            Err(error) => {
-                // So the next open need not wait. What this one sent can still land: that open's first commit is
-                // there for it.
-                if let Err(later) = log.lease.release() {
-                    tracing::warn!(error = %later, "the writer lease was not released");
-                }
-                Err(error)
-            }
+        let taken = log.take_over(&options, &cache, create);
+        let fenced = taken.and_then(|(manifest, collections)| {
+            let logged = log.fence(&manifest)?;
+            Ok((manifest, collections, logged))
+        });
+        let (manifest, collections, logged) = match fenced {
+            Ok(fenced) => fenced,
+            Err(error) => return Err(log.give_up(error)),
+        };
+        let wal =
+            WalWriter::resume(log, BTreeMap::new()).with_chunk_target(options.wal_chunk_target);
+        let mut db = Self::assemble(wal, manifest, collections, options, cache);
+        match db.replay_log(&logged) {
+            Ok(()) => Ok(db),
+            Err(error) => Err(db.wal.into_log().give_up(error)),
         }
     }
 
@@ -208,20 +270,35 @@ impl RemoteWriter {
         self.wal.log().lease.fence_token()
     }
 
-    /// Stops this writer and releases its lease, so the next one opens at once. What was not committed is lost. A drop
-    /// without it leaves the lease to run out, as a crash does.
+    /// Stops this writer and releases its lease, so the next one opens at once. It waits for an `Async` write still on
+    /// its way. `Buffered` writes that neither a commit nor an upload took along are lost. A drop without it leaves the
+    /// lease to run out, as a crash does, and asks the store no more about such an upload.
     ///
     /// # Errors
-    /// [`DatabaseError::Lease`]: nothing committed is lost, but the next writer may have to wait for the lease to end.
+    /// The failure of an `Async` write that no call reported yet. [`DatabaseError::Lease`]: nothing durable is lost, but
+    /// the next writer may have to wait for the lease to end.
     pub fn close(self) -> Result<(), DatabaseError> {
         let Self { merges, wal, .. } = self;
         // Joins its workers, which read from the store.
         drop(merges);
-        Ok(wal.into_log().lease.release()?)
+        let mut log = wal.into_log();
+        match log.finish() {
+            Ok(()) => Ok(log.lease.release()?),
+            Err(error) => Err(log.give_up(error)),
+        }
     }
 }
 
 impl RemoteLog {
+    /// Ends an open or a close that failed with `error`. It releases the lease, so the next open need not wait. What this
+    /// one sent can still land: that open's first commit and its fence are there for it.
+    fn give_up(self, error: DatabaseError) -> DatabaseError {
+        if let Err(later) = self.lease.release() {
+            tracing::warn!(error = %later, "the writer lease was not released");
+        }
+        error
+    }
+
     /// The first commit of a writer (SPEC §10.4 step 3): the newest state again, under this writer's token. Gives the
     /// manifest it committed and the collections it names.
     fn take_over(
@@ -266,7 +343,7 @@ impl RemoteLog {
             })?;
             match self.publish(&next, &next.encode()?.into())? {
                 Published::Newest => {
-                    self.until_answered(|| Ok(self.lease.confirm()?))?;
+                    self.patience.until_answered(|| Ok(self.lease.confirm()?))?;
                     return Ok((next, collections));
                 }
                 // The late commit of an earlier writer, which is valid: go on from it. A later writer's has a higher
@@ -276,39 +353,12 @@ impl RemoteLog {
         }
     }
 
-    /// Asks until the store answers, for as long as the budget lasts.
-    fn until_answered<T>(
-        &self,
-        mut ask: impl FnMut() -> Result<T, DatabaseError>,
-    ) -> Result<T, DatabaseError> {
-        let end = self.clock.0.monotonic().saturating_add(self.budget);
-        loop {
-            let error = match ask() {
-                Ok(answer) => return Ok(answer),
-                Err(error) => error,
-            };
-            let left = end.saturating_sub(self.clock.0.monotonic());
-            if left.is_zero() || !may_pass(&error) {
-                return Err(error);
-            }
-            tracing::warn!(error = %error, "the store did not answer; asking again");
-            self.clock.0.sleep(PAUSE.min(left));
-        }
-    }
-
-    /// One try of the conditional create of `key`. `false`: it holds other bytes. When an earlier try, whose answer was
-    /// lost, made it, the store says `Created` (the contract of [`Storage::put_if_absent`]). No two writers' objects are
-    /// equal: a manifest and a sidecar's version hold the fence token, and a segment's id is random.
-    fn try_create(&self, key: &Key, bytes: &Bytes) -> Result<bool, DatabaseError> {
-        Ok(self.objects.0.put_if_absent(key, bytes.clone())? == PutOutcome::Created)
-    }
-
     /// Creates the object of a commit that is not its manifest. No manifest names it yet, so giving up is harmless.
     fn upload(&self, key: String, bytes: &Bytes) -> Result<Location, DatabaseError> {
         let key = Key::new(key).map_err(StorageError::from)?;
-        let made = self.until_answered(|| {
+        let made = self.patience.until_answered(|| {
             self.lease.check()?;
-            self.try_create(&key, bytes)
+            try_create(&*self.objects.0, &key, bytes)
         })?;
         if made {
             Ok(Location::Object)
@@ -331,12 +381,14 @@ impl RemoteLog {
         // already sent, and no other writer is harmed by them (ADR-0081).
         self.lease.check()?;
         if !self
-            .until_answered(|| self.try_create(&key, bytes))
+            .patience
+            .until_answered(|| try_create(&*self.objects.0, &key, bytes))
             .map_err(unknown)?
         {
             return Ok(Published::Taken);
         }
         let newest = self
+            .patience
             .until_answered(|| self.objects.newest())
             .map_err(unknown)?;
         match newest {
@@ -349,6 +401,13 @@ impl RemoteLog {
             })),
         }
     }
+}
+
+/// One try of the conditional create of `key`. `false`: it holds other bytes. When an earlier try, whose answer was
+/// lost, made it, the store says `Created` (the contract of [`Storage::put_if_absent`]). No two writers' objects are
+/// equal: a manifest, a log object and a sidecar's version hold the fence token, and a segment's id is random.
+fn try_create(storage: &dyn Storage, key: &Key, bytes: &Bytes) -> Result<bool, DatabaseError> {
+    Ok(storage.put_if_absent(key, bytes.clone())? == PutOutcome::Created)
 }
 
 fn fenced(seq: u64) -> DatabaseError {
@@ -367,35 +426,18 @@ fn may_pass(error: &DatabaseError) -> bool {
     error.kind() == ErrorKind::Transient
 }
 
-/// There is no log yet (ROADMAP 12.3.4): records stay in the memtables until a commit holds them, and
-/// `check_write` refuses every write that asks for more.
-impl WalLog for RemoteLog {
-    type Error = Infallible;
-
-    fn append_chunk(&mut self, _: &[u8]) -> Result<u64, Infallible> {
-        Ok(0)
-    }
-
-    fn sync(&mut self) -> Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn end(&self) -> u64 {
-        0
-    }
-
-    fn holds_chunks(&self) -> bool {
-        false
-    }
-}
-
 impl CommitLog for RemoteLog {
-    fn wal_error(error: WalWriteError<Infallible>) -> DatabaseError {
-        DatabaseError::Wal(match error {
-            WalWriteError::Log(never) => match never {},
-            WalWriteError::Poisoned => WalWriteError::Poisoned,
-            WalWriteError::ChunkFull(full) => WalWriteError::ChunkFull(full),
-        })
+    fn wal_error(error: WalWriteError<DatabaseError>) -> DatabaseError {
+        match error {
+            WalWriteError::Log(error) => error,
+            WalWriteError::Poisoned => DatabaseError::Poisoned,
+            WalWriteError::ChunkFull(full) => DatabaseError::Wal(full.into()),
+        }
+    }
+
+    /// No log object failed after the call that sent it returned.
+    fn usable(&self) -> Result<(), DatabaseError> {
+        self.failure().map_or(Ok(()), Err)
     }
 
     /// The lease is held.
@@ -403,17 +445,12 @@ impl CommitLog for RemoteLog {
         Ok(self.lease.check()?)
     }
 
-    fn check_write(&self, durability: Durability) -> Result<(), DatabaseError> {
-        self.check()?;
-        if durability == Durability::Buffered {
-            Ok(())
-        } else {
-            Err(DatabaseError::NoRemoteLog { durability })
-        }
+    fn check_write(&self, _: Durability) -> Result<(), DatabaseError> {
+        self.check()
     }
 
     fn is_poisoned(&self) -> bool {
-        false
+        self.has_failed()
     }
 
     fn write_segment(

@@ -157,6 +157,24 @@ fn rows() -> Vec<Row> {
             Error::wrap,
         ),
         row(
+            "DatabaseError::WriteUnknown",
+            || DatabaseError::WriteUnknown {
+                object: "wal/00000000000000000003.wal".into(),
+                source: Box::new(DatabaseError::Fenced {
+                    object: "wal/00000000000000000003.wal".into(),
+                }),
+            },
+            Error::wrap,
+        ),
+        row(
+            "DatabaseError::LogObject",
+            || DatabaseError::LogObject {
+                object: "wal/00000000000000000003.wal".into(),
+                source: LogObjectError::Corrupt { what: "its length" },
+            },
+            Error::wrap,
+        ),
+        row(
             "lease::LeaseError::Thread",
             || LeaseError::Thread(os("no threads left")),
             |e| Error::wrap(DatabaseError::Lease(e)),
@@ -271,8 +289,8 @@ fn each_variant_leaves_its_cause_to_source_and_the_message_holds_it() {
     let rows = rows();
     assert_eq!(
         rows.len(),
-        25,
-        "the variants of ROADMAP 10.5.58 but one, and the two of a remote writer"
+        27,
+        "the variants of ROADMAP 10.5.58 but one, and the four of a remote writer"
     );
     for Row {
         name,

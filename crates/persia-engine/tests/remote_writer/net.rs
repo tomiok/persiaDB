@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
+use persia_engine::manifest::Manifest;
+use persia_engine::wal::{LogHeader, LogKind};
 use persia_format::ByteSource;
 use persia_storage::memory::MemoryStorage;
 use persia_storage::retry::ManualClock;
@@ -26,6 +28,8 @@ pub enum Fate {
     Denied,
     /// It fails in a way that is not worth repeating, as with a missing bucket.
     Broken,
+    /// The store's own code panics.
+    Panics,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -40,6 +44,8 @@ struct State {
     /// Runs before the call of this number is sent, as if its writer had stalled there.
     hook: Option<(u64, Hook)>,
     late: Vec<Late>,
+    /// Each object of the log that ever was in the store.
+    logged: Vec<(Key, Bytes)>,
     log: Vec<(Op, String)>,
     no_strong_list: bool,
 }
@@ -117,11 +123,46 @@ impl Net {
     pub fn land(&self) {
         for (key, bytes, version) in self.with(|s| std::mem::take(&mut s.late)) {
             match version {
-                None => drop(self.store.put_if_absent(&key, bytes).unwrap()),
+                None => drop(self.create(&key, bytes).unwrap()),
                 Some(version) => match self.store.put_if_version(&key, bytes, &version) {
                     Ok(_) | Err(Error::Conflict { .. }) => {}
                     Err(e) => panic!("{e:?}"),
                 },
+            }
+        }
+    }
+
+    fn create(&self, key: &Key, bytes: Bytes) -> Result<PutOutcome> {
+        let made = self.store.put_if_absent(key, bytes.clone())?;
+        if made == PutOutcome::Created && key.as_str().starts_with("wal/") {
+            self.with(|s| s.logged.push((key.clone(), bytes)));
+        }
+        Ok(made)
+    }
+
+    /// Whether an object of the log that holds `word` was ever in the store, or is still on its way.
+    pub fn may_be_logged(&self, word: &str) -> bool {
+        let holds = |bytes: &Bytes| bytes.windows(word.len()).any(|w| w == word.as_bytes());
+        self.with(|s| {
+            let late = s.late.iter().map(|(key, bytes, _)| (key, bytes));
+            let mut all = s.logged.iter().map(|(key, bytes)| (key, bytes)).chain(late);
+            all.any(|(key, bytes)| key.as_str().starts_with("wal/") && holds(bytes))
+        })
+    }
+
+    /// Deletes what the newest commit no longer needs of the log, as ADR-0082 lets a writer do: no fence, and not the
+    /// newest object. ROADMAP 12.3.8 is to do it.
+    pub fn sweep(&self) {
+        let newest = self.keys("manifests/").pop().unwrap();
+        let bytes = self.store.get(&Key::new(newest).unwrap()).unwrap();
+        let wal_start = Manifest::decode(&bytes).unwrap().wal_start();
+        let mut keys = self.keys("wal/");
+        keys.pop();
+        for key in keys {
+            let key = Key::new(key).unwrap();
+            let header = LogHeader::decode(&self.store.get(&key).unwrap()).unwrap();
+            if header.n() < wal_start && header.kind() == LogKind::Records {
+                self.store.delete(&key).unwrap();
             }
         }
     }
@@ -167,6 +208,7 @@ impl Net {
         };
         match fate {
             None => send(),
+            Some(Fate::Panics) => panic!("the store's own bug"),
             Some(Fate::Dropped) => Err(unanswered()),
             Some(Fate::AnswerLost) => {
                 let _ = send();
@@ -210,7 +252,7 @@ impl Storage for Net {
     fn put_if_absent(&self, key: &Key, data: Bytes) -> Result<PutOutcome> {
         let late = (key.clone(), data.clone(), None);
         self.call(Op::PutIfAbsent, key.as_str(), Some(late), || {
-            self.store.put_if_absent(key, data)
+            self.create(key, data)
         })
     }
 

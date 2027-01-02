@@ -3149,6 +3149,83 @@ fn any_diff() -> impl Strategy<Value = ManifestDiff> {
         })
 }
 
+/// What `apply` accepts of `d` is a manifest `decode` accepts, that `diff` recovers, and that keeps every surviving
+/// segment's contents, collection and deletions. The base never changes.
+fn check_transition(base: &Manifest, d: &ManifestDiff) -> Result<(), TestCaseError> {
+    let before = base.clone();
+    let got = base.apply(d);
+    prop_assert_eq!(base, &before);
+    let Ok(next) = got else { return Ok(()) };
+    prop_assert_eq!(next.seq(), base.seq() + 1);
+    prop_assert!(next.fence_token() >= base.fence_token());
+    prop_assert!(next.wal_start() >= base.wal_start());
+    prop_assert_eq!(&Manifest::decode(&next.encode().unwrap()).unwrap(), &next);
+    let recovered = base.diff(&next).unwrap();
+    prop_assert_eq!(&base.apply(&recovered).unwrap(), &next);
+    for c in next.collections() {
+        for s in c.segments() {
+            let old = base
+                .collections()
+                .find_map(|o| o.segment(s.id).map(|e| (o.name(), e)));
+            if let Some((collection, o)) = old {
+                prop_assert_eq!(collection, c.name());
+                prop_assert_eq!(
+                    (o.doc_count, o.size, o.location),
+                    (s.doc_count, s.size, s.location)
+                );
+                if let Some(t) = o.tombstones {
+                    let n = s.tombstones.unwrap();
+                    prop_assert!(n.version >= t.version && n.deleted >= t.deleted);
+                }
+            } else {
+                // In a container a first sidecar is version 1; in an object store it holds its writer's fence
+                // token (SPEC §8.7.2).
+                let first = s.tombstones.map_or(1, |t| t.version);
+                let valid = match s.location {
+                    Location::Frame { .. } => first == 1,
+                    Location::Object => first >= 1,
+                };
+                prop_assert!(valid, "{:?}", s);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The nightly's input of 2027-01-02: a new segment whose first sidecar has version 2, which an object may have and a
+/// frame may not.
+#[test]
+fn a_first_sidecar_above_version_1_is_for_objects_only() {
+    let object = Location::Object;
+    let frame = Location::Frame {
+        offset: 12_288,
+        len: 64,
+    };
+    for (location, version, accepted) in [
+        (object, 1, true),
+        (object, 2, true),
+        (frame, 1, true),
+        (frame, 2, false),
+    ] {
+        let segment = SegmentEntry {
+            location,
+            size: 1,
+            ..with_tombstones(1, 1 << 31, version, 1)
+        };
+        let d = create(
+            "alpha",
+            SchemaBuilder::new("alpha")
+                .field("body", text())
+                .build()
+                .unwrap(),
+            vec![segment],
+        );
+        let base = Manifest::empty();
+        assert_eq!(base.apply(&d).is_ok(), accepted, "{location:?} {version}");
+        check_transition(&base, &d).unwrap();
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: std::env::var("PROPTEST_CASES").ok().and_then(|c| c.parse().ok()).unwrap_or(64),
@@ -3189,40 +3266,13 @@ proptest! {
         }
     }
 
-    /// Any diff, valid or not: the base never changes, and what `apply` accepts is a manifest `decode` accepts,
-    /// that `diff` recovers, and that keeps every surviving segment's contents, collection and deletions.
+    /// [`check_transition`] of any diff, valid or not.
     #[test]
     fn apply_accepts_only_valid_transitions(
         ops in prop::collection::vec(op(), 0..10),
         d in any_diff(),
     ) {
-        let base = manifests(&ops).pop().unwrap();
-        let before = base.clone();
-        let got = base.apply(&d);
-        prop_assert_eq!(&base, &before);
-        let Ok(next) = got else { return Ok(()) };
-        prop_assert_eq!(next.seq(), base.seq() + 1);
-        prop_assert!(next.fence_token() >= base.fence_token());
-        prop_assert!(next.wal_start() >= base.wal_start());
-        prop_assert_eq!(&Manifest::decode(&next.encode().unwrap()).unwrap(), &next);
-        let recovered = base.diff(&next).unwrap();
-        prop_assert_eq!(&base.apply(&recovered).unwrap(), &next);
-        for c in next.collections() {
-            for s in c.segments() {
-                let old = base.collections().find_map(|o| o.segment(s.id).map(|e| (o.name(), e)));
-                match old {
-                    Some((collection, o)) => {
-                        prop_assert_eq!(collection, c.name());
-                        prop_assert_eq!((o.doc_count, o.size, o.location), (s.doc_count, s.size, s.location));
-                        if let Some(t) = o.tombstones {
-                            let n = s.tombstones.unwrap();
-                            prop_assert!(n.version >= t.version && n.deleted >= t.deleted);
-                        }
-                    }
-                    None => prop_assert!(s.tombstones.is_none_or(|t| t.version == 1)),
-                }
-            }
-        }
+        check_transition(&manifests(&ops).pop().unwrap(), &d)?;
     }
 
     /// `diff` between any two manifests of a chain, if it exists, is a single commit leading from one to the other.

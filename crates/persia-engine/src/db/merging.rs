@@ -403,7 +403,8 @@ impl<L: CommitLog> DatabaseWriter<L> {
             Err(error) => {
                 // A failed read of an input's bytes (a segment read by ranges, ADR-0073) need not be about the inputs:
                 // a later plan may pick them again, up to MAX_IO_FAILURES times each. Anything else (a caller error
-                // reported as I/O included) would fail the same way at every step.
+                // reported as I/O included, and an object store's error that it says is not worth repeating) would
+                // fail the same way at every step.
                 let transient = match &error {
                     MergeError::Read {
                         source: ReadError::Io { kind, .. },
@@ -412,7 +413,7 @@ impl<L: CommitLog> DatabaseWriter<L> {
                     MergeError::Read {
                         source: ReadError::Store { kind, .. },
                         ..
-                    } => matches!(kind, ErrorKind::Transient | ErrorKind::Io),
+                    } => *kind == ErrorKind::Transient,
                     _ => false,
                 };
                 let mut give_up = !transient;
