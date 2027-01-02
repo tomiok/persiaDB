@@ -143,8 +143,8 @@ fn a_log_is_written_replayed_and_fenced() {
         db.create_collection(schema.clone()).unwrap();
         db.put("c", &doc("a", "one"), Durability::Fsync).unwrap();
         assert_eq!(db.durable_mark(), db.wal_mark(), "{name}");
-        // A document over the chunk target (1 MiB) closes its object, so this batch makes two, the second sent while the
-        // first may still be on its way.
+        // A document over the chunk target (1 MiB) closes its object, so this batch makes two, the second sent once
+        // the first is answered.
         let long = "word ".repeat(300_000);
         db.put_batch("c", &[doc("b", &long), doc("c", "one")], Durability::Async)
             .unwrap();

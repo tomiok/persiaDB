@@ -2930,8 +2930,8 @@ The per-record CRC is redundant inside a frame, whose own CRC covers it, but not
 
 **Writing** (group commit). The writer encodes records into an in-memory chunk and writes it out (one frame) when
 it reaches the target size (default 1 MiB; rotation) or at a sync point; a record that does not fit the 64 MiB limit
-next to the buffered ones closes the chunk first. Durability is chosen per call (default `Fsync`). Locally, and in an
-object store as §10.4 ("The log") says:
+next to the buffered ones closes the chunk first. Durability is chosen per call (default `Fsync`). What follows is for a
+local file; §10.4 ("The log") says what each level means in an object store:
 - `Buffered`: the record stays in the in-memory chunk until the next write-out. A crash loses it.
 - `Async`: before the call returns, the in-memory chunk is written to the file, not synced. It survives the process
   dying (the next read-write open syncs what it reads, §4.5.1), not the OS or the machine failing.
@@ -4495,7 +4495,7 @@ plans, merges and publishes the same way. Its rules beside the steps above:
   before it takes the lease, a log object and no manifest: what is left of a database is neither replayed into a new one
   nor hidden by it.
 - As locally (§8.2.1), a commit puts the records still in memory in the log before its manifest, which is one request
-  more. A commit that fails after that did not happen, and the next open still finds its documents in the log.
+  more. Whatever becomes of that commit then, failed or unknown, the next open finds its documents in the log.
 - An object found under a segment's or a sidecar's key with other bytes is another writer's: this one is fenced.
 - Objects no manifest names any more stay in the store until deletion is built (ROADMAP 12.3.8).
 
@@ -4534,7 +4534,7 @@ What each durability gives and costs remotely:
 
 | | The call returns | The write is lost if | Cost |
 |---|---|---|---|
-| `Fsync` | once the store has the object | never | one request per call, or two when one was under way |
+| `Fsync` | once the store has the object | never | one request for each object the call fills (a small one: one), after the one under way |
 | `Async` | once the upload has started | the process dies before the answer, or the upload fails | as `Fsync`, and the caller waits only for the upload before |
 | `Buffered` | at once, unless it fills the chunk (1 MiB), which starts an upload as `Async` does, or the memtable, which commits | the process dies before the next upload or commit is answered, or that fails | none of its own |
 

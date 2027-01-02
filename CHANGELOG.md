@@ -21,8 +21,8 @@ says how a release closes it, and `cargo test -p xtask` checks the shape. What a
   variants for it: `DatabaseExists`, `Lease`, `Fenced` and `CommitUnknown`. `Database<F>` is now an alias of
   `DatabaseWriter<Container<F>>`; code that uses it does not change.
 - `persia-engine`: the write-ahead log of a database in an object store (ROADMAP 12.3.4; SPEC §10.4, ADR-0082):
-  `RemoteWriter` takes `Fsync` and `Async` writes, each of which is an object of the log, and an open replays what no
-  commit has. A fence object of each open keeps an earlier writer's late writes out. `wal::LogObject` is the object's
+  `RemoteWriter` takes `Fsync` and `Async` writes, which go to objects of the log, one for a whole batch, and an open
+  replays what no commit has. A fence object of each open keeps an earlier writer's late writes out. `wal::LogObject` is the object's
   encoding, and `DatabaseError` has two new variants: `WriteUnknown` and `LogObject`.
 - `persia-engine`: `lease::WriterLease`, the writer lease of a database on an object store (ROADMAP 13.1.1; SPEC §11.3,
   ADR-0083): it keeps a second writer out and gives each open a fence token of its own.
