@@ -21,7 +21,7 @@ use persia_engine::error_kinds::{ContainerErrorKind, FormatErrorKind, StorageErr
 
 use persia_engine::db::{DatabaseError, RelaxedSearchError};
 use persia_engine::document::{DecodeError, DocumentError};
-use persia_engine::lease::LeaseError;
+use persia_engine::lease::{LeaseError, LeaseRecordError};
 use persia_engine::manifest::{ApplyError, LayoutError, ManifestEncodeError, ManifestError};
 use persia_engine::memtable::MemtableError;
 use persia_engine::query::QueryError;
@@ -340,8 +340,14 @@ impl Classified for DatabaseError {
             | Self::Fenced { .. } => ErrorCode::Conflict,
             Self::Lease(e) => match e {
                 LeaseError::Held { .. } | LeaseError::Lost { .. } => ErrorCode::Conflict,
-                // A record in a newer encoding: one that is corrupt was answered above, as a missing lease was.
-                LeaseError::Unsupported { .. } | LeaseError::Record(_) => ErrorCode::Unsupported,
+                LeaseError::Unsupported { .. } => ErrorCode::Unsupported,
+                LeaseError::Record(e) => match e {
+                    LeaseRecordError::UnsupportedVersion { .. } => ErrorCode::Unsupported,
+                    // The writer built a lease SPEC §11.3 does not allow: a bug.
+                    LeaseRecordError::Invalid { .. } => FALLBACK,
+                    // Answered above too, as a missing lease is.
+                    LeaseRecordError::Corrupt { .. } => ErrorCode::Corrupt,
+                },
                 LeaseError::Missing => ErrorCode::Corrupt,
                 LeaseError::NoTokenLeft => ErrorCode::Limit,
                 LeaseError::Options => ErrorCode::InvalidArgument,

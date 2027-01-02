@@ -1244,6 +1244,10 @@ fn database_rows() -> Vec<(ErrorCode, DatabaseError)> {
             Unsupported,
             LeaseError::Record(LeaseRecordError::UnsupportedVersion { version: 2 }).into(),
         ),
+        (
+            FALLBACK,
+            LeaseError::Record(LeaseRecordError::Invalid { what: "renewal 0" }).into(),
+        ),
         (Corrupt, LeaseError::Missing.into()),
         (Limit, LeaseError::NoTokenLeft.into()),
         (InvalidArgument, LeaseError::Options.into()),

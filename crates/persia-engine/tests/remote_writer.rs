@@ -808,6 +808,30 @@ fn a_merge_whose_read_fails_is_tried_again() {
     assert_eq!(hits(&reader(&net).snapshot(), "c", "one").len(), 2);
 }
 
+/// A store that fails for good is not asked again: a missing bucket stays missing.
+#[test]
+fn a_merge_that_meets_a_permanent_error_is_given_up_at_once() {
+    for fate in [Fate::Broken, Fate::Denied] {
+        let net = Net::new();
+        let mut db = with_collection(&net);
+        put(&mut db, "a", "one");
+        db.commit().unwrap();
+        db.close().unwrap();
+        let mut db = open(&net).unwrap();
+        put(&mut db, "b", "one");
+        db.commit().unwrap();
+        net.fate(0, fate);
+        let failed = db.merge_step().unwrap();
+        assert!(
+            matches!(failed[..], [MergeOutcome::Failed { .. }]),
+            "{failed:?}"
+        );
+        let calls = net.calls();
+        assert!(db.merge_step().unwrap().is_empty(), "{fate:?}: given up");
+        assert_eq!(net.calls(), calls, "{fate:?}");
+    }
+}
+
 /// A merged segment that got a sidecar when its merge was committed can be merged again at once.
 #[test]
 fn a_merged_segment_with_a_sidecar_is_merged_again() {

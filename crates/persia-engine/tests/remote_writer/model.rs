@@ -38,11 +38,12 @@ fn ends(e: &DatabaseError) {
         e,
         DatabaseError::Fenced { .. }
             | DatabaseError::CommitUnknown { .. }
-            | DatabaseError::Storage(_)
             | DatabaseError::Poisoned
-            | DatabaseError::Lease(
-                LeaseError::Held { .. } | LeaseError::Lost { .. } | LeaseError::Storage(_)
-            )
+            | DatabaseError::Lease(LeaseError::Held { .. } | LeaseError::Lost { .. })
+    ) || matches!(
+        e,
+        DatabaseError::Storage(e) | DatabaseError::Lease(LeaseError::Storage(e))
+            if e.kind() == ErrorKind::Transient
     );
     assert!(expected, "{e:?}");
 }
