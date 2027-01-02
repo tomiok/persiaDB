@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -248,6 +249,8 @@ impl DatabaseWriter<RemoteLog> {
 impl WalLog for RemoteLog {
     type Error = DatabaseError;
 
+    const ONE_AT_A_TIME: bool = true;
+
     /// Starts the upload of the next object, once the one before it is answered, and does not wait for it.
     fn append_chunk(&mut self, chunk: &[u8]) -> Result<u64, DatabaseError> {
         self.settle()?;
@@ -317,6 +320,17 @@ impl Job {
         self.outcome.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// [`Self::run`], with an outcome also when the store's code panics: a caller may be waiting for one.
+    fn run_to_an_outcome(&self) {
+        if catch_unwind(AssertUnwindSafe(|| self.run())).is_err() {
+            let what = "a log upload panicked";
+            *self.outcome() = Outcome::Failed(Some(DatabaseError::WriteUnknown {
+                object: self.key.as_str().to_owned(),
+                source: Box::new(DatabaseError::Internal { what }),
+            }));
+        }
+    }
+
     /// Creates the object, asking again for as long as the store does not answer. That goes on if the lease ends
     /// meanwhile: it asks what became of a request already sent (ADR-0081 rule 3).
     fn run(&self) {
@@ -360,12 +374,12 @@ impl Upload {
         let own = Arc::clone(&job);
         let thread = std::thread::Builder::new()
             .name("persia-log".into())
-            .spawn(move || own.run());
+            .spawn(move || own.run_to_an_outcome());
         let thread = match thread {
             Ok(thread) => Some(thread),
             Err(error) => {
                 tracing::debug!(error = %error, "no thread for a log upload; the caller waits for it");
-                job.run();
+                job.run_to_an_outcome();
                 None
             }
         };
@@ -379,12 +393,9 @@ impl Upload {
     }
 
     fn join(&mut self) {
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            *self.job.outcome() = Outcome::Failed(Some(DatabaseError::Internal {
-                what: "a log upload panicked",
-            }));
+        if let Some(thread) = self.thread.take() {
+            // It catches its panics, and its outcome says what became of it.
+            drop(thread.join());
         }
     }
 
@@ -400,6 +411,9 @@ impl Drop for Upload {
     fn drop(&mut self) {
         self.job.stop.store(true, Ordering::Relaxed);
         self.join();
+        if let Outcome::Failed(Some(error)) = &*self.job.outcome() {
+            tracing::warn!(error = %error, "a log upload failed, and no call was left to report it");
+        }
     }
 }
 

@@ -49,6 +49,9 @@ pub trait WalLog {
     /// Whatever the log reports.
     fn sync(&mut self) -> Result<(), Self::Error>;
 
+    /// Whether [`Self::append_chunk`] succeeds only once every chunk before the one it is given is durable.
+    const ONE_AT_A_TIME: bool = false;
+
     /// Whether every chunk appended so far is known to be durable. A log that writes them by itself can say so before it
     /// is asked to sync; any other says `false`.
     fn is_synced(&self) -> bool {
@@ -435,6 +438,9 @@ impl<L: WalLog> WalWriter<L> {
             }
         }
         self.chunk.clear();
+        if L::ONE_AT_A_TIME {
+            self.durable = self.written;
+        }
         self.written = self.appended;
         self.unsynced = true;
         Ok(())

@@ -48,6 +48,17 @@ fn owners(net: &Net) -> Vec<(u64, LogKind)> {
         .collect()
 }
 
+/// How many requests an open sends before it makes its fence, in the store that `prepare` leaves.
+fn calls_before_the_fence(prepare: impl FnOnce(&Arc<Net>)) -> u64 {
+    let twin = Net::new();
+    prepare(&twin);
+    let before = twin.log().len();
+    drop(open(&twin).unwrap());
+    let sent = twin.log().split_off(before);
+    let fence = |(op, k): &(Op, String)| *op == Op::PutIfAbsent && k.starts_with("wal/");
+    sent.iter().position(fence).unwrap() as u64
+}
+
 fn place(net: &Net, n: u64, bytes: impl Into<Bytes>) {
     let _ = net.store.delete(&store_key(n));
     let made = net.store.put_if_absent(&store_key(n), bytes.into());
@@ -152,6 +163,19 @@ fn the_marks_follow_the_log() {
         std::thread::yield_now();
     }
     assert_eq!(db.durable_mark(), uploaded, "d is still buffered");
+
+    // The next one is appended while that is still under way: it waits, and then knows that the one before arrived.
+    let (answer, waits) = mpsc::channel::<()>();
+    net.stall(1, move || waits.recv().unwrap());
+    log(&mut db, "x", "one", Durability::Async);
+    let before = db.wal_mark();
+    log(&mut db, "y", "one", Durability::Async);
+    assert_eq!(db.durable_mark(), before, "x is there, y is not yet");
+    answer.send(()).unwrap();
+    while db.durable_mark() == before {
+        std::thread::yield_now();
+    }
+    let uploaded = db.wal_mark();
 
     // The next upload does not take back what the one before it reached.
     let (answer, waits) = mpsc::channel::<()>();
@@ -320,8 +344,68 @@ fn a_close_reports_a_failed_async_write() {
     assert!(!has(&open(&net).unwrap(), "a"));
 }
 
-/// Another writer's object at the next key: this one is fenced, its write never happened, and it stops. Also when that
-/// writer logged the same document.
+/// An upload that fails while the next one waits for it: the error names the one that failed, and nothing more is sent.
+#[test]
+fn a_failed_upload_ends_the_write_that_waits_for_it() {
+    let net = Net::new();
+    with_collection(&net).close().unwrap();
+    let each_alone = DatabaseOptions {
+        wal_chunk_target: 1,
+        ..options()
+    };
+    let mut db = RemoteWriter::open(net.clone(), each_alone, remote(&net)).unwrap();
+    net.fate(0, Fate::Denied);
+    let calls = net.calls();
+    let docs = [doc("a", "one"), doc("b", "one")];
+    let error = db.put_batch("c", &docs, Durability::Async).unwrap_err();
+    assert!(
+        matches!(&error, DatabaseError::WriteUnknown { object, .. } if *object == key(2)),
+        "{error:?}"
+    );
+    assert_eq!(net.calls() - calls, 1);
+    assert!(db.is_poisoned());
+}
+
+/// A panic inside the store leaves no caller waiting: the outcome is unknown.
+#[test]
+fn a_store_that_panics_in_an_upload_ends_the_writer() {
+    let net = Net::new();
+    let mut db = with_collection(&net);
+    net.fate(0, Fate::Panics);
+    log(&mut db, "a", "one", Durability::Async);
+    while !db.is_poisoned() {
+        std::thread::yield_now();
+    }
+    let error = db.commit().unwrap_err();
+    assert!(
+        matches!(&error, DatabaseError::WriteUnknown { source, .. }
+            if matches!(**source, DatabaseError::Internal { .. })),
+        "{error:?}"
+    );
+}
+
+/// Another writer that logged the same document: its object is not taken for this one's.
+#[test]
+fn an_equal_record_of_another_writer_is_not_ones_own() {
+    let net = Net::new();
+    let mut db = with_collection(&net);
+    let twin = Net::new();
+    log(
+        &mut with_collection(&twin),
+        "same",
+        "one",
+        Durability::Fsync,
+    );
+    let bytes = twin.store.get(&store_key(1)).unwrap();
+    let chunk = LogObject::decode(&bytes).unwrap().chunk().unwrap();
+    place(&net, 1, LogObject::records(2, 1, chunk).unwrap().encode());
+    let error = db
+        .put("c", &doc("same", "one"), Durability::Fsync)
+        .unwrap_err();
+    assert!(matches!(error, DatabaseError::Fenced { .. }), "{error:?}");
+}
+
+/// Another writer's object at the next key: this one is fenced, its write never happened, and it stops.
 #[test]
 fn a_log_key_taken_by_another_writer_fences_this_one() {
     for durability in [Durability::Fsync, Durability::Async] {
@@ -362,8 +446,8 @@ fn a_freed_key_taken_again_does_no_harm() {
     let other = net.clone();
     net.fate(0, Fate::AnswerLost);
     net.stall(1, move || {
-        other.clock.advance(LEASE);
-        let mut second = open(&other).unwrap();
+        // The first one's clock stands still, so it believes in its lease.
+        let mut second = open_by(&other, &ahead(&other)).unwrap();
         assert!(has(&second, "a"));
         log(&mut second, "b", "one", Durability::Fsync);
         second.commit().unwrap();
@@ -376,11 +460,39 @@ fn a_freed_key_taken_again_does_no_harm() {
     assert_eq!(net.keys("wal/").len(), 4, "made again");
     let lost = first.put("c", &doc("c", "one"), Durability::Fsync);
     assert!(
-        matches!(lost, Err(DatabaseError::Lease(LeaseError::Lost { .. }))),
+        matches!(&lost, Err(DatabaseError::Fenced { object }) if *object == key(2)),
         "{lost:?}"
     );
     let db = open(&net).unwrap();
     assert_eq!(hits(&db.snapshot(), "c", "one").len(), 2);
+}
+
+/// ADR-0082 step 3c: the key of a fence was free only because a later writer had deleted what was there. The listing
+/// after the fence finds that writer.
+#[test]
+fn a_fence_at_a_freed_key_is_found_out() {
+    let create = calls_before_the_fence(|net| with_collection(net).close().unwrap());
+    let net = Net::new();
+    let mut first = with_collection(&net);
+    let (other, later) = (
+        net.clone(),
+        Arc::new(ManualClock::new(net.clock.now() + 2 * LEASE)),
+    );
+    net.stall(create, move || {
+        log(&mut first, "a", "one", Durability::Fsync);
+        let mut third = open_by(&other, &later).unwrap();
+        third.commit().unwrap();
+        other.sweep();
+        assert_eq!(other.keys("wal/"), [key(0), key(2)]);
+        third.close().unwrap();
+    });
+    let error = open_by(&net, &ahead(&net)).unwrap_err();
+    assert_eq!(net.keys("wal/").len(), 3, "its fence was made");
+    assert!(
+        matches!(&error, DatabaseError::Fenced { object } if *object == key(2)),
+        "{error:?}"
+    );
+    assert!(has(&open(&net).unwrap(), "a"));
 }
 
 /// An object that is not there: lost, if no later writer is to be seen. The log is never read past it.
@@ -415,15 +527,15 @@ fn a_gap_in_the_log_is_corruption() {
     db.commit().unwrap();
     db.close().unwrap();
     assert_eq!(reader(&net).manifest().wal_start(), 5);
-    for n in [3, 4] {
+    for n in [4, 3] {
         net.store.delete(&store_key(n)).unwrap();
+        let error = open(&net).unwrap_err();
+        assert!(
+            matches!(&error, DatabaseError::MissingObject { object, .. } if *object == key(4)),
+            "{error:?}"
+        );
+        assert_eq!(net.keys("wal/").len() as u64, n, "no fence");
     }
-    let error = open(&net).unwrap_err();
-    assert!(
-        matches!(&error, DatabaseError::MissingObject { object, .. } if *object == key(4)),
-        "{error:?}"
-    );
-    assert_eq!(net.keys("wal/").len(), 3, "no fence");
 }
 
 /// A writer that finds an object gone while it replays looks for a later writer before it calls that corruption.
@@ -447,7 +559,8 @@ fn an_object_that_a_later_writer_deleted_is_no_corruption() {
         log.iter().enumerate().filter_map(at).collect::<Vec<_>>()
     };
     assert_eq!(reads.len(), 2);
-    for n in reads {
+    // The later writer shows in the log, and in its manifest alone.
+    for (n, in_the_log) in reads.into_iter().flat_map(|n| [(n, true), (n, false)]) {
         let net = started();
         let other = net.clone();
         net.stall(n, move || {
@@ -457,13 +570,18 @@ fn an_object_that_a_later_writer_deleted_is_no_corruption() {
             other.sweep();
             other.store.delete(&store_key(0)).unwrap();
             db.close().unwrap();
+            if !in_the_log {
+                other.store.delete(&store_key(4)).unwrap();
+            }
         });
         let error = open(&net).unwrap_err();
         assert!(
             matches!(error, DatabaseError::Fenced { .. }),
             "call {n}: {error:?}"
         );
-        assert!(has(&open(&net).unwrap(), "b"));
+        if in_the_log {
+            assert!(has(&open(&net).unwrap(), "b"));
+        }
     }
 }
 
@@ -568,22 +686,14 @@ fn a_fence_goes_after_what_an_earlier_writer_still_logs() {
     let mut first = with_collection(&net);
     log(&mut first, "a", "one", Durability::Fsync);
 
-    // The calls of this open up to its fence: list, get, two of the lease, list, get (a segment: none), its commit,
-    // list, the lease, the log's listing and its newest header.
-    let calls = {
-        let twin = Net::new();
-        let mut db = with_collection(&twin);
+    let calls = calls_before_the_fence(|twin| {
+        let mut db = with_collection(twin);
         log(&mut db, "a", "one", Durability::Fsync);
         db.close().unwrap();
-        let before = twin.log().len();
-        drop(open(&twin).unwrap());
-        let sent = twin.log().split_off(before);
-        let fence = |(op, k): &(Op, String)| *op == Op::PutIfAbsent && k.starts_with("wal/");
-        sent.iter().position(fence).unwrap()
-    };
+    });
     let first = Arc::new(Mutex::new(Some(first)));
     let writes = first.clone();
-    net.stall(calls as u64, move || {
+    net.stall(calls, move || {
         let mut first = writes.lock().unwrap();
         log(first.as_mut().unwrap(), "b", "one", Durability::Fsync);
     });

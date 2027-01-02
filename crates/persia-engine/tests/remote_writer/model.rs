@@ -1,5 +1,7 @@
 //! ADR-0081's model, for commits and the log of ADR-0082 (ROADMAP 12.3.5): every request may be lost, late or overtaken
-//! by another writer, at every point of a writer's life. What the log no longer needs is deleted after each commit.
+//! by another writer, at every point of a writer's life. What the log no longer needs is deleted after each commit, at
+//! once and by the test: a late or interrupted deletion comes with ROADMAP 12.3.8. Each `Async` upload is waited for, so
+//! that the requests have numbers; what overlaps one is tested in `log`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -32,7 +34,13 @@ struct Told {
 impl Told {
     /// Notes what became of write `id` and gives whether its writer may go on.
     #[track_caller]
-    fn note(&mut self, net: &Net, id: &str, result: Result<(), DatabaseError>) -> bool {
+    fn note(
+        &mut self,
+        net: &Net,
+        id: &str,
+        commits: bool,
+        result: Result<(), DatabaseError>,
+    ) -> bool {
         let go_on = result.is_ok();
         let said = match result {
             Ok(()) => &mut self.durable,
@@ -42,8 +50,9 @@ impl Told {
             Err(e) => {
                 ends(&e);
                 let logged = net.may_be_logged(id);
-                let refused =
-                    matches!(&e, DatabaseError::Fenced { object } if object.starts_with("wal/"));
+                // A write's only object is the one that failed.
+                let refused = !commits
+                    || matches!(&e, DatabaseError::Fenced { object } if object.starts_with("wal/"));
                 assert!(!(refused && logged), "{id} is in the log: {e:?}");
                 // A commit that failed after its records were logged.
                 if logged {
@@ -78,7 +87,6 @@ fn ends(e: &DatabaseError) {
         DatabaseError::Fenced { .. }
             | DatabaseError::CommitUnknown { .. }
             | DatabaseError::WriteUnknown { .. }
-            | DatabaseError::Poisoned
             | DatabaseError::Lease(LeaseError::Held { .. } | LeaseError::Lost { .. })
     ) || matches!(
         e,
@@ -98,7 +106,7 @@ fn commit(net: &Net, db: &mut RemoteWriter, id: &str, told: &Shared) -> bool {
     if wrote.is_ok() {
         net.sweep();
     }
-    told.lock().unwrap().note(net, id, wrote)
+    told.lock().unwrap().note(net, id, true, wrote)
 }
 
 /// [`commit`], with the log instead of a commit. Of an `Async` write it waits for what became of it, so that the
@@ -116,7 +124,7 @@ fn log(net: &Net, db: &mut RemoteWriter, id: &str, durability: Durability, told:
             wrote = Err(db.delete("c", "none", Durability::Buffered).unwrap_err());
         }
     }
-    told.lock().unwrap().note(net, id, wrote)
+    told.lock().unwrap().note(net, id, false, wrote)
 }
 
 /// Each object that any manifest in the store names is there, and no manifest has a lower token than one before it.
@@ -353,13 +361,13 @@ fn a_writer_overtaken_at_any_request() {
 #[test]
 fn a_writer_overtaken_while_its_clock_stood_still() {
     for n in 0..length_of_a_life() {
-        for fate in [None, Some(Fate::AnswerLost)] {
+        for fate in [None, Some(Fate::AnswerLost), Some(Fate::Late)] {
             let (net, told) = started();
             let (other, heard) = (net.clone(), told.clone());
             if let Some(fate) = fate {
                 net.fate(n, fate);
             }
-            net.stall(n, move || {
+            net.stall(n + u64::from(fate == Some(Fate::Late)), move || {
                 let ahead = Arc::new(ManualClock::new(other.clock.now() + LEASE));
                 life_by(&other, &ahead, "b", &heard);
             });

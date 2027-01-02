@@ -1161,8 +1161,10 @@ impl<L: CommitLog> DatabaseWriter<L> {
     /// [`DatabaseError::ThenFailed`]'s [`primary`](DatabaseError::primary) and the failed sync is added to it.
     ///
     /// A [`RemoteWriter`] refuses every write with [`DatabaseError::Lease`] once its lease is lost. Its log fails with
-    /// [`DatabaseError::Fenced`] (nothing was written), [`DatabaseError::WriteUnknown`], or a `Lease` found just before
-    /// the upload, each of which poisons the database. The failure of an earlier `Async` write is the next call's.
+    /// [`DatabaseError::Fenced`], [`DatabaseError::WriteUnknown`], or a `Lease` found just before the upload, each of
+    /// which poisons the database. They speak of one object of the log. What went out in an object before it, `Buffered`
+    /// writes and the first documents of a large batch, is durable, and the next open has it. The failure of an earlier
+    /// `Async` write is the next call's.
     pub fn put(
         &mut self,
         collection: &str,
@@ -1195,8 +1197,8 @@ impl<L: CommitLog> DatabaseWriter<L> {
     /// As [`Database::put`]; a rejected document is [`DatabaseError::BatchRejected`], after the documents before it
     /// are made durable (and then visible). If making them durable fails too, the rejection is the
     /// [`primary`](DatabaseError::primary) of a [`DatabaseError::ThenFailed`] that adds that failure. A flush inside the
-    /// batch that is refused because the file was changed from outside (SPEC §4.5.3) ends it, and the documents before stay
-    /// as `Buffered` ones do: visible, not written.
+    /// batch that is refused because the file was changed from outside (SPEC §4.5.3), or the writer's lease was lost (SPEC
+    /// §11.3), ends it, and the documents before stay as `Buffered` ones do: visible, not written.
     pub fn put_batch(
         &mut self,
         collection: &str,

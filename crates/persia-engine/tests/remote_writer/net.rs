@@ -28,6 +28,8 @@ pub enum Fate {
     Denied,
     /// It fails in a way that is not worth repeating, as with a missing bucket.
     Broken,
+    /// The store's own code panics.
+    Panics,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -206,6 +208,7 @@ impl Net {
         };
         match fate {
             None => send(),
+            Some(Fate::Panics) => panic!("the store's own bug"),
             Some(Fate::Dropped) => Err(unanswered()),
             Some(Fate::AnswerLost) => {
                 let _ = send();

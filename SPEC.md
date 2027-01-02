@@ -4491,12 +4491,12 @@ plans, merges and publishes the same way. Its rules beside the steps above:
   commit did not happen: no manifest was sent. The budget is each request's own, so a commit of several can wait longer.
   Any other failure (denied, a missing bucket) ends the writer at once; of a
   manifest's create it leaves the outcome unknown, since a try before it inside the backend may have landed.
-- A create that finds a manifest once it has the lease fails: the database exists. So does one that finds a log object
-  and no manifest: what is left of a database is neither replayed into a new one nor hidden by it.
+- A create that finds a manifest, before or after it takes the lease, fails: the database exists. So does one that finds,
+  before it takes the lease, a log object and no manifest: what is left of a database is neither replayed into a new one
+  nor hidden by it.
 - As locally (§8.2.1), a commit puts the records still in memory in the log before its manifest, which is one request
   more. A commit that fails after that did not happen, and the next open still finds its documents in the log.
 - An object found under a segment's or a sidecar's key with other bytes is another writer's: this one is fenced.
-
 - Objects no manifest names any more stay in the store until deletion is built (ROADMAP 12.3.8).
 
 **The reader** (`RemoteDatabase` in `persia-engine`, ROADMAP 12.3.3, 12.3.7) opens what the newest manifest names through any
@@ -4527,6 +4527,8 @@ objects and the newest object are never deleted; the others once they are below 
 of the first object still needed. A writer checks its lease once, before it sends an object. An unclear answer is asked
 about again for the time budget of a commit's create, also when the lease ends meanwhile. When the budget ends first, or
 another's object is there after an unclear answer, the outcome is unknown: the writer stops, and the next open finds out.
+An error speaks of one object: what went out in the objects before it (buffered writes, the first documents of a batch
+larger than one chunk) is durable, and the next open has it, as a crash may keep a prefix of a batch (§8.2.1).
 
 What each durability gives and costs remotely:
 
@@ -4534,7 +4536,7 @@ What each durability gives and costs remotely:
 |---|---|---|---|
 | `Fsync` | once the store has the object | never | one request per call, or two when one was under way |
 | `Async` | once the upload has started | the process dies before the answer, or the upload fails | as `Fsync`, and the caller waits only for the upload before |
-| `Buffered` | at once | the process dies before the next upload or commit | none |
+| `Buffered` | at once, unless it fills the chunk (1 MiB), which starts an upload as `Async` does, or the memtable, which commits | the process dies before the next upload or commit is answered, or that fails | none of its own |
 
 - One upload at a time means that throughput comes from batches, not from parallel calls: a `put_batch` is one object, or
   one for each 1 MiB (the chunk's target size, §8.2.1), and takes the buffered records before it along.
