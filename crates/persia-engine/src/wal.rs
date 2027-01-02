@@ -47,6 +47,7 @@
 //! ```
 
 mod chunk;
+mod object;
 mod replay;
 mod writer;
 
@@ -54,6 +55,7 @@ pub use chunk::{
     ChunkFull, ChunkRecords, MAGIC, MAX_CHUNK_LEN, RecordError, VERSION, WalCorruption, WalError,
     WalOp, WalRecord, decode_chunk, encode_chunk,
 };
+pub use object::{LOG_MAGIC, LOG_VERSION, LogHeader, LogKind, LogObject, LogObjectError};
 pub use replay::{Replay, ReplayError, ReplaySummary, replay_container};
 pub(crate) use replay::{apply, decode};
 pub use writer::{

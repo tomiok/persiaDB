@@ -4434,7 +4434,7 @@ Remote layout:
   manifests/<seq:020>.mf        immutable, created with put_if_absent
   segments/<collection>/<segment_id>.seg
   tombstones/<collection>/<segment_id>.<ver>.tomb
-  wal/<seq:020>.wal
+  wal/<n:020>.wal               the log (see The log)
   blobs/...
   gc/<token:010>-<n:010>         what one garbage collection deletes (see Deletion)
   LEASE                          writer lease (SPEC §11.3)
@@ -4520,6 +4520,23 @@ objects and the newest object are never deleted; the others once they are below 
 of the first object still needed. `Fsync` waits for the answer. `Async` returns once the upload has started, for which it
 can have to wait for the upload before; the write is lost if the process dies before the answer, or if the create is
 refused or its time budget ends, which the next call reports.
+
+**A log object** (ADR-0082; `LogObject` in `persia-engine`), little-endian:
+```
+0   4  magic        bytes "PWLO" (0x50 0x57 0x4C 0x4F)
+4   4  version      u32 = 1 (the encoding)
+8   8  fence_token  u64  (1..2^32: its writer's)
+16  8  n            u64  (the one in its key)
+24  4  kind         u32  (1 = records, 2 = fence)
+28  4  payload_crc  u32  CRC32C of every byte after the header
+32  4  crc32c       u32  over the 32 bytes before it
+36  ..  records: one chunk (§8.2.1, 1 byte to 64 MiB); fence: nothing
+```
+A reader checks the magic, then the header's checksum, which is there in every version, then the version (0 is corruption,
+above 1 is unsupported), then the fields; of a whole object also its length, before anything else, and the payload's
+checksum. The header can be read alone: an open reads only that of the newest object. An object whose `n` is not its
+key's is corruption. The chunk's records have checksums of their own, but its head (its magic, version and count) has
+none outside a frame, which is why the payload has one here.
 
 ### 10.5 Local-first replication ("replicated" mode)
 `db.replicate("s3://…")`: local file is the primary; a background replicator uploads committed segments
@@ -5794,8 +5811,8 @@ locked build, the digests, the user and the absent `HEALTHCHECK`.
   and rewrites none (its list of released versions, `RELEASED` in `xtask/src/fixtures.rs`, is held by a repo check to
   the format versions the changelog's released sections name).
 - Encodings that live inside frames or objects rather than in the container layout have their own version field and
-  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; writer leases: `crates/persia-engine/tests/fixtures/lease/v1/`, ADR-0083; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
-  checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_LEASE_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
+  golden files under `<owner>/tests/fixtures/<encoding>/v<version>/` (manifests: `crates/persia-engine/tests/fixtures/manifest/v1/`, ADR-0024; tombstone sidecars: `crates/persia-engine/tests/fixtures/tombstones/v1/`, ADR-0030; writer leases: `crates/persia-engine/tests/fixtures/lease/v1/`, ADR-0083; the objects of a remote log: `crates/persia-engine/tests/fixtures/log-object/v1/`, ADR-0082; blob manifests: `crates/persia-blob/tests/fixtures/blob-manifest/v1/`, ADR-0035),
+  checked by the owning crate's tests; missing ones are written on request (`PERSIA_WRITE_MANIFEST_FIXTURES=1`, `PERSIA_WRITE_TOMBSTONE_FIXTURES=1`, `PERSIA_WRITE_LEASE_FIXTURES=1`, `PERSIA_WRITE_LOG_OBJECT_FIXTURES=1`, `PERSIA_WRITE_BLOB_MANIFEST_FIXTURES=1`),
   existing ones never.
 - Whole databases written by the engine's commit path, which exercise every encoding inside a container together,
   live in `crates/persia-engine/tests/fixtures/database/v<major>.<minor>/` (container format version), checked by `persia-engine`'s tests

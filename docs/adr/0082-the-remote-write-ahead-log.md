@@ -95,6 +95,19 @@ one removes nothing that is needed.
   Locally an `Async` write survives the process. `Fsync` waits for the answer, and `Buffered` stays in memory until the
   next object.
 
+## The object's bytes (built 2027-01-02, ROADMAP 12.3.4)
+
+Decision 2 in bytes: a header of 36 bytes with the magic `PWLO`, an encoding version, the fence token, `n`, the kind and
+the payload's CRC32C, under a CRC32C of its own; then the chunk, or nothing for a fence (SPEC §10.4, `LogObject`).
+
+- **The header has its own checksum**, apart from the payload's, since steps 3a and 3b read only the header: a chunk can
+  be 64 MiB.
+- **The payload's checksum is in the header.** A chunk's records have theirs, but the chunk's head (magic, version,
+  count) is covered only by the frame it is in locally. Alone, one flipped bit there reads as a newer encoding.
+- **`n` is in the object and in its key**: an object copied under another key is corruption, and two objects of one
+  writer never have equal bytes either.
+- Golden files, a property test, every bit flip and a fuzz target (`log_object`).
+
 ## Tests (with 12.3.4 and 12.3.5)
 
 In the model of ADR-0081: a writer that stalls at any step and resumes after a takeover, a flush and a deletion never
